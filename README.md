@@ -4,7 +4,7 @@ An IDE that runs any language entirely in the browser: a Linux in WebAssembly ([
 
 Such a build is a WASI program. The guest runs it like any other process, on its own files and pipes, but on the engine of the host instead of the emulated CPU.
 
-Early prototype: VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. A language server starts when a file of its language is opened: ocamllsp for OCaml, and clangd, still emulated, for C and C++ (0.5 s for a completion in C, but 20 s to open a first file with `<iostream>`). The native programs so far are clang, lld, the OCaml 4.14 compilers and ocamllsp. They come first in `PATH`, so that `make` or `dune build` use them without knowing, and produce the same files as Alpine's.
+Early prototype: VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. A language server starts when a file of its language is opened: clangd for C and C++, ocamllsp for OCaml. The native programs so far are clang, lld, clangd, the OCaml 4.14 compilers and ocamllsp. They come first in `PATH`, so that `make` or `dune build` use them without knowing, and produce the same files as Alpine's.
 
 ## Usage
 
@@ -19,7 +19,7 @@ OPAMKEEPBUILDDIR=1 opam install --switch=client-ide --deps-only ocaml-lsp-server
 
 ```sh
 pnpm install
-make         # build the programs, the guest's image and the site (more than an hour for clang, needs several GB)
+make         # build the programs, the guest's image and the site (hours for clang and clangd, needs several GB)
 make preview # the IDE at http://localhost:4173
 make dev     # the same from the sources, reloaded at each change
 make test    # compare what the programs produce with what the emulated ones do, and drive the IDE in Chromium
@@ -64,6 +64,18 @@ Whole builds on the same machine, compiling and linking:
 | `ocamlopt -c -S` of `camlinternalFormat` and `hashtbl`, from OCaml's standard library | 14.5 | 2.8 |
 | `dune build` of `tests/ocaml/project` (dune itself is emulated) | 3.9 | 1.9 |
 
+clangd, asked the same questions one after the other (`tests/clangd.mjs`):
+
+| | Emulated | WASI |
+| --- | --- | --- |
+| Start | 0.25 | 0.68 |
+| Errors of a first file in C | 1.04 | 0.43 |
+| Errors of a first file with `<iostream>`, `<map>` and `<string>` | 23.2 | 1.71 |
+| The same after an edit | 3.82 | 0.46 |
+| Completion there, after an edit | 2.30 | 0.10 |
+
+clangd is the only program built with threads (WASI's `wasi-threads`), which need a cross-origin isolated page. It comes without the checks of clang-tidy.
+
 ## OCaml
 
 Alpine ships its compilers for arm64 as portable bytecode too. [c_of_ocaml](https://github.com/rboudrouss/C_of_ocaml) turns that bytecode into C, and emscripten the C into WebAssembly with a 64-bit memory, as the compiler of a 64-bit machine needs 63-bit integers.
@@ -76,12 +88,14 @@ Not worked on yet. What Chromium downloads in all, measured on 2026-12-26 with t
 
 | | MB |
 | --- | --- |
-| Opening the page and a C file (which starts clangd) | 166 |
-| and a first `make` in C | 320 |
-| and a first `dune build` | 374 |
+| Opening the page | 22 |
+| and a first `make` in C | 182 |
+| and a C file, which starts clangd | 223 |
+| and a first `dune build` | 271 |
+| and an OCaml file, which starts ocamllsp | 285 |
 
 A reload downloads it again. Ideas, for later:
 
-- compress: with zstd, clang and lld go from 141 to 28 MB, the whole image from 960 to 284 MB;
+- compress: with zstd, clang and lld go from 141 to 28 MB, clangd from 45 to 8, ocamllsp from 12 to 2, the whole image from 975 to 320;
 - keep the parts of the image already read in the browser;
 - split the image by language, fetched when it is needed.

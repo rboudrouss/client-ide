@@ -1,0 +1,10 @@
+--- a/llvm/lib/Support/Signals.cpp
++++ b/llvm/lib/Support/Signals.cpp
+@@ -358,6 +358,7 @@
+ void llvm::sys::AddSignalHandler(sys::SignalHandlerCallback FnPtr,
+                                  void *Cookie) {}
+ void llvm::sys::RunInterruptHandlers() {}
++void llvm::sys::SetInterruptFunction(void (*IF)()) {}
+ void sys::CleanupOnSignal(uintptr_t Context) {}
+ bool llvm::sys::RemoveFileOnSignal(StringRef Filename, std::string *ErrMsg) {
+   return false;

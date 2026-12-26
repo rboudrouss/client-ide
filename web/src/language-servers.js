@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { PATH, PROJECT } from './guest.js';
 
 const SERVERS = [
-  { name: 'clangd', command: '/usr/bin/clangd', args: ['--log=error', '--background-index=false', '-j=2'], languages: ['c', 'cpp'] },
+  { name: 'clangd', command: '/opt/wasm/bin/clangd', args: ['--log=error', '--background-index=false', '-j=2'], languages: ['c', 'cpp'] },
   {
     name: 'ocamllsp',
     command: '/opt/wasm/bin/ocamllsp',

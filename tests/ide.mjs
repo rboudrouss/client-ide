@@ -84,6 +84,19 @@ await test('clangd completes', async () => {
   await page.keyboard.press('Control+Space');
   await page.locator('.suggest-widget').getByText('fprintf').first().waitFor({ timeout: 60_000 });
 });
+await test('clangd completes in C++ with the standard library', async () => {
+  await page.evaluate((text) => window.vm.exec('sh', ['-c', 'cat > /home/user/project/hello.cpp'], { input: text }), '#include <iostream>\nint main() { std::cou }\n');
+  await page.getByRole('treeitem', { name: 'hello.cpp' }).click();
+  await page.keyboard.press('Control+Shift+M');
+  await page.getByRole('treeitem', { name: /did you mean 'cout'/ }).waitFor({ timeout: 60_000 });
+  await page.keyboard.press('Control+1');
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Home');
+  for (let i = 0; i < 'int main() { std::cou'.length; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Control+Space');
+  await page.locator('.suggest-widget').getByText('cout').first().waitFor({ timeout: 60_000 });
+});
 
 await browser.close();
 await server.close();

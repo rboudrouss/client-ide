@@ -76,15 +76,18 @@ $(OUT)/unkernel/node/wasi.mjs: $(UNKERNEL)/.fetched
 	    --bundle --format=esm --target=es2024 --external:node:* --out-extension:.js=.mjs --outdir=$(OUT)/unkernel/$$platform
 	done
 
-$(POSIX)/libposix.a: posix/posix.c posix/linux.h $(wildcard posix/include/*.h posix/include/sys/*.h) $(SRC)/wasi-sdk/.fetched
+$(POSIX)/threads/% $(OUT)/bin/clangd: THREADS_FLAGS := --target=wasm32-wasip1-threads -pthread
+$(POSIX)/threads/%: CONFIG_PREFIX := wasm32-unknown-wasip1-threads-
+
+$(POSIX)/libposix.a $(POSIX)/threads/libposix.a: posix/posix.c posix/linux.h $(wildcard posix/include/*.h posix/include/sys/*.h) $(SRC)/wasi-sdk/.fetched
 	mkdir -p $(@D)
-	$(WASI_CC) -O2 -Wall -isystem $(CURDIR)/posix/include -c posix/posix.c -o $(@D)/posix.o
+	$(WASI_CC) $(THREADS_FLAGS) -O2 -Wall -isystem $(CURDIR)/posix/include -c posix/posix.c -o $(@D)/posix.o
 	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(@D)/posix.o
 
-$(POSIX)/.installed: $(POSIX)/libposix.a
+$(POSIX)/.installed $(POSIX)/threads/.installed: %/.installed: %/libposix.a
 	for config in clang clang++; do
 	  printf '%s\n' '--sysroot=<CFGDIR>/../share/wasi-sysroot' '-isystem $(CURDIR)/posix/include' \
-	    '$$$(POSIX)/libposix.a' '$$-lwasi-emulated-signal' $(POSIX_WRAPPED:%='$$-Wl,--wrap=%') > $(SRC)/wasi-sdk/bin/$$config.cfg
+	    '$$$<' '$$-lwasi-emulated-signal' $(POSIX_WRAPPED:%='$$-Wl,--wrap=%') '$$-Wl,--undefined=chdir' > $(SRC)/wasi-sdk/bin/$(CONFIG_PREFIX)$$config.cfg
 	done
 	touch $@
 
@@ -99,10 +102,19 @@ LLVM_OPTIONS := -Wno-dev -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD="AAr
 WASI_DEFINES := -D_WASI_EMULATED_MMAN
 WASI_LINK_FLAGS := -lwasi-emulated-mman \
   -Wl,--max-memory=4294967296 -Wl,-z,stack-size=8388608,--stack-first,--strip-all
+LLVM_WASI_OPTIONS = -DCMAKE_TOOLCHAIN_FILE=$(SRC)/wasi-sdk/share/cmake/wasi-sdk-p1.cmake \
+  -DCMAKE_C_FLAGS="$(strip $(WASI_DEFINES) $(THREADS_FLAGS))" -DCMAKE_CXX_FLAGS="$(strip $(WASI_DEFINES) $(THREADS_FLAGS))" \
+  -DCMAKE_EXE_LINKER_FLAGS="$(WASI_LINK_FLAGS)" \
+  -DLLVM_DEFAULT_TARGET_TRIPLE=aarch64-alpine-linux-musl -DLLVM_HOST_TRIPLE=aarch64-alpine-linux-musl \
+  -DLLVM_NATIVE_TOOL_DIR=$(TBLGEN)/bin -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
+  -DLLVM_ENABLE_PIC=OFF -DLLVM_BUILD_STATIC=ON -DLLVM_ENABLE_CRASH_OVERRIDES=OFF \
+  -DCLANG_CONFIG_FILE_SYSTEM_DIR=/etc/clang22 \
+  -DLLVM_ENABLE_BACKTRACES=OFF -DLLVM_INCLUDE_UTILS=OFF -DLLVM_INCLUDE_DOCS=OFF \
+  -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_INCLUDE_TESTS=OFF -DCLANG_INCLUDE_DOCS=OFF -DCLANG_PLUGIN_SUPPORT=OFF
 CLANG_NAMES := clang++ clang-22 clang++-22 cc c++
 LLD_NAMES := ld ld.lld
 
-llvm: $(OUT)/bin/clang $(OUT)/bin/lld
+llvm: $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd
 
 $(TBLGEN)/bin/clang-tblgen: $(SRC)/llvm/.fetched
 	cmake --fresh -G Ninja -S $(SRC)/llvm/llvm -B $(TBLGEN) $(LLVM_OPTIONS) -DLLVM_ENABLE_PROJECTS=clang
@@ -110,16 +122,8 @@ $(TBLGEN)/bin/clang-tblgen: $(SRC)/llvm/.fetched
 	touch $@
 
 $(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(POSIX)/.installed
-	cmake --fresh -G Ninja -S $(SRC)/llvm/llvm -B $(BUILD)/llvm $(LLVM_OPTIONS) -DLLVM_ENABLE_PROJECTS="clang;lld" \
-	  -DCMAKE_TOOLCHAIN_FILE=$(SRC)/wasi-sdk/share/cmake/wasi-sdk-p1.cmake \
-	  -DCMAKE_C_FLAGS="$(WASI_DEFINES)" -DCMAKE_CXX_FLAGS="$(WASI_DEFINES)" \
-	  -DCMAKE_EXE_LINKER_FLAGS="$(WASI_LINK_FLAGS)" \
-	  -DLLVM_DEFAULT_TARGET_TRIPLE=aarch64-alpine-linux-musl -DLLVM_HOST_TRIPLE=aarch64-alpine-linux-musl \
-	  -DLLVM_NATIVE_TOOL_DIR=$(TBLGEN)/bin -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
-	  -DLLVM_ENABLE_THREADS=OFF -DLLVM_ENABLE_PIC=OFF -DLLVM_BUILD_STATIC=ON -DLLVM_ENABLE_CRASH_OVERRIDES=OFF \
-	  -DCLANG_CONFIG_FILE_SYSTEM_DIR=/etc/clang22 \
-	  -DLLVM_ENABLE_BACKTRACES=OFF -DLLVM_INCLUDE_UTILS=OFF -DLLVM_INCLUDE_DOCS=OFF \
-	  -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_INCLUDE_TESTS=OFF -DCLANG_INCLUDE_DOCS=OFF -DCLANG_PLUGIN_SUPPORT=OFF
+	cmake --fresh -G Ninja -S $(SRC)/llvm/llvm -B $(BUILD)/llvm $(LLVM_OPTIONS) $(LLVM_WASI_OPTIONS) \
+	  -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_ENABLE_THREADS=OFF
 	$(NICE) ninja -C $(BUILD)/llvm -j $(JOBS) clang lld clang-resource-headers
 	mkdir -p $(OUT)/bin $(OUT)/lib/clang
 	cp -L $(BUILD)/llvm/bin/clang $(OUT)/bin/clang
@@ -127,6 +131,13 @@ $(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(POSIX)/.installe
 	for name in $(CLANG_NAMES); do ln -sf clang $(OUT)/bin/$$name; done
 	for name in $(LLD_NAMES); do ln -sf lld $(OUT)/bin/$$name; done
 	cp -r $(BUILD)/llvm/lib/clang/22 $(OUT)/lib/clang/
+
+$(OUT)/bin/clangd: WASI_LINK_FLAGS += -Wl,--import-memory,--export-memory
+$(OUT)/bin/clangd: $(TBLGEN)/bin/clang-tblgen $(POSIX)/threads/.installed
+	cmake --fresh -G Ninja -S $(SRC)/llvm/llvm -B $(BUILD)/clangd $(LLVM_OPTIONS) $(LLVM_WASI_OPTIONS) \
+	  -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra" -DLLVM_ENABLE_THREADS=ON -DCLANGD_TIDY_CHECKS=OFF
+	$(NICE) ninja -C $(BUILD)/clangd -j $(JOBS) clangd
+	cp -L $(BUILD)/clangd/bin/clangd $@
 
 OCAML_TOOLS := ocamlc ocamldep ocamllex ocamlmklib ocamlobjinfo ocamlopt
 WASI_WRAPPED := args_get args_sizes_get clock_res_get clock_time_get environ_get environ_sizes_get \
@@ -164,7 +175,7 @@ $(OUT)/bin/ocamllsp: $(SRC)/ocaml-lsp-server/.fetched $(wildcard deps/ocaml-lsp-
 
 image: $(OUT)/image.erofs
 
-$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp
+$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp
 	$(NICE) node vm/image.mjs $(OUT)
 
 VITE := env OUT=$(OUT) SRC=$(SRC) node_modules/.bin/vite
@@ -183,6 +194,7 @@ preview: image site
 test: all $(BUILD)/tests/posix $(SRC)/lua/.fetched
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/clang.mjs $(OUT) $(SRC)
+	node tests/clangd.mjs $(OUT)
 	node tests/build.mjs $(OUT) $(SRC)
 	node tests/ocaml.mjs $(OUT)
 	node tests/ocamllsp.mjs $(OUT)

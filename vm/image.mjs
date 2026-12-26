@@ -2,7 +2,7 @@ import { nodeFs } from 'unkernel';
 import { startVm } from './vm.mjs';
 
 const [out] = process.argv.slice(2);
-const PACKAGES = ['bash', 'clang22', 'clang22-extra-tools', 'lld22', 'dune', 'g++', 'git', 'make', 'musl-dev', 'ocaml'];
+const PACKAGES = ['bash', 'clang22', 'lld22', 'dune', 'g++', 'git', 'make', 'musl-dev', 'ocaml'];
 const EXCLUDED = ['dev', 'mnt', 'proc', 'run', 'sys', 'tmp', 'var/cache/apk'];
 
 const { vm, check } = await startVm({ out, packages: [...PACKAGES, 'erofs-utils'], memoryMiB: 3072 });
