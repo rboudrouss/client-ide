@@ -15,6 +15,7 @@ pnpm install
 make         # build clang and lld (long, needs several GB)
 make test    # check that both clangs produce the same objects
 make bench   # compile the same files with both clangs in the guest
+make bench-browser   # the same in headless Chromium, after make test or make bench
 ```
 
 An untracked `config.mk` may set the variables at the top of the `Makefile` (`BUILD`, `JOBS`, `EXTRA_PATH`…).
@@ -40,3 +41,5 @@ An untracked `config.mk` may set the variables at the top of the `Makefile` (`BU
 | C++ with `<iostream>`, `-O2` | 35.1 | 4.00 | 1.19 |
 | `sqlite3.c -O0` | 155 | 6.31 | 3.91 |
 | `sqlite3.c -O2` | 1178 | 38.4 | 32.3 |
+
+`make bench-browser` gives the same times in Chromium 156.
