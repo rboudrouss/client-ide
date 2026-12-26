@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <emscripten/syscalls.h>
 #include <limits.h>
 #include <poll.h>
 #include <spawn.h>
@@ -17,24 +18,27 @@
 
 enum {
   SYS_getcwd = 17,
-  SYS_fcntl = 25,
   SYS_ioctl = 29,
-  SYS_fchownat = 54,
-  SYS_fchown = 55,
-  SYS_ppoll = 73,
-  SYS_setpgid = 154,
-  SYS_getpgid = 155,
-  SYS_getsid = 156,
-  SYS_setsid = 157,
-  SYS_uname = 160,
   SYS_getuid = 174,
   SYS_geteuid = 175,
   SYS_getgid = 176,
   SYS_getegid = 177,
+  SYS_inotify_init1 = 26,
+  SYS_inotify_add_watch = 27,
+  SYS_inotify_rm_watch = 28,
   SYS_socket = 198,
+  SYS_socketpair = 199,
+  SYS_bind = 200,
+  SYS_listen = 201,
   SYS_connect = 203,
+  SYS_getsockname = 204,
+  SYS_getpeername = 205,
+  SYS_sendto = 206,
+  SYS_recvfrom = 207,
+  SYS_setsockopt = 208,
   SYS_getsockopt = 209,
   SYS_shutdown = 210,
+  SYS_accept4 = 242,
 };
 
 #define WASI_IMPORT(name) \
@@ -328,6 +332,45 @@ int __syscall_socket(int domain, int type, int protocol, int unused1, int unused
 
 int __syscall_connect(int fd, const struct sockaddr *address, socklen_t size, int unused1, int unused2, int unused3) {
   return linux_result(ul_call(SYS_connect, ul_imm(fd), ul_in(address, size), ul_imm(size)));
+}
+
+int __syscall_socketpair(int domain, int type, int protocol, int fds[2], int unused1, int unused2) {
+  return linux_result(ul_call(SYS_socketpair, ul_imm(domain), ul_imm(type), ul_imm(protocol), ul_out(fds, 2 * sizeof *fds)));
+}
+
+int __syscall_bind(int fd, const struct sockaddr *address, socklen_t size, int unused1, int unused2, int unused3) {
+  return linux_result(ul_call(SYS_bind, ul_imm(fd), ul_in(address, size), ul_imm(size)));
+}
+
+int __syscall_listen(int fd, int backlog, int unused1, int unused2, int unused3, int unused4) {
+  return linux_result(ul_call(SYS_listen, ul_imm(fd), ul_imm(backlog)));
+}
+
+int __syscall_accept4(int fd, struct sockaddr *restrict address, socklen_t *restrict size, int flags, int unused1, int unused2) {
+  return linux_result(ul_call(SYS_accept4, ul_imm(fd), ul_optional(ul_out, address, address ? *size : 0),
+                              ul_optional(ul_inout, size, sizeof *size), ul_imm(flags)));
+}
+
+int __syscall_getsockname(int fd, struct sockaddr *restrict address, socklen_t *restrict size, int unused1, int unused2, int unused3) {
+  return linux_result(ul_call(SYS_getsockname, ul_imm(fd), ul_out(address, *size), ul_inout(size, sizeof *size)));
+}
+
+int __syscall_getpeername(int fd, struct sockaddr *restrict address, socklen_t *restrict size, int unused1, int unused2, int unused3) {
+  return linux_result(ul_call(SYS_getpeername, ul_imm(fd), ul_out(address, *size), ul_inout(size, sizeof *size)));
+}
+
+int __syscall_sendto(int fd, const void *data, size_t length, int flags, const struct sockaddr *address, socklen_t size) {
+  return linux_result(ul_call(SYS_sendto, ul_imm(fd), ul_in(data, length), ul_imm(length), ul_imm(flags),
+                              ul_optional(ul_in, address, size), ul_imm(size)));
+}
+
+int __syscall_recvfrom(int fd, void *restrict data, size_t length, int flags, struct sockaddr *restrict address, socklen_t *restrict size) {
+  return linux_result(ul_call(SYS_recvfrom, ul_imm(fd), ul_out(data, length), ul_imm(length), ul_imm(flags),
+                              ul_optional(ul_out, address, address ? *size : 0), ul_optional(ul_inout, size, sizeof *size)));
+}
+
+int __syscall_setsockopt(int fd, int level, int option, const void *value, socklen_t size, int unused) {
+  return linux_result(ul_call(SYS_setsockopt, ul_imm(fd), ul_imm(level), ul_imm(option), ul_in(value, size), ul_imm(size)));
 }
 
 int __syscall_getsockopt(int fd, int level, int option, void *restrict value, socklen_t *restrict size, int unused) {
@@ -626,4 +669,59 @@ int system(const char *command) {
   while (waitpid(pid, &status, 0) < 0)
     if (errno != EINTR) return -1;
   return status;
+}
+
+int __syscall_fdatasync(int fd) {
+  return fsync(fd) ? -errno : 0;
+}
+
+int _msync_js(intptr_t address, size_t length, int protection, int flags, int fd, off_t offset) {
+  return -ENOSYS;
+}
+
+int flock(int fd, int operation) {
+  return checked(ul_call(SYS_flock, ul_imm(fd), ul_imm(operation)));
+}
+
+int inotify_init1(int flags) {
+  return checked(ul_call(SYS_inotify_init1, ul_imm(linux_open_flags(flags) | (flags & O_CLOEXEC ? LINUX_O_CLOEXEC : 0))));
+}
+
+int inotify_init(void) {
+  return inotify_init1(0);
+}
+
+int inotify_add_watch(int fd, const char *path, uint32_t events) {
+  return checked(ul_call(SYS_inotify_add_watch, ul_imm(fd), ul_str(path), ul_imm(events)));
+}
+
+int inotify_rm_watch(int fd, int watch) {
+  return checked(ul_call(SYS_inotify_rm_watch, ul_imm(fd), ul_imm(watch)));
+}
+
+enum { UL_SIG_DFL, UL_SIG_IGN, UL_SIG_CATCH, LAST_SIGNAL = 64 };
+UL_IMPORT("sigaction") int32_t ul_sigaction(uint32_t signal, uint32_t how);
+UL_IMPORT("sigtake") uint64_t ul_sigtake(uint64_t mask);
+
+int execve(const char *path, char *const argv[], char *const envp[]) {
+  static const int passed_to_child[] = { SIGHUP, SIGTERM, SIGUSR1, SIGUSR2, SIGCONT };
+  pid_t pid;
+  int status, error = spawn(&pid, path, 0, NULL, NULL, argv, envp);
+  if (error) {
+    errno = error;
+    return -1;
+  }
+  ul_sigaction(SIGINT, UL_SIG_IGN);
+  ul_sigaction(SIGQUIT, UL_SIG_IGN);
+  for (size_t i = 0; i < sizeof passed_to_child / sizeof *passed_to_child; i++) ul_sigaction(passed_to_child[i], UL_SIG_CATCH);
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    uint64_t taken = ul_sigtake(~0ull);
+    for (int signal = 1; signal <= LAST_SIGNAL; signal++)
+      if (taken >> (signal - 1) & 1 && signal != SIGCHLD) kill(pid, signal);
+  }
+  if (WIFSIGNALED(status)) {
+    ul_sigaction(WTERMSIG(status), UL_SIG_DFL);
+    kill(getpid(), WTERMSIG(status));
+  }
+  _Exit(WEXITSTATUS(status));
 }
