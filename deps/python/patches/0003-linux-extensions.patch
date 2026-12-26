@@ -1,0 +1,15 @@
+--- a/Python/dynload_shlib.c
++++ b/Python/dynload_shlib.c
+@@ -79,6 +79,12 @@
+ 
+     dlopenflags = _PyImport_GetDLOpenFlags(_PyInterpreterState_GET());
+ 
++#ifdef __wasi__
++    PyErr_Format(PyExc_ImportError,
++                 "%s is compiled for Linux, and this WebAssembly Python cannot load it: use /usr/bin/python3",
++                 pathname);
++    return NULL;
++#endif
+     handle = dlopen(pathname, dlopenflags);
+ 
+     if (handle == NULL) {

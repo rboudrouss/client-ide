@@ -1,0 +1,37 @@
+--- a/configure
++++ b/configure
+@@ -7208,7 +7208,7 @@
+   FreeBSD*) :
+     MULTIARCH="" ;; #(
+   *) :
+-    MULTIARCH=$($CC --print-multiarch 2>/dev/null)
++    MULTIARCH=$PLATFORM_TRIPLET
+  ;;
+ esac
+ 
+--- a/configure.ac
++++ b/configure.ac
+@@ -1194,7 +1194,7 @@
+   [Darwin*], [MULTIARCH=""],
+   [iOS], [MULTIARCH=""],
+   [FreeBSD*], [MULTIARCH=""],
+-  [MULTIARCH=$($CC --print-multiarch 2>/dev/null)]
++  [MULTIARCH=$PLATFORM_TRIPLET]
+ )
+ AC_SUBST([MULTIARCH])
+ 
+--- a/Misc/platform_triplet.c
++++ b/Misc/platform_triplet.c
+@@ -269,11 +269,7 @@
+ #  if defined(__EMSCRIPTEN__)
+ PLATFORM_TRIPLET=wasm32-emscripten
+ #  elif defined(__wasi__)
+-#    if defined(_REENTRANT)
+-PLATFORM_TRIPLET=wasm32-wasi-threads
+-#    else
+-PLATFORM_TRIPLET=wasm32-wasi
+-#    endif
++PLATFORM_TRIPLET=aarch64-linux-musl
+ #  else
+ #    error unknown wasm32 platform
+ #  endif

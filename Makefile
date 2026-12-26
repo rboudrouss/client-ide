@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml image site dev preview test bench bench-browser
+.PHONY: all unkernel llvm ocaml python image site dev preview test bench bench-browser
 
-all: unkernel llvm ocaml image site
+all: unkernel llvm ocaml python image site
 
 -include config.mk
 
@@ -46,9 +46,25 @@ ocaml-platform_SHA := 02ee3db782570590c1b13571f234bb84f95130a4b46cc0a61101d86235
 ocaml-lsp-server_URL := https://github.com/ocaml/ocaml-lsp/releases/download/1.21.0-4.14/lsp-1.21.0-4.14.tbz
 ocaml-lsp-server_SHA := f2de91772b72116d4746e1208c28ebe61a09e000313c9af92a0616df639637ec
 
+python_URL := https://www.python.org/ftp/python/3.14.11/Python-3.14.11.tar.xz
+python_SHA := 700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335
+
+zlib_URL := https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.xz
+zlib_SHA := 38ef96b8dfe510d42707d9c781877914792541133e1870841463bfa73f883e32
+
+bzip2_URL := https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+bzip2_SHA := ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269
+
+xz_URL := https://github.com/tukaani-project/xz/releases/download/v5.8.2/xz-5.8.2.tar.xz
+xz_SHA := 890966ec3f5d5cc151077879e157c0593500a522f413ac50ba26d22a9a145214
+
+zstd_URL := https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+zstd_SHA := eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
+
 sqlite_URL := https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz
 sqlite_SHA := 1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
 
+.PRECIOUS: $(SRC)/%/.fetched
 $(SRC)/%/.fetched:
 	mkdir -p $(DL) $(SRC)/$*
 	archive=$(DL)/$(notdir $($*_URL))
@@ -153,6 +169,72 @@ $(OUT)/bin/clangd: $(TBLGEN)/bin/clang-tblgen $(POSIX)/threads/.installed
 	$(NICE) ninja -C $(BUILD)/clangd -j $(JOBS) clangd
 	cp -L $(BUILD)/clangd/bin/clangd $@
 
+THREADS := wasm32-wasip1-threads
+THREADS_CC := $(WASI_CC) --target=$(THREADS) -pthread
+PYTHON := $(BUILD)/python
+PYTHON_HOST := $(BUILD)/python-host
+PYTHON_LIBS := $(BUILD)/python-libs
+SQLITE_OPTIONS := THREADSAFE=1 OMIT_WAL MAX_MMAP_SIZE=0 ENABLE_FTS3 ENABLE_FTS4 ENABLE_FTS5 ENABLE_RTREE \
+  ENABLE_COLUMN_METADATA ENABLE_DBSTAT_VTAB ENABLE_MATH_FUNCTIONS ENABLE_UNLOCK_NOTIFY SECURE_DELETE
+zlib_LIBRARY := libz.a
+zlib_SOURCES := *.c
+zlib_FLAGS := -DHAVE_UNISTD_H
+bzip2_LIBRARY := libbz2.a
+bzip2_SOURCES := blocksort.c bzlib.c compress.c crctable.c decompress.c huffman.c randtable.c
+zstd_LIBRARY := libzstd.a
+zstd_SOURCES := lib/common/*.c lib/compress/*.c lib/decompress/*.c lib/dictBuilder/*.c
+sqlite_LIBRARY := libsqlite3.a
+sqlite_SOURCES := sqlite3.c
+sqlite_FLAGS := $(SQLITE_OPTIONS:%=-DSQLITE_%)
+
+python: $(OUT)/bin/python3
+
+$(PYTHON_LIBS)/%.built: $(SRC)/%/.fetched $(POSIX)/threads/.installed
+	rm -rf $(PYTHON_LIBS)/$*
+	mkdir -p $(PYTHON_LIBS)/$*
+	cd $(PYTHON_LIBS)/$*
+	$(NICE) $(THREADS_CC) -O2 $($*_FLAGS) -c $(addprefix $(SRC)/$*/,$($*_SOURCES))
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs $($*_LIBRARY) *.o
+	touch $@
+
+$(PYTHON_LIBS)/xz.built: $(SRC)/xz/.fetched $(POSIX)/threads/.installed
+	rm -rf $(PYTHON_LIBS)/xz
+	mkdir -p $(PYTHON_LIBS)/xz
+	cd $(PYTHON_LIBS)/xz
+	$(SRC)/xz/configure --host=wasm32-wasi --disable-shared --enable-threads=no --disable-nls --disable-doc --disable-scripts \
+	  --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-lzma-links \
+	  CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib
+	$(NICE) $(MAKE) -j $(JOBS)
+	cp src/liblzma/.libs/liblzma.a .
+	touch $@
+
+$(PYTHON_HOST)/python: $(SRC)/python/.fetched
+	mkdir -p $(@D)
+	cd $(@D)
+	$(SRC)/python/configure --without-ensurepip --disable-test-modules
+	$(NICE) $(MAKE) -j $(JOBS)
+	touch $@
+
+$(OUT)/bin/python3: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(foreach lib,zlib bzip2 xz zstd sqlite,$(PYTHON_LIBS)/$(lib).built)
+	mkdir -p $(PYTHON)
+	cd $(PYTHON)
+	PKG_CONFIG=false MODULE_BUILDTYPE=static \
+	ac_cv_file__dev_ptmx=yes ac_cv_file__dev_ptc=no ac_cv_buggy_getaddrinfo=no ac_cv_aligned_required=no ac_cv_broken_sem_getvalue=no \
+	ac_cv_func_eventfd=no ac_cv_disable_int_conversion=yes \
+	ZLIB_CFLAGS="-I$(SRC)/zlib" ZLIB_LIBS="$(PYTHON_LIBS)/zlib/libz.a" \
+	BZIP2_CFLAGS="-I$(SRC)/bzip2" BZIP2_LIBS="$(PYTHON_LIBS)/bzip2/libbz2.a" \
+	LIBLZMA_CFLAGS="-I$(SRC)/xz/src/liblzma/api" LIBLZMA_LIBS="$(PYTHON_LIBS)/xz/liblzma.a" \
+	LIBZSTD_CFLAGS="-I$(SRC)/zstd/lib" LIBZSTD_LIBS="$(PYTHON_LIBS)/zstd/libzstd.a" \
+	LIBSQLITE3_CFLAGS="-I$(SRC)/sqlite" LIBSQLITE3_LIBS="-L$(PYTHON_LIBS)/sqlite -lsqlite3" \
+	$(SRC)/python/configure --host=aarch64-alpine-linux-musl --build=x86_64-linux-gnu --with-build-python=$(PYTHON_HOST)/python \
+	  --prefix=/usr --with-suffix= --without-ensurepip --without-mimalloc --disable-test-modules \
+	  CFLAGS=-DTHREAD_STACK_SIZE=524288 \
+	  CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib READELF=true \
+	  LDFLAGS="-Wl,--import-memory,--export-memory,--initial-memory=41943040,--max-memory=4294967296 -Wl,-z,stack-size=2097152,--stack-first"
+	$(NICE) $(MAKE) -j $(JOBS) -W $(SRC)/python/Programs/python.c python
+	$(SRC)/wasi-sdk/bin/llvm-strip python -o $@
+	for name in python python3.14; do ln -sf python3 $(OUT)/bin/$$name; done
+
 OCAML_TOOLS := ocamlc ocamldep ocamllex ocamlmklib ocamlobjinfo ocamlopt
 WASI_WRAPPED := args_get args_sizes_get clock_res_get clock_time_get environ_get environ_sizes_get \
   fd_fdstat_get fd_pread fd_pwrite fd_read fd_seek fd_write random_get
@@ -189,7 +271,7 @@ $(OUT)/bin/ocamllsp: $(SRC)/ocaml-lsp-server/.fetched $(wildcard deps/ocaml-lsp-
 
 image: $(OUT)/image.erofs
 
-$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp
+$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/python3
 	$(NICE) node vm/image.mjs $(OUT)
 
 VITE := env OUT=$(OUT) SRC=$(SRC) node_modules/.bin/vite
@@ -212,6 +294,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/build.mjs $(OUT) $(SRC)
 	node tests/ocaml.mjs $(OUT)
 	node tests/ocamllsp.mjs $(OUT)
+	node tests/python.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 
 bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched

@@ -1,0 +1,195 @@
+--- a/Modules/_posixsubprocess.c
++++ b/Modules/_posixsubprocess.c
+@@ -301,6 +301,9 @@
+ }
+ 
+ 
++#ifdef __wasi__
++#include "_posixsubprocess_wasi.h"
++#else
+ /* This function must be async-signal-safe as it is called from child_exec()
+  * after fork() or vfork().
+  */
+@@ -960,6 +963,7 @@
+     _exit(255);
+     return 0;  /* Dead code to avoid a potential compiler warning. */
+ }
++#endif
+ 
+ /*[clinic input]
+ _posixsubprocess.fork_exec as subprocess_fork_exec
+--- a/Modules/_posixsubprocess_wasi.h
++++ b/Modules/_posixsubprocess_wasi.h
+@@ -0,0 +1,172 @@
++#include <dirent.h>
++#include <spawn.h>
++#include <sys/stat.h>
++
++#define PyOS_BeforeFork()
++#define PyOS_AfterFork_Parent()
++
++static int
++add_inherited_fds(posix_spawn_file_actions_t *actions, int close_fds,
++                  const int *fds_to_keep, Py_ssize_t fds_to_keep_len)
++{
++    for (Py_ssize_t i = 0; i < fds_to_keep_len; i++) {
++        int error = posix_spawn_file_actions_adddup2(actions, fds_to_keep[i], fds_to_keep[i]);
++        if (error) {
++            return error;
++        }
++    }
++    DIR *open_fds = close_fds ? opendir("/proc/self/fd") : NULL;
++    if (open_fds == NULL) {
++        return 0;
++    }
++    int error = 0;
++    struct dirent *entry;
++    while (!error && (entry = readdir(open_fds))) {
++        int fd = atoi(entry->d_name);
++        int kept = fd < 3 || fcntl(fd, F_GETFD) != 0;
++        for (Py_ssize_t i = 0; i < fds_to_keep_len; i++) {
++            kept |= fds_to_keep[i] == fd;
++        }
++        if (!kept) {
++            error = posix_spawn_file_actions_addclose(actions, fd);
++        }
++    }
++    closedir(open_fds);
++    return error;
++}
++
++static int
++add_standard_fds(posix_spawn_file_actions_t *actions, int moved[3])
++{
++    int error = 0;
++    for (int fd = 0; !error && fd < 3; fd++) {
++        if (moved[fd] >= 0 && moved[fd] < fd) {
++            moved[fd] = fcntl(moved[fd], F_DUPFD_CLOEXEC, 3);
++            if (moved[fd] < 0) {
++                return errno;
++            }
++        }
++        if (moved[fd] >= 0) {
++            error = posix_spawn_file_actions_adddup2(actions, moved[fd], fd);
++        }
++    }
++    return error;
++}
++
++static int
++spawn_first(pid_t *pid, char *const exec_array[],
++            const posix_spawn_file_actions_t *actions,
++            const posix_spawnattr_t *attributes,
++            char *const argv[], char *const envp[])
++{
++    int first_error = 0, error = ENOENT;
++    for (int i = 0; exec_array[i]; i++) {
++        error = posix_spawn(pid, exec_array[i], actions, attributes, argv, envp ? envp : environ);
++        if (!error) {
++            return 0;
++        }
++        if (error != ENOENT && error != ENOTDIR && !first_error) {
++            first_error = error;
++        }
++    }
++    return first_error ? first_error : error;
++}
++
++static void
++report_spawn_error(int errpipe_write, int error, const char *cwd)
++{
++    char message[60];
++    struct stat info;
++    int bad_cwd = cwd && (stat(cwd, &info) || !S_ISDIR(info.st_mode) || access(cwd, X_OK));
++    snprintf(message, sizeof(message), "OSError:%X:%s", error, bad_cwd ? "noexec:chdir" : "");
++    _Py_write_noraise(errpipe_write, message, strlen(message));
++}
++
++static pid_t
++do_fork_exec(char *const exec_array[],
++             char *const argv[],
++             char *const envp[],
++             const char *cwd,
++             int p2cread, int p2cwrite,
++             int c2pread, int c2pwrite,
++             int errread, int errwrite,
++             int errpipe_read, int errpipe_write,
++             int close_fds, int restore_signals,
++             int call_setsid, pid_t pgid_to_set,
++             gid_t gid,
++             Py_ssize_t extra_group_size, const gid_t *extra_groups,
++             uid_t uid, int child_umask,
++             const void *child_sigmask,
++             int *fds_to_keep, Py_ssize_t fds_to_keep_len,
++             PyObject *preexec_fn,
++             PyObject *preexec_fn_args_tuple)
++{
++    enum { NO_CHILD = INT_MAX };
++    if (preexec_fn != Py_None) {
++        const char message[] = "SubprocessError:0:preexec_fn needs fork(), which WebAssembly programs lack";
++        _Py_write_noraise(errpipe_write, message, sizeof(message) - 1);
++        return NO_CHILD;
++    }
++
++    pid_t pid = NO_CHILD;
++    int standard_fds[3] = { p2cread, c2pwrite, errwrite };
++    posix_spawn_file_actions_t actions;
++    posix_spawnattr_t attributes;
++    posix_spawn_file_actions_init(&actions);
++    posix_spawnattr_init(&attributes);
++
++    short flags = 0;
++    if (restore_signals) {
++        sigset_t signals;
++        sigemptyset(&signals);
++        sigaddset(&signals, SIGPIPE);
++        sigaddset(&signals, SIGXFSZ);
++        posix_spawnattr_setsigdefault(&attributes, &signals);
++        flags |= POSIX_SPAWN_SETSIGDEF;
++    }
++    if (call_setsid) {
++        flags |= POSIX_SPAWN_SETSID;
++    }
++    if (pgid_to_set >= 0) {
++        posix_spawnattr_setpgroup(&attributes, pgid_to_set);
++        flags |= POSIX_SPAWN_SETPGROUP;
++    }
++    posix_spawnattr_setflags(&attributes, flags);
++
++    int fds_to_keep_in_child = 0;
++    for (Py_ssize_t i = 0; i < fds_to_keep_len; i++) {
++        if (fds_to_keep[i] != errpipe_write) {
++            fds_to_keep[fds_to_keep_in_child++] = fds_to_keep[i];
++        }
++    }
++    int error = cwd ? posix_spawn_file_actions_addchdir_np(&actions, cwd) : 0;
++    if (!error) {
++        error = add_standard_fds(&actions, standard_fds);
++    }
++    if (!error) {
++        error = add_inherited_fds(&actions, close_fds, fds_to_keep, fds_to_keep_in_child);
++    }
++    if (!error) {
++        Py_BEGIN_ALLOW_THREADS
++        mode_t old_umask = child_umask >= 0 ? umask(child_umask) : 0;
++        error = spawn_first(&pid, exec_array, &actions, &attributes, argv, envp);
++        if (child_umask >= 0) {
++            umask(old_umask);
++        }
++        Py_END_ALLOW_THREADS
++    }
++    if (error) {
++        report_spawn_error(errpipe_write, error, cwd);
++        pid = NO_CHILD;
++    }
++
++    int original[3] = { p2cread, c2pwrite, errwrite };
++    for (int fd = 0; fd < 3; fd++) {
++        if (standard_fds[fd] != original[fd]) {
++            close(standard_fds[fd]);
++        }
++    }
++    posix_spawn_file_actions_destroy(&actions);
++    posix_spawnattr_destroy(&attributes);
++    return pid;
++}

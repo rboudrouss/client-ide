@@ -1,0 +1,87 @@
+--- a/Python/ceval.c
++++ b/Python/ceval.c
+@@ -375,6 +375,9 @@
+ #  define Py_C_STACK_SIZE 320000
+ #elif defined(_WIN32)
+    // Don't define Py_C_STACK_SIZE, ask the O/S
++#elif defined(__wasi__)
++   // What fits in the 500 kB that Chromium gives a worker, see _Py_get_machine_stack_pointer()
++#  define Py_C_STACK_SIZE 320000
+ #elif defined(__ANDROID__)
+ #  define Py_C_STACK_SIZE 1200000
+ #elif defined(__sparc__)
+@@ -466,7 +469,7 @@
+     // us a way to detect it, so we have to assume any non-glibc,
+     // non-Android Linux is musl and mustn't rely on pthread_getattr_np.
+ #  if defined(HAVE_PTHREAD_GETATTR_NP) && !defined(_AIX) && \
+-        !defined(__NetBSD__) && \
++        !defined(__NetBSD__) && !defined(__wasi__) && \
+         (defined(__GLIBC__) || defined(__ANDROID__) || !defined(__linux__))
+     size_t stack_size, guard_size;
+     void *stack_addr;
+--- a/Include/internal/pycore_pystate.h
++++ b/Include/internal/pycore_pystate.h
+@@ -324,8 +324,16 @@
+ }
+ #endif
+ 
+-static inline uintptr_t
+-_Py_get_machine_stack_pointer(void) {
++static inline Py_ALWAYS_INLINE uintptr_t
++_Py_get_machine_stack_pointer(void)
++{
++#ifdef __wasi__
++    /* The stack in linear memory is the one that has a pointer, but the
++       engine's own stack is the one that overflows. A function that checks
++       its recursion uses about as much of both with these bytes in its frame. */
++    char reserved[256];
++    __asm__ volatile("" : : "r"(reserved) : "memory");
++#endif
+ #if _Py__has_builtin(__builtin_frame_address) || defined(__GNUC__)
+     return (uintptr_t)__builtin_frame_address(0);
+ #elif defined(_MSC_VER)
+@@ -337,7 +345,7 @@
+ #endif
+ }
+ 
+-static inline intptr_t
++static inline Py_ALWAYS_INLINE intptr_t
+ _Py_RecursionLimit_GetMargin(PyThreadState *tstate)
+ {
+     _PyThreadStateImpl *_tstate = (_PyThreadStateImpl *)tstate;
+--- a/Include/internal/pycore_ceval.h
++++ b/Include/internal/pycore_ceval.h
+@@ -197,7 +197,7 @@
+ 
+ /* --- _Py_EnterRecursiveCall() ----------------------------------------- */
+ 
+-static inline int _Py_MakeRecCheck(PyThreadState *tstate)  {
++static inline Py_ALWAYS_INLINE int _Py_MakeRecCheck(PyThreadState *tstate)  {
+     uintptr_t here_addr = _Py_get_machine_stack_pointer();
+     _PyThreadStateImpl *_tstate = (_PyThreadStateImpl *)tstate;
+     // Overflow if stack pointer is between soft limit and the base of the hardware stack.
+@@ -219,12 +219,12 @@
+ int _Py_CheckRecursiveCallPy(
+     PyThreadState *tstate);
+ 
+-static inline int _Py_EnterRecursiveCallTstate(PyThreadState *tstate,
+-                                               const char *where) {
++static inline Py_ALWAYS_INLINE int _Py_EnterRecursiveCallTstate(PyThreadState *tstate,
++                                                                const char *where) {
+     return (_Py_MakeRecCheck(tstate) && _Py_CheckRecursiveCall(tstate, where));
+ }
+ 
+-static inline int _Py_EnterRecursiveCall(const char *where) {
++static inline Py_ALWAYS_INLINE int _Py_EnterRecursiveCall(const char *where) {
+     PyThreadState *tstate = _PyThreadState_GET();
+     return _Py_EnterRecursiveCallTstate(tstate, where);
+ }
+@@ -235,7 +235,7 @@
+ 
+ PyAPI_FUNC(void) _Py_InitializeRecursionLimits(PyThreadState *tstate);
+ 
+-static inline int _Py_ReachedRecursionLimit(PyThreadState *tstate)  {
++static inline Py_ALWAYS_INLINE int _Py_ReachedRecursionLimit(PyThreadState *tstate)  {
+     uintptr_t here_addr = _Py_get_machine_stack_pointer();
+     _PyThreadStateImpl *_tstate = (_PyThreadStateImpl *)tstate;
+     assert(_tstate->c_stack_hard_limit != 0);

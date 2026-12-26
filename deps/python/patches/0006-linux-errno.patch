@@ -1,0 +1,140 @@
+--- a/Include/internal/pycore_fileutils.h
++++ b/Include/internal/pycore_fileutils.h
+@@ -317,6 +317,13 @@
+ // Export for '_remote_debugging' shared extension
+ PyAPI_FUNC(PyObject*) _Py_strerror(int code);
+ 
++#ifdef __wasi__
++#  include <linux_errno.h>
++#else
++#  define linux_errno(error) (error)
++#  define errno_from_linux(number) (number)
++#endif
++
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/Modules/errnomodule.c
++++ b/Modules/errnomodule.c
+@@ -8,6 +8,12 @@
+ 
+ #include "Python.h"
+ #include <errno.h>                // EPIPE
++#ifdef __wasi__
++#  include <linux_errno.h>
++#  undef ENOTCAPABLE
++#else
++#  define linux_errno(error) (error)
++#endif
+ 
+ /* Windows socket errors (WSA*)  */
+ #ifdef MS_WINDOWS
+@@ -63,7 +69,7 @@
+         return -1;
+     }
+ 
+-    PyObject *code = PyLong_FromLong(code_int);
++    PyObject *code = PyLong_FromLong(linux_errno(code_int));
+     if (!code) {
+         Py_DECREF(name);
+         return -1;
+--- a/Modules/_io/bufferedio.c
++++ b/Modules/_io/bufferedio.c
+@@ -767,7 +767,7 @@
+     PyObject *err;
+     PyErr_Clear();
+     err = PyObject_CallFunction(PyExc_BlockingIOError, "isn",
+-                                errno, msg, written);
++                                linux_errno(errno), msg, written);
+     if (err)
+         PyErr_SetObject(PyExc_BlockingIOError, err);
+     Py_XDECREF(err);
+@@ -899,7 +899,7 @@
+         int overflow;
+         int myerrno = PyLong_AsLongAndOverflow(env_err->myerrno, &overflow);
+         PyErr_Clear();
+-        if (myerrno == EINTR) {
++        if (myerrno == linux_errno(EINTR)) {
+             Py_DECREF(exc);
+             return 1;
+         }
+--- a/Modules/posixmodule.c
++++ b/Modules/posixmodule.c
+@@ -13289,7 +13289,7 @@
+ os_strerror_impl(PyObject *module, int code)
+ /*[clinic end generated code: output=baebf09fa02a78f2 input=75a8673d97915a91]*/
+ {
+-    return _Py_strerror(code);
++    return _Py_strerror(errno_from_linux(code));
+ }
+ 
+ 
+--- a/Modules/_posixsubprocess_wasi.h
++++ b/Modules/_posixsubprocess_wasi.h
+@@ -78,7 +78,7 @@
+     char message[60];
+     struct stat info;
+     int bad_cwd = cwd && (stat(cwd, &info) || !S_ISDIR(info.st_mode) || access(cwd, X_OK));
+-    snprintf(message, sizeof(message), "OSError:%X:%s", error, bad_cwd ? "noexec:chdir" : "");
++    snprintf(message, sizeof(message), "OSError:%X:%s", linux_errno(error), bad_cwd ? "noexec:chdir" : "");
+     _Py_write_noraise(errpipe_write, message, strlen(message));
+ }
+ 
+--- a/Modules/socketmodule.c
++++ b/Modules/socketmodule.c
+@@ -3490,6 +3490,9 @@
+                          (void *)&flag, &flagsize);
+         if (res < 0)
+             return s->errorhandler();
++        if (level == SOL_SOCKET && optname == SO_ERROR) {
++            flag = linux_errno(flag);
++        }
+         return PyLong_FromLong(flag);
+     }
+ #ifdef AF_VSOCK
+@@ -3777,7 +3780,7 @@
+         return NULL;
+     }
+ 
+-    return PyLong_FromLong((long) res);
++    return PyLong_FromLong((long) linux_errno(res));
+ }
+ 
+ PyDoc_STRVAR(connect_ex_doc,
+--- a/Objects/exceptions.c
++++ b/Objects/exceptions.c
+@@ -9,6 +9,7 @@
+ #include "pycore_abstract.h"      // _PyObject_RealIsSubclass()
+ #include "pycore_ceval.h"         // _Py_EnterRecursiveCall
+ #include "pycore_exceptions.h"    // struct _Py_exc_state
++#include "pycore_fileutils.h"     // linux_errno()
+ #include "pycore_initconfig.h"
+ #include "pycore_modsupport.h"    // _PyArg_NoKeywords()
+ #include "pycore_object.h"
+@@ -4486,7 +4487,7 @@
+ 
+ #define ADD_ERRNO(TYPE, CODE) \
+     do { \
+-        PyObject *_code = PyLong_FromLong(CODE); \
++        PyObject *_code = PyLong_FromLong(linux_errno(CODE)); \
+         assert(_PyObject_RealIsSubclass(PyExc_ ## TYPE, PyExc_OSError)); \
+         if (!_code || PyDict_SetItem(state->errnomap, _code, PyExc_ ## TYPE)) { \
+             Py_XDECREF(_code); \
+--- a/Python/errors.c
++++ b/Python/errors.c
+@@ -898,12 +898,12 @@
+ 
+     if (filenameObject != NULL) {
+         if (filenameObject2 != NULL)
+-            args = Py_BuildValue("(iOOiO)", i, message, filenameObject, 0, filenameObject2);
++            args = Py_BuildValue("(iOOiO)", linux_errno(i), message, filenameObject, 0, filenameObject2);
+         else
+-            args = Py_BuildValue("(iOO)", i, message, filenameObject);
++            args = Py_BuildValue("(iOO)", linux_errno(i), message, filenameObject);
+     } else {
+         assert(filenameObject2 == NULL);
+-        args = Py_BuildValue("(iO)", i, message);
++        args = Py_BuildValue("(iO)", linux_errno(i), message);
+     }
+     Py_DECREF(message);
+ 

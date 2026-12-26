@@ -1,0 +1,55 @@
+--- a/Python/parking_lot.c
++++ b/Python/parking_lot.c
+@@ -1,10 +1,12 @@
+ #include "Python.h"
+ 
++#include "pycore_ceval.h"         // _PY_SIGNALS_PENDING_BIT
+ #include "pycore_llist.h"
+ #include "pycore_lock.h"          // _PyRawMutex
+ #include "pycore_parking_lot.h"
+ #include "pycore_pyerrors.h"      // _Py_FatalErrorFormat
+ #include "pycore_pystate.h"       // _PyThreadState_GET
++#include "pycore_runtime.h"       // _PyRuntime
+ #include "pycore_semaphore.h"     // _PySemaphore
+ #include "pycore_time.h"          // _PyTime_Add()
+ 
+@@ -93,6 +95,39 @@
+ #endif
+ }
+ 
++#ifdef __wasi__
++/* Signals do not interrupt a WebAssembly thread that waits on a condition. */
++static int
++wait_for_condition_or_signal(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *deadline)
++{
++    enum { SLICE_NS = 50 * 1000 * 1000, SECOND_NS = 1000 * 1000 * 1000 };
++    if (!_Py_IsMainThread()) {
++        return deadline ? pthread_cond_timedwait(cond, mutex, deadline) : pthread_cond_wait(cond, mutex);
++    }
++    for (;;) {
++        struct timespec slice;
++        clock_gettime(CLOCK_REALTIME, &slice);
++        slice.tv_nsec += SLICE_NS;
++        if (slice.tv_nsec >= SECOND_NS) {
++            slice.tv_nsec -= SECOND_NS;
++            slice.tv_sec++;
++        }
++        int is_last = deadline && (slice.tv_sec > deadline->tv_sec ||
++            (slice.tv_sec == deadline->tv_sec && slice.tv_nsec >= deadline->tv_nsec));
++        int err = pthread_cond_timedwait(cond, mutex, is_last ? deadline : &slice);
++        if (err != ETIMEDOUT || is_last) {
++            return err;
++        }
++        PyThreadState *main_tstate = _PyRuntime.main_tstate;
++        if (main_tstate && (_Py_atomic_load_uintptr_relaxed(&main_tstate->eval_breaker) & _PY_SIGNALS_PENDING_BIT)) {
++            return 0;
++        }
++    }
++}
++#define pthread_cond_timedwait wait_for_condition_or_signal
++#define pthread_cond_wait(cond, mutex) wait_for_condition_or_signal(cond, mutex, NULL)
++#endif
++
+ static int
+ _PySemaphore_PlatformWait(_PySemaphore *sema, PyTime_t timeout)
+ {
