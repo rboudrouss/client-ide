@@ -86,6 +86,8 @@ int main(int argc, char **argv) {
   mkdir("directory", 0777);
   check(!chdir("directory") && !shell("pwd > ../output") && getcwd(path, sizeof path) && strcat(path, "\n") && file_has("../output", path),
         "a child starts in the current directory");
+  struct rlimit limit;
+  check(!getrlimit(RLIMIT_NOFILE, &limit) && limit.rlim_cur >= 256 && limit.rlim_cur <= limit.rlim_max, "getrlimit");
   check(getpid() > 1 && getppid() > 1, "getpid");
   return failures > 0;
 }

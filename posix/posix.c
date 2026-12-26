@@ -8,88 +8,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include "unkernel-linux.h"
-
-enum {
-  SYS_dup = 23,
-  SYS_dup3 = 24,
-  SYS_faccessat = 48,
-  SYS_chdir = 49,
-  SYS_fchmod = 52,
-  SYS_fchmodat = 53,
-  SYS_openat = 56,
-  SYS_pipe2 = 59,
-  SYS_newfstatat = 79,
-  SYS_fstat = 80,
-  SYS_kill = 129,
-  SYS_getrusage = 165,
-  SYS_umask = 166,
-  SYS_getpid = 172,
-  SYS_getppid = 173,
-  SYS_wait4 = 260,
-};
-
-enum {
-  LINUX_AT_FDCWD = -100,
-  LINUX_AT_SYMLINK_NOFOLLOW = 0x100,
-  LINUX_O_WRONLY = 01,
-  LINUX_O_RDWR = 02,
-  LINUX_O_CREAT = 0100,
-  LINUX_O_EXCL = 0200,
-  LINUX_O_TRUNC = 01000,
-  LINUX_O_APPEND = 02000,
-  LINUX_O_NONBLOCK = 04000,
-  LINUX_O_DSYNC = 010000,
-  LINUX_O_DIRECTORY = 040000,
-  LINUX_O_NOFOLLOW = 0100000,
-  LINUX_O_CLOEXEC = 02000000,
-  LINUX_O_SYNC = 04010000,
-};
-
-static const unsigned char wasi_errno[] = {
-  [1] = EPERM, [2] = ENOENT, [3] = ESRCH, [4] = EINTR, [5] = EIO, [6] = ENXIO, [7] = E2BIG, [8] = ENOEXEC,
-  [9] = EBADF, [10] = ECHILD, [11] = EAGAIN, [12] = ENOMEM, [13] = EACCES, [14] = EFAULT, [16] = EBUSY,
-  [17] = EEXIST, [18] = EXDEV, [19] = ENODEV, [20] = ENOTDIR, [21] = EISDIR, [22] = EINVAL, [23] = ENFILE,
-  [24] = EMFILE, [25] = ENOTTY, [26] = ETXTBSY, [27] = EFBIG, [28] = ENOSPC, [29] = ESPIPE, [30] = EROFS,
-  [31] = EMLINK, [32] = EPIPE, [33] = EDOM, [34] = ERANGE, [35] = EDEADLK, [36] = ENAMETOOLONG, [37] = ENOLCK,
-  [38] = ENOSYS, [39] = ENOTEMPTY, [40] = ELOOP, [42] = ENOMSG, [43] = EIDRM, [67] = ENOLINK, [71] = EPROTO,
-  [72] = EMULTIHOP, [74] = EBADMSG, [75] = EOVERFLOW, [84] = EILSEQ, [88] = ENOTSOCK, [89] = EDESTADDRREQ,
-  [90] = EMSGSIZE, [91] = EPROTOTYPE, [92] = ENOPROTOOPT, [93] = EPROTONOSUPPORT, [95] = ENOTSUP,
-  [97] = EAFNOSUPPORT, [98] = EADDRINUSE, [99] = EADDRNOTAVAIL, [100] = ENETDOWN, [101] = ENETUNREACH,
-  [102] = ENETRESET, [103] = ECONNABORTED, [104] = ECONNRESET, [105] = ENOBUFS, [106] = EISCONN,
-  [107] = ENOTCONN, [110] = ETIMEDOUT, [111] = ECONNREFUSED, [113] = EHOSTUNREACH, [114] = EALREADY,
-  [115] = EINPROGRESS, [116] = ESTALE, [122] = EDQUOT, [125] = ECANCELED, [130] = EOWNERDEAD, [131] = ENOTRECOVERABLE,
-};
-
-static int error_number(int64_t result) {
-  uint64_t linux_errno = -result;
-  int converted = linux_errno < sizeof wasi_errno ? wasi_errno[linux_errno] : 0;
-  return converted ? converted : EINVAL;
-}
-
-static int64_t checked(int64_t result) {
-  if (result >= 0) return result;
-  errno = error_number(result);
-  return -1;
-}
-
-static int64_t linux_directory(int fd) {
-  return fd == AT_FDCWD ? LINUX_AT_FDCWD : fd;
-}
-
-static uint32_t linux_open_flags(int flags) {
-  static const struct { int wasi, linux; } conversions[] = {
-    { O_CREAT, LINUX_O_CREAT }, { O_EXCL, LINUX_O_EXCL }, { O_TRUNC, LINUX_O_TRUNC }, { O_APPEND, LINUX_O_APPEND },
-    { O_NONBLOCK, LINUX_O_NONBLOCK }, { O_DSYNC, LINUX_O_DSYNC }, { O_SYNC, LINUX_O_SYNC },
-    { O_DIRECTORY, LINUX_O_DIRECTORY }, { O_NOFOLLOW, LINUX_O_NOFOLLOW },
-  };
-  uint32_t converted = 0;
-  if ((flags & O_RDWR) == O_RDWR) converted = LINUX_O_RDWR;
-  else if (flags & O_WRONLY) converted = LINUX_O_WRONLY;
-  for (size_t i = 0; i < sizeof conversions / sizeof *conversions; i++)
-    if (flags & conversions[i].wasi) converted |= conversions[i].linux;
-  return converted;
-}
+#include "linux.h"
 
 int __real_chdir(const char *path);
 
@@ -99,10 +18,10 @@ int __wrap_chdir(const char *path) {
 }
 
 __attribute__((constructor(101))) static void start_in_working_directory(void) {
-  int size = ul_start_cwd(NULL, 0);
+  int size = ul_start_cwd(0, 0);
   if (size <= 1) return;
   char *path = malloc(size);
-  if (path && ul_start_cwd(path, size) == size) __real_chdir(path);
+  if (path && ul_start_cwd(ul_address(path), size) == size) __real_chdir(path);
   free(path);
 }
 
@@ -150,37 +69,6 @@ mode_t umask(mode_t mask) {
   return ul_call(SYS_umask, ul_imm(mask));
 }
 
-struct linux_time {
-  int64_t seconds, fraction;
-};
-
-struct linux_stat {
-  uint64_t dev, ino;
-  uint32_t mode, nlink, uid, gid;
-  uint64_t rdev, pad1;
-  int64_t size;
-  int32_t blksize, pad2;
-  int64_t blocks;
-  struct linux_time atime, mtime, ctime;
-  uint32_t unused[2];
-};
-_Static_assert(sizeof(struct linux_stat) == 128, "arm64 layout");
-
-static struct timespec timespec_of(struct linux_time time) {
-  return (struct timespec){ .tv_sec = time.seconds, .tv_nsec = time.fraction };
-}
-
-static int convert_stat(int64_t result, const struct linux_stat *from, struct stat *to) {
-  if (checked(result) < 0) return -1;
-  *to = (struct stat){
-    .st_dev = from->dev, .st_ino = from->ino, .st_nlink = from->nlink, .st_mode = from->mode,
-    .st_uid = from->uid, .st_gid = from->gid, .st_rdev = from->rdev, .st_size = from->size,
-    .st_blksize = from->blksize, .st_blocks = from->blocks, .st_atim = timespec_of(from->atime),
-    .st_mtim = timespec_of(from->mtime), .st_ctim = timespec_of(from->ctime),
-  };
-  return 0;
-}
-
 int __wrap_fstatat(int directory, const char *restrict path, struct stat *restrict stat, int flags) {
   struct linux_stat result;
   int linux_flags = flags & AT_SYMLINK_NOFOLLOW ? LINUX_AT_SYMLINK_NOFOLLOW : 0;
@@ -215,29 +103,24 @@ int __wrap_pipe(int fds[2]) {
 }
 
 pid_t getpid(void) {
-  return ul_syscall(SYS_getpid, 0, NULL);
+  return ul_syscall(SYS_getpid, 0, 0);
 }
 
 pid_t getppid(void) {
-  return ul_syscall(SYS_getppid, 0, NULL);
+  return ul_syscall(SYS_getppid, 0, 0);
 }
 
 int kill(pid_t pid, int signal) {
   return checked(ul_call(SYS_kill, ul_imm(pid), ul_imm(signal)));
 }
 
-struct linux_rusage {
-  struct linux_time utime, stime;
-  int64_t maxrss, ixrss, idrss, isrss, minflt, majflt, nswap, inblock, oublock, msgsnd, msgrcv, nsignals, nvcsw, nivcsw;
-};
-_Static_assert(sizeof(struct linux_rusage) == 144, "arm64 layout");
+int getrlimit(int resource, struct rlimit *limit) {
+  return checked(ul_call(SYS_prlimit64, ul_imm(0), ul_imm(resource), ul_imm(0), ul_out(limit, sizeof *limit)));
+}
 
-static void convert_rusage(const struct linux_rusage *from, struct rusage *to) {
-  *to = (struct rusage){
-    .ru_utime = { from->utime.seconds, from->utime.fraction }, .ru_stime = { from->stime.seconds, from->stime.fraction },
-    .ru_maxrss = from->maxrss, .ru_minflt = from->minflt, .ru_majflt = from->majflt, .ru_inblock = from->inblock,
-    .ru_oublock = from->oublock, .ru_nvcsw = from->nvcsw, .ru_nivcsw = from->nivcsw,
-  };
+int setrlimit(int resource, const struct rlimit *limit) {
+  errno = ENOSYS;
+  return -1;
 }
 
 int getrusage(int who, struct rusage *usage) {
@@ -270,7 +153,7 @@ int posix_spawn_file_actions_init(posix_spawn_file_actions_t *actions) {
 }
 
 int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *actions) {
-  for (int i = 0; i < actions->count; i++) free((char *)actions->actions[i].path);
+  for (int i = 0; i < actions->count; i++) free((char *)(uintptr_t)actions->actions[i].path);
   free(actions->actions);
   free(actions->cwd);
   return posix_spawn_file_actions_init(actions);
@@ -287,7 +170,7 @@ static int add_action(posix_spawn_file_actions_t *actions, struct ul_action acti
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *actions, int fd, const char *path, int flags, mode_t mode) {
   char *copy = strdup(path);
   if (!copy) return ENOMEM;
-  int error = add_action(actions, (struct ul_action){ UL_OPEN, fd, linux_open_flags(flags), mode, copy });
+  int error = add_action(actions, (struct ul_action){ UL_OPEN, fd, linux_open_flags(flags), mode, ul_address(copy) });
   if (error) free(copy);
   return error;
 }
@@ -330,10 +213,12 @@ int posix_spawnattr_setpgroup(posix_spawnattr_t *attributes, pid_t pgroup) {
 static int spawn(pid_t *pid, const char *path, uint32_t flags, const posix_spawn_file_actions_t *actions,
                  const posix_spawnattr_t *attributes, char *const argv[], char *const envp[]) {
   static char *const empty[] = { NULL };
-  struct ul_spawn request = { .path = path, .argv = (const char *const *)argv, .envp = (const char *const *)(envp ? envp : empty), .flags = flags };
+  struct ul_spawn request = {
+    .path = ul_address(path), .argv = ul_address(argv), .envp = ul_address(envp ? envp : empty), .flags = flags,
+  };
   if (actions) {
-    request.cwd = actions->cwd;
-    request.actions = actions->actions;
+    request.cwd = ul_address(actions->cwd);
+    request.actions = ul_address(actions->actions);
     request.n_actions = actions->count;
   }
   if (attributes) {
@@ -345,7 +230,7 @@ static int spawn(pid_t *pid, const char *path, uint32_t flags, const posix_spawn
     if (attributes->flags & POSIX_SPAWN_SETSIGMASK) request.sigmask = attributes->sigmask;
     if (attributes->flags & POSIX_SPAWN_SETSIGDEF) request.sigdefault = attributes->sigdefault;
   }
-  int child = ul_spawn(&request);
+  int child = ul_spawn(ul_address(&request));
   if (child < 0) return error_number(child);
   if (pid) *pid = child;
   return 0;
