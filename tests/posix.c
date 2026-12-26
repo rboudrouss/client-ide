@@ -1,8 +1,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <linux_errno.h>
 #include <netdb.h>
 #include <poll.h>
+#include <pty.h>
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
@@ -56,6 +58,16 @@ static volatile sig_atomic_t caught;
 
 static void catch(int signal) {
   caught = signal;
+}
+
+static void die_when_unblocked(void) {
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGTERM);
+  sigprocmask(SIG_BLOCK, &set, NULL);
+  kill(getpid(), SIGTERM);
+  usleep(10000);
+  sigprocmask(SIG_UNBLOCK, &set, NULL);
 }
 
 static double now(void) {
@@ -116,6 +128,8 @@ static void check_signals(void) {
   shell(command);
   while (!caught && usleep(50000) >= 0 && now() - start < 10);
   check(caught == SIGUSR1, "a signal interrupts usleep");
+  start = now();
+  check(!usleep(30000) && now() - start >= 0.03 && now() - start < 1, "usleep waits");
   close(fds[0]);
   close(fds[1]);
   sigset_t set;
@@ -127,6 +141,17 @@ static void check_signals(void) {
   shell(command);
   usleep(100000);
   check(!caught && !sigprocmask(SIG_UNBLOCK, &set, NULL) && caught == SIGUSR1, "a blocked signal waits");
+  sigemptyset(&set);
+  sigaddset(&set, SIGUSR2);
+  sigaddset(&set, SIGCHLD);
+  sigprocmask(SIG_BLOCK, &set, NULL);
+  int waited, status;
+  kill(getpid(), SIGUSR2);
+  check(!sigpending(&previous.sa_mask) && sigismember(&previous.sa_mask, SIGUSR2) && !sigwait(&set, &waited) && waited == SIGUSR2, "sigpending and sigwait");
+  pid_t pid;
+  posix_spawnp(&pid, "sleep", NULL, NULL, (char *[]){ "sleep", "0.2", NULL }, environ);
+  check(!sigwait(&set, &waited) && waited == SIGCHLD && waitpid(pid, &status, 0) == pid, "sigwait waits for a child");
+  sigprocmask(SIG_UNBLOCK, &set, NULL);
   check(signal(SIGUSR1, SIG_IGN) == catch && !shell(command) && !usleep(1000), "an ignored signal does nothing");
 }
 
@@ -181,11 +206,9 @@ static void check_system(void) {
   check(group && !group->gr_gid && !strcmp(group->gr_mem[0], "root"), "groups");
   check(getpgid(0) > 0 && getsid(0) >= 0, "process groups");
 
-  int terminal = open("/dev/ptmx", O_RDWR), number = -1, unlock = 0;
-  char path[30];
-  check(terminal >= 0 && !ioctl(terminal, TIOCSPTLCK, &unlock) && !ioctl(terminal, TIOCGPTN, &number), "a pseudoterminal");
-  snprintf(path, sizeof path, "/dev/pts/%d", number);
-  int side = open(path, O_RDWR);
+  int terminal, side;
+  char path[32];
+  check(!openpty(&terminal, &side, path, NULL, NULL), "openpty");
   struct winsize size = { 40, 100 }, read_size;
   check(isatty(side) && !strcmp(ttyname(side), path) && !ioctl(side, TIOCSWINSZ, &size) && !ioctl(terminal, TIOCGWINSZ, &read_size) && read_size.ws_col == 100, "a terminal's size");
   check(!tcgetattr(side, &settings) && settings.c_lflag & ICANON, "tcgetattr");
@@ -202,6 +225,9 @@ int main(int argc, char **argv) {
   int fds[2], status;
   pid_t pid;
 
+  if (argc > 2) return execvp(argv[1], argv + 1);
+  if (argc > 1 && !strcmp(argv[1], "abort")) abort();
+  if (argc > 1 && !strcmp(argv[1], "blocked")) die_when_unblocked();
   if (argc > 1) return atoi(argv[1]);
 
   check(getcwd(path, sizeof path) && !strcmp(path, getenv("PWD")), "starts in the caller's directory");
@@ -217,6 +243,12 @@ int main(int argc, char **argv) {
   check(shell("exit 42") == 42, "spawn gives the exit status");
   check(run("no-such-program", (char *[]){ "x", NULL }, NULL, environ) == -ENOENT, "a missing program is ENOENT");
   check(run(argv[0], (char *[]){ argv[0], "7", NULL }, NULL, environ) == 7, "a WASI program starts another");
+
+  check(!linux_errno(0) && linux_errno(ENOENT) == 2 && linux_errno(EHOSTDOWN) == 112 && errno_from_linux(2) == ENOENT && errno_from_linux(112) == EHOSTDOWN
+        && !strcmp(strerror(EHOSTDOWN), "Host is down") && !strcmp(strerror(ENOENT), "No such file or directory"), "Linux's error numbers");
+  check(run(argv[0], (char *[]){ argv[0], "abort", NULL }, NULL, environ) == 1000 + SIGABRT, "abort kills with SIGABRT");
+  check(run(argv[0], (char *[]){ argv[0], "blocked", NULL }, NULL, environ) == 1000 + SIGTERM, "a fatal signal kills once it is unblocked");
+  check(run(argv[0], (char *[]){ argv[0], "sh", "-c", "exit 9", NULL }, NULL, environ) == 9, "exec gives the new program's exit status");
 
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);

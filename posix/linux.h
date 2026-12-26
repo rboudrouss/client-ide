@@ -9,6 +9,8 @@
 
 #define UL_IMPORT(name) __attribute__((import_module("unkernel_linux_v0"), import_name(name)))
 
+#define ERRNO_ABSENT_FROM_WASI 1000
+
 typedef uint32_t ul_address_t;
 
 #define ul_address(pointer) ((ul_address_t)(uintptr_t)(pointer))
@@ -93,6 +95,7 @@ enum {
 
 enum {
   LINUX_EINTR = 4,
+  LINUX_ERRNO_LIMIT = 134,
   LINUX_AT_FDCWD = -100,
   LINUX_AT_SYMLINK_NOFOLLOW = 0x100,
   LINUX_O_WRONLY = 01,
@@ -125,9 +128,10 @@ static const unsigned char wasi_errno[] = {
 };
 
 static int error_number(int64_t result) {
-  uint64_t linux_errno = -result;
-  int converted = linux_errno < sizeof wasi_errno ? wasi_errno[linux_errno] : 0;
-  return converted ? converted : EINVAL;
+  uint64_t number = -result;
+  int converted = number < sizeof wasi_errno ? wasi_errno[number] : 0;
+  if (converted) return converted;
+  return number < LINUX_ERRNO_LIMIT ? ERRNO_ABSENT_FROM_WASI + number : EINVAL;
 }
 
 void run_signal_handlers(void) __attribute__((weak));
@@ -199,8 +203,10 @@ _Static_assert(sizeof(struct linux_rusage) == 144, "arm64 layout");
 static void convert_rusage(struct linux_rusage *from, struct rusage *to) {
   *to = (struct rusage){
     .ru_utime = { from->utime.seconds, from->utime.fraction }, .ru_stime = { from->stime.seconds, from->stime.fraction },
-    .ru_maxrss = from->maxrss, .ru_minflt = from->minflt, .ru_majflt = from->majflt, .ru_inblock = from->inblock,
-    .ru_oublock = from->oublock, .ru_nvcsw = from->nvcsw, .ru_nivcsw = from->nivcsw,
+    .ru_maxrss = from->maxrss, .ru_ixrss = from->ixrss, .ru_idrss = from->idrss, .ru_isrss = from->isrss,
+    .ru_minflt = from->minflt, .ru_majflt = from->majflt, .ru_nswap = from->nswap, .ru_inblock = from->inblock,
+    .ru_oublock = from->oublock, .ru_msgsnd = from->msgsnd, .ru_msgrcv = from->msgrcv, .ru_nsignals = from->nsignals,
+    .ru_nvcsw = from->nvcsw, .ru_nivcsw = from->nivcsw,
   };
 }
 

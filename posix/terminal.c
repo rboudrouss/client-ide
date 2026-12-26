@@ -1,6 +1,9 @@
 #include <limits.h>
+#include <pty.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -113,4 +116,46 @@ char *ttyname(int fd) {
   if (!error) return name;
   errno = error;
   return NULL;
+}
+
+int posix_openpt(int flags) {
+  return open("/dev/ptmx", flags);
+}
+
+int grantpt(int fd) {
+  return 0;
+}
+
+int unlockpt(int fd) {
+  int locked = 0;
+  return __wrap_ioctl(fd, TIOCSPTLCK, &locked);
+}
+
+int ptsname_r(int fd, char *name, size_t size) {
+  int number;
+  if (__wrap_ioctl(fd, TIOCGPTN, &number)) return errno;
+  return snprintf(name, size, "/dev/pts/%d", number) < (int)size ? 0 : ERANGE;
+}
+
+char *ptsname(int fd) {
+  static char name[32];
+  int error = ptsname_r(fd, name, sizeof name);
+  if (!error) return name;
+  errno = error;
+  return NULL;
+}
+
+int openpty(int *terminal, int *side, char *name, const struct termios *settings, const struct winsize *size) {
+  char path[32];
+  *terminal = posix_openpt(O_RDWR);
+  if (*terminal < 0) return -1;
+  *side = unlockpt(*terminal) || ptsname_r(*terminal, path, sizeof path) ? -1 : open(path, O_RDWR);
+  if (*side < 0) {
+    close(*terminal);
+    return -1;
+  }
+  if (name) strcpy(name, path);
+  if (settings) tcsetattr(*side, TCSANOW, settings);
+  if (size) __wrap_ioctl(*side, TIOCSWINSZ, (void *)size);
+  return 0;
 }

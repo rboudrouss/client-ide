@@ -18,6 +18,7 @@ extern "C" {
 
 #define SA_NOCLDSTOP 1
 #define SA_NOCLDWAIT 2
+#define SA_ONSTACK 0x08000000
 #define SA_RESTART 0x10000000
 #define SA_NODEFER 0x40000000
 #define SA_RESETHAND 0x80000000
@@ -33,6 +34,8 @@ int killpg(pid_t group, int signal);
 int sigaction(int signal, const struct sigaction *action, struct sigaction *previous);
 int sigprocmask(int how, const sigset_t *set, sigset_t *previous);
 int pthread_sigmask(int how, const sigset_t *set, sigset_t *previous);
+int sigpending(sigset_t *set);
+int sigwait(const sigset_t *set, int *signal);
 int sigemptyset(sigset_t *set);
 int sigfillset(sigset_t *set);
 int sigaddset(sigset_t *set, int signal);

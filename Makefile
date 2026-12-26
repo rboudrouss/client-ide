@@ -63,9 +63,10 @@ WASI_CC := $(SRC)/wasi-sdk/bin/clang
 POSIX := $(BUILD)/posix
 POSIX_SOURCES := $(wildcard posix/*.c)
 POSIX_SOURCES := $(filter-out posix/emscripten.c posix/ocaml-spawn.c,$(POSIX_SOURCES))
-POSIX_WRAPPED := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff accept accept4 access chdir chmod dup dup2 dup3 \
-  faccessat fchmod fchmodat fcntl fstat fstatat fstatvfs getsockopt inet_ntop inet_pton ioctl isatty lstat open openat \
-  pipe poll raise recv select send shutdown signal stat statvfs sysconf uname
+POSIX_WRAPPED := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff abort accept accept4 access chdir chmod clock_nanosleep dup dup2 dup3 \
+  faccessat fchmod fchmodat fcntl fstat fstatat fstatvfs getsockopt inet_ntop inet_pton ioctl isatty lstat nanosleep open openat \
+  pipe pipe2 poll raise recv select send shutdown signal sleep stat statvfs strerror sysconf uname \
+  usleep
 POSIX_REAL := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff chdir inet_ntop inet_pton sysconf
 
 unkernel: $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
@@ -135,6 +136,7 @@ $(TBLGEN)/bin/clang-tblgen: $(SRC)/llvm/.fetched
 $(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(POSIX)/.installed
 	cmake --fresh -G Ninja -S $(SRC)/llvm/llvm -B $(BUILD)/llvm $(LLVM_OPTIONS) $(LLVM_WASI_OPTIONS) \
 	  -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_ENABLE_THREADS=OFF
+	rm -f $(BUILD)/llvm/bin/clang-22 $(BUILD)/llvm/bin/lld
 	$(NICE) ninja -C $(BUILD)/llvm -j $(JOBS) clang lld clang-resource-headers
 	mkdir -p $(OUT)/bin $(OUT)/lib/clang
 	cp -L $(BUILD)/llvm/bin/clang $(OUT)/bin/clang
@@ -147,6 +149,7 @@ $(OUT)/bin/clangd: WASI_LINK_FLAGS += -Wl,--import-memory,--export-memory
 $(OUT)/bin/clangd: $(TBLGEN)/bin/clang-tblgen $(POSIX)/threads/.installed
 	cmake --fresh -G Ninja -S $(SRC)/llvm/llvm -B $(BUILD)/clangd $(LLVM_OPTIONS) $(LLVM_WASI_OPTIONS) \
 	  -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra" -DLLVM_ENABLE_THREADS=ON -DCLANGD_TIDY_CHECKS=OFF
+	rm -f $(BUILD)/clangd/bin/clangd
 	$(NICE) ninja -C $(BUILD)/clangd -j $(JOBS) clangd
 	cp -L $(BUILD)/clangd/bin/clangd $@
 

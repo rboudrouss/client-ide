@@ -221,3 +221,51 @@ int __wrap_select(int limit, fd_set *restrict read, fd_set *restrict write, fd_s
   if (timeout) time = (struct timespec){ timeout->tv_sec, timeout->tv_usec * 1000 };
   return select_for((fd_set *[]){ read, write, exceptional }, timeout ? &time : NULL);
 }
+
+enum { SECOND = 1000000000 };
+
+static struct timespec later(struct timespec from, struct timespec by) {
+  long nanoseconds = from.tv_nsec + by.tv_nsec;
+  return (struct timespec){ from.tv_sec + by.tv_sec + nanoseconds / SECOND, nanoseconds % SECOND };
+}
+
+static struct timespec until(struct timespec from, struct timespec to) {
+  int borrow = to.tv_nsec < from.tv_nsec;
+  return (struct timespec){ to.tv_sec - from.tv_sec - borrow, to.tv_nsec - from.tv_nsec + borrow * SECOND };
+}
+
+int __wrap_clock_nanosleep(clockid_t clock, int flags, const struct timespec *request, struct timespec *remaining) {
+  struct timespec now, end = *request;
+  if (!(flags & TIMER_ABSTIME)) {
+    clock_gettime(clock, &now);
+    end = later(now, *request);
+  }
+  for (;;) {
+    clock_gettime(clock, &now);
+    struct timespec left = until(now, end);
+    if (left.tv_sec < 0) return 0;
+    int result = poll_for(NULL, 0, &left);
+    if (result < 0) {
+      int error = errno;
+      clock_gettime(clock, &now);
+      left = until(now, end);
+      if (remaining && !(flags & TIMER_ABSTIME)) *remaining = left.tv_sec < 0 ? (struct timespec){ 0 } : left;
+      return error;
+    }
+  }
+}
+
+int __wrap_nanosleep(const struct timespec *request, struct timespec *remaining) {
+  int error = __wrap_clock_nanosleep(CLOCK_MONOTONIC, 0, request, remaining);
+  if (error) errno = error;
+  return error ? -1 : 0;
+}
+
+int __wrap_usleep(unsigned microseconds) {
+  return __wrap_nanosleep(&(struct timespec){ microseconds / 1000000, microseconds % 1000000 * 1000 }, NULL);
+}
+
+unsigned __wrap_sleep(unsigned seconds) {
+  struct timespec left;
+  return __wrap_nanosleep(&(struct timespec){ seconds, 0 }, &left) ? left.tv_sec + 1 : 0;
+}

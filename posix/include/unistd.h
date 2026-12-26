@@ -31,6 +31,10 @@ int lchown(const char *path, uid_t owner, gid_t group);
 int fchown(int fd, uid_t owner, gid_t group);
 int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flags);
 
+int execv(const char *path, char *const argv[]);
+int execve(const char *path, char *const argv[], char *const envp[]);
+int execvp(const char *file, char *const argv[]);
+
 pid_t tcgetpgrp(int fd);
 int tcsetpgrp(int fd, pid_t group);
 char *ttyname(int fd);

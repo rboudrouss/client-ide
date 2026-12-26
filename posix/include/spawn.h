@@ -1,6 +1,7 @@
 #ifndef CLIENT_IDE_SPAWN_H
 #define CLIENT_IDE_SPAWN_H
 
+#include <signal.h>
 #include <stdint.h>
 #include <sys/types.h>
 
@@ -8,6 +9,7 @@
 extern "C" {
 #endif
 
+#define POSIX_SPAWN_RESETIDS 0x01
 #define POSIX_SPAWN_SETPGROUP 0x02
 #define POSIX_SPAWN_SETSIGDEF 0x04
 #define POSIX_SPAWN_SETSIGMASK 0x08
@@ -44,6 +46,8 @@ int posix_spawnattr_init(posix_spawnattr_t *attributes);
 int posix_spawnattr_destroy(posix_spawnattr_t *attributes);
 int posix_spawnattr_setflags(posix_spawnattr_t *attributes, short flags);
 int posix_spawnattr_setpgroup(posix_spawnattr_t *attributes, pid_t pgroup);
+int posix_spawnattr_setsigdefault(posix_spawnattr_t *attributes, const sigset_t *signals);
+int posix_spawnattr_setsigmask(posix_spawnattr_t *attributes, const sigset_t *signals);
 
 #ifdef __cplusplus
 }

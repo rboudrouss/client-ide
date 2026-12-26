@@ -9,6 +9,7 @@
 #include <sys/times.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include "linux.h"
 
@@ -106,8 +107,12 @@ int __wrap_dup3(int fd, int target, int flags) {
   return checked(ul_call(SYS_dup3, ul_imm(fd), ul_imm(target), ul_imm(flags)));
 }
 
+int __wrap_pipe2(int fds[2], int flags) {
+  return checked(ul_call(SYS_pipe2, ul_out(fds, 2 * sizeof *fds), ul_imm(linux_open_flags(flags) | LINUX_O_CLOEXEC)));
+}
+
 int __wrap_pipe(int fds[2]) {
-  return checked(ul_call(SYS_pipe2, ul_out(fds, 2 * sizeof *fds), ul_imm(LINUX_O_CLOEXEC)));
+  return __wrap_pipe2(fds, 0);
 }
 
 pid_t getpid(void) {
@@ -154,6 +159,13 @@ int nice(int increment) {
 
 clock_t times(struct tms *times) {
   return checked(ul_call(SYS_times, ul_out(times, sizeof *times)));
+}
+
+clock_t clock(void) {
+  struct rusage usage;
+  if (getrusage(RUSAGE_SELF, &usage)) return -1;
+  int64_t microseconds = (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000000ll + usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
+  return microseconds * (CLOCKS_PER_SEC / 1000000);
 }
 
 int __wrap_uname(struct utsname *name) {
@@ -275,6 +287,16 @@ int posix_spawnattr_setpgroup(posix_spawnattr_t *attributes, pid_t pgroup) {
   return 0;
 }
 
+int posix_spawnattr_setsigdefault(posix_spawnattr_t *attributes, const sigset_t *signals) {
+  attributes->sigdefault = *signals;
+  return 0;
+}
+
+int posix_spawnattr_setsigmask(posix_spawnattr_t *attributes, const sigset_t *signals) {
+  attributes->sigmask = *signals;
+  return 0;
+}
+
 static int spawn(pid_t *pid, const char *path, uint32_t flags, const posix_spawn_file_actions_t *actions,
                  const posix_spawnattr_t *attributes, char *const argv[], char *const envp[]) {
   static char *const empty[] = { NULL };
@@ -323,4 +345,42 @@ int system(const char *command) {
   while (waitpid(pid, &status, 0) < 0)
     if (errno != EINTR) return -1;
   return status;
+}
+
+static volatile pid_t replacement;
+
+static void pass_to_replacement(int signal) {
+  kill(replacement, signal);
+}
+
+static int become(const char *file, uint32_t flags, char *const argv[], char *const envp[]) {
+  static const int passed_to_child[] = { SIGHUP, SIGTERM, SIGUSR1, SIGUSR2, SIGCONT };
+  pid_t pid;
+  int status, error = spawn(&pid, file, flags, NULL, NULL, argv, envp);
+  if (error) {
+    errno = error;
+    return -1;
+  }
+  replacement = pid;
+  signal(SIGINT, SIG_IGN);
+  signal(SIGQUIT, SIG_IGN);
+  for (size_t i = 0; i < sizeof passed_to_child / sizeof *passed_to_child; i++) signal(passed_to_child[i], pass_to_replacement);
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR);
+  if (WIFSIGNALED(status)) {
+    signal(WTERMSIG(status), SIG_DFL);
+    kill(getpid(), WTERMSIG(status));
+  }
+  _Exit(WEXITSTATUS(status));
+}
+
+int execve(const char *path, char *const argv[], char *const envp[]) {
+  return become(path, 0, argv, envp);
+}
+
+int execv(const char *path, char *const argv[]) {
+  return become(path, 0, argv, environ);
+}
+
+int execvp(const char *file, char *const argv[]) {
+  return become(file, UL_SPAWN_PATH, argv, environ);
 }

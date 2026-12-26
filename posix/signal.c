@@ -1,18 +1,20 @@
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <wasi/api.h>
 #include "linux.h"
 
-enum { SIGNALS = 65, UL_SIG_DFL = 0, UL_SIG_IGN = 1, UL_SIG_CATCH = 2, RETRY_MICROSECONDS = 20000 };
+enum { SIGNALS = 65, UL_SIG_DFL = 0, UL_SIG_IGN = 1, UL_SIG_CATCH = 2, POLL_MICROSECONDS = 20000 };
 
 UL_IMPORT("sigaction") int32_t ul_sigaction(uint32_t signal, uint32_t how);
 UL_IMPORT("sigtake") uint64_t ul_sigtake(uint64_t mask);
 UL_IMPORT("sigfd") int32_t ul_sigfd(void);
 
 static struct sigaction actions[SIGNALS];
-static _Atomic sigset_t blocked;
+static _Atomic sigset_t blocked, pending;
 
 static sigset_t bit(int signal) {
   return 1ull << (signal - 1);
@@ -28,20 +30,36 @@ static int has_handler(int signal) {
   return actions[signal].sa_handler != SIG_DFL && actions[signal].sa_handler != SIG_IGN;
 }
 
+static void apply(int signal) {
+  int is_blocked = !!(blocked & bit(signal)), is_terminal_access = signal == SIGTTIN || signal == SIGTTOU;
+  if (is_blocked && is_terminal_access) ul_sigaction(signal, UL_SIG_IGN);
+  else if (is_blocked || has_handler(signal)) ul_sigaction(signal, UL_SIG_CATCH);
+  else ul_sigaction(signal, actions[signal].sa_handler == SIG_IGN ? UL_SIG_IGN : UL_SIG_DFL);
+}
+
+static sigset_t take(sigset_t set) {
+  pending |= ul_sigtake(~0ull);
+  return atomic_fetch_and(&pending, ~set) & set;
+}
+
 static void run_handler(int signal) {
   struct sigaction action = actions[signal];
-  if (!has_handler(signal)) return;
+  if (action.sa_handler == SIG_IGN) return;
+  if (action.sa_handler == SIG_DFL) {
+    ul_sigaction(signal, UL_SIG_DFL);
+    kill(getpid(), signal);
+    return;
+  }
   if (action.sa_flags & SA_RESETHAND) sigaction(signal, &(struct sigaction){ .sa_handler = SIG_DFL }, NULL);
   action.sa_handler(signal);
 }
 
-static sigset_t run_pending_handlers(void) {
+static void run_pending_handlers(void) {
   int error = errno;
-  sigset_t taken = ul_sigtake(~blocked);
+  sigset_t taken = take(~blocked);
   for (int signal = 1; signal < SIGNALS; signal++)
     if (taken & bit(signal)) run_handler(signal);
   errno = error;
-  return taken;
 }
 
 #ifdef _REENTRANT
@@ -59,10 +77,7 @@ static void *watch_signals(void *argument) {
   for (;;) {
     struct { int32_t fd; int16_t events, revents; } ready = { fd, 1, 0 };
     if (ul_call(SYS_ppoll, ul_inout(&ready, sizeof ready), ul_imm(1), ul_imm(0), ul_imm(0), ul_imm(0)) <= 0) continue;
-    pthread_mutex_lock(&running);
-    sigset_t taken = run_pending_handlers();
-    pthread_mutex_unlock(&running);
-    if (!taken) usleep(RETRY_MICROSECONDS);
+    run_signal_handlers();
   }
 }
 
@@ -96,9 +111,8 @@ int sigaction(int signal, const struct sigaction *action, struct sigaction *prev
       return -1;
     }
     actions[signal] = *action;
-    uint32_t how = has_handler(signal) ? UL_SIG_CATCH : action->sa_handler == SIG_IGN ? UL_SIG_IGN : UL_SIG_DFL;
-    if (how == UL_SIG_CATCH) watch();
-    ul_sigaction(signal, how);
+    if (has_handler(signal)) watch();
+    apply(signal);
   }
   if (previous) *previous = old;
   return 0;
@@ -127,12 +141,41 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *previous) {
     case SIG_SETMASK: blocked = *set; break;
     default: errno = EINVAL; return -1;
   }
+  blocked &= ~(bit(SIGKILL) | bit(SIGSTOP));
+  sigset_t changed = old ^ blocked;
   if (old & ~blocked) run_signal_handlers();
+  for (int signal = 1; signal < SIGNALS; signal++)
+    if (changed & bit(signal)) apply(signal);
   return 0;
 }
 
 int pthread_sigmask(int how, const sigset_t *set, sigset_t *previous) {
   return sigprocmask(how, set, previous) ? errno : 0;
+}
+
+int sigpending(sigset_t *set) {
+  take(0);
+  *set = pending & blocked;
+  return 0;
+}
+
+int sigwait(const sigset_t *set, int *signal) {
+  sigset_t previous, taken;
+  sigprocmask(SIG_BLOCK, set, &previous);
+  while (!(taken = take(*set))) usleep(POLL_MICROSECONDS);
+  *signal = __builtin_ctzll(taken) + 1;
+  pending |= taken & ~bit(*signal);
+  sigprocmask(SIG_SETMASK, &previous, NULL);
+  return 0;
+}
+
+_Noreturn void __wrap_abort(void) {
+  sigset_t set = bit(SIGABRT);
+  sigprocmask(SIG_UNBLOCK, &set, NULL);
+  __wrap_raise(SIGABRT);
+  signal(SIGABRT, SIG_DFL);
+  kill(getpid(), SIGABRT);
+  __builtin_trap();
 }
 
 int sigemptyset(sigset_t *set) {

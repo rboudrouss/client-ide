@@ -15,10 +15,17 @@ struct rusage {
   struct timeval ru_utime;
   struct timeval ru_stime;
   long long ru_maxrss;
+  long long ru_ixrss;
+  long long ru_idrss;
+  long long ru_isrss;
   long long ru_minflt;
   long long ru_majflt;
+  long long ru_nswap;
   long long ru_inblock;
   long long ru_oublock;
+  long long ru_msgsnd;
+  long long ru_msgrcv;
+  long long ru_nsignals;
   long long ru_nvcsw;
   long long ru_nivcsw;
 };
@@ -31,7 +38,15 @@ struct rusage {
 #define RLIMIT_RSS 5
 #define RLIMIT_NPROC 6
 #define RLIMIT_NOFILE 7
+#define RLIMIT_MEMLOCK 8
 #define RLIMIT_AS 9
+#define RLIMIT_LOCKS 10
+#define RLIMIT_SIGPENDING 11
+#define RLIMIT_MSGQUEUE 12
+#define RLIMIT_NICE 13
+#define RLIMIT_RTPRIO 14
+#define RLIMIT_RTTIME 15
+#define RLIM_NLIMITS 16
 #define RLIM_INFINITY (~0ull)
 
 typedef unsigned long long rlim_t;
