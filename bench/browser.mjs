@@ -1,8 +1,9 @@
-import { createReadStream, readdirSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, extname, join, normalize } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import { chromium } from 'playwright';
 import { fetchDistro } from 'unkernel';
+import { ISOLATION, serveFile } from '../web/files.mjs';
 
 const [out, sources] = process.argv.slice(2);
 const ROOTS = {
@@ -17,29 +18,17 @@ const ROOTS = {
   sqlite: join(sources, 'sqlite'),
   '': join(import.meta.dirname, 'browser'),
 };
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
-
 const server = createServer((request, response) => {
   const path = normalize(decodeURIComponent(new URL(request.url, 'http://localhost').pathname));
   const [, first, ...rest] = path.split('/');
-  const file = first in ROOTS && first ? join(ROOTS[first], ...rest) : join(ROOTS[''], path === '/' ? 'index.html' : path);
-  const headers = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Accept-Ranges': 'bytes' };
-  const stats = statSync(file, { throwIfNoEntry: false });
-  if (!stats) return response.writeHead(404, headers).end();
-  if (stats.isDirectory()) {
-    const files = readdirSync(file)
-      .map((name) => ({ name, stats: statSync(join(file, name)) }))
-      .filter(({ stats }) => stats.isFile())
-      .map(({ name, stats }) => ({ name, mode: stats.mode & 0o777 }));
-    return response.writeHead(200, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify(files));
-  }
-  headers['Content-Type'] = TYPES[extname(file)] ?? 'application/octet-stream';
-  const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
-  if (!range) return createReadStream(file).pipe(response.writeHead(200, { ...headers, 'Content-Length': stats.size }));
-  const start = Number(range[1]);
-  const end = range[2] ? Math.min(Number(range[2]), stats.size - 1) : stats.size - 1;
-  response.writeHead(206, { ...headers, 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${stats.size}` });
-  createReadStream(file, { start, end }).pipe(response);
+  const [root, name] = first in ROOTS && first ? [ROOTS[first], rest.join('/')] : [ROOTS[''], path === '/' ? 'index.html' : path];
+  const directory = join(root, name);
+  if (!statSync(directory, { throwIfNoEntry: false })?.isDirectory()) return serveFile(root, name, request, response);
+  const files = readdirSync(directory)
+    .map((name) => ({ name, stats: statSync(join(directory, name)) }))
+    .filter(({ stats }) => stats.isFile())
+    .map(({ name, stats }) => ({ name, mode: stats.mode & 0o777 }));
+  response.writeHead(200, { ...ISOLATION, 'Content-Type': 'application/json' }).end(JSON.stringify(files));
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
