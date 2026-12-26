@@ -1,0 +1,10 @@
+--- a/llvm/lib/Support/CrashRecoveryContext.cpp
++++ b/llvm/lib/Support/CrashRecoveryContext.cpp
+@@ -16,6 +16,7 @@
+ #if !defined(__wasi__)
+ #include <csignal>
+ #endif
++#include <cstdlib>
+ #include <mutex>
+ #if HAVE_SETJMP
+ // We can rely on setjmp to exist everywhere except for a subset of WebAssembly

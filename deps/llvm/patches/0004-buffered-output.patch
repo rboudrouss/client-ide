@@ -1,0 +1,17 @@
+--- a/llvm/lib/Support/raw_ostream.cpp
++++ b/llvm/lib/Support/raw_ostream.cpp
+@@ -851,9 +851,14 @@
+   // the complexity.
+   if (S_ISCHR(statbuf.st_mode) && is_displayed())
+     return 0;
++#if defined(__wasi__)
++  // WASI leaves st_blksize at 0, which would disable buffering.
++  return raw_ostream::preferred_buffer_size();
++#else
+   // Return the preferred block size.
+   return statbuf.st_blksize;
+ #endif
++#endif
+ }
+ 
+ bool raw_fd_ostream::is_displayed() const {
