@@ -13,6 +13,7 @@ Needs Node 26+, pnpm, cmake and ninja.
 ```sh
 pnpm install
 make         # build clang and lld (long, needs several GB)
+make test    # check that both clangs produce the same objects
 make bench   # compile the same files with both clangs in the guest
 ```
 
@@ -23,5 +24,19 @@ An untracked `config.mk` may set the variables at the top of the `Makefile` (`BU
 | Path | Contents |
 | --- | --- |
 | `vm/` | starts the guest |
-| `deps/` | patches to the projects built for WASI. `deps/llvm/patches/0001-wasi.patch` is by Catherine, from [YoWASP](https://github.com/YoWASP/llvm-project) |
+| `deps/` | patches to the projects built for WASI. `deps/llvm/patches/0001-wasi.patch` is by Catherine, from [YoWASP](https://github.com/YoWASP/llvm-project), `*-alpine-*` are those of Alpine's own clang |
+| `tests/` | the tests |
 | `bench/` | the benchmark |
+
+## Results
+
+`make bench` on an i5-4670K under Node 26, in seconds (median, or first run in a new guest):
+
+| | Emulated | WASI, first run | WASI |
+| --- | --- | --- | --- |
+| `hello.c -O2` | 0.52 | 1.30 | 0.05 |
+| `lvm.c` of Lua, `-O2` | 27.1 | 3.56 | 1.10 |
+| C++ with `<iostream>`, `-O0` | 29.9 | 2.97 | 1.05 |
+| C++ with `<iostream>`, `-O2` | 35.1 | 4.00 | 1.19 |
+| `sqlite3.c -O0` | 155 | 6.31 | 3.91 |
+| `sqlite3.c -O2` | 1178 | 38.4 | 32.3 |
