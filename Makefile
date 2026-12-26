@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all llvm bench
+.PHONY: all llvm test bench
 
 all: llvm
 
@@ -72,6 +72,9 @@ $(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(SRC)/wasi-sdk/.f
 	ln -sf clang $(OUT)/bin/clang++
 	cp -L $(BUILD)/llvm/bin/lld $(OUT)/bin/lld
 	cp -r $(BUILD)/llvm/lib/clang/22 $(OUT)/lib/clang/
+
+test: llvm $(SRC)/lua/.fetched
+	node tests/clang.mjs $(OUT) $(SRC)
 
 bench: llvm $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 	node bench/clang.mjs $(OUT) $(SRC)
