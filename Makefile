@@ -49,10 +49,8 @@ $(SRC)/%/.fetched:
 
 UNKERNEL := $(SRC)/unkernel
 WASI_CC := $(SRC)/wasi-sdk/bin/clang
-POSIX := $(BUILD)/posix/libposix.a
+POSIX := $(BUILD)/posix
 POSIX_WRAPPED := access chdir chmod dup dup2 faccessat fchmod fstat fstatat lstat open openat pipe stat
-POSIX_CFLAGS := -isystem $(CURDIR)/posix/include
-POSIX_LDFLAGS := $(POSIX) $(POSIX_WRAPPED:%=-Wl,--wrap=%)
 
 unkernel: $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
 
@@ -67,14 +65,21 @@ $(OUT)/unkernel/node/wasi.mjs: $(UNKERNEL)/.fetched
 	    --bundle --format=esm --target=es2024 --external:node:* --out-extension:.js=.mjs --outdir=$(OUT)/unkernel/$$platform
 	done
 
-$(POSIX): posix/posix.c $(wildcard posix/include/*.h posix/include/sys/*.h) $(UNKERNEL)/.fetched $(SRC)/wasi-sdk/.fetched
+$(POSIX)/libposix.a: posix/posix.c $(wildcard posix/include/*.h posix/include/sys/*.h) $(UNKERNEL)/.fetched $(SRC)/wasi-sdk/.fetched
 	mkdir -p $(@D)
-	$(WASI_CC) -O2 -Wall $(POSIX_CFLAGS) -I$(UNKERNEL)/test/wasi -c posix/posix.c -o $(@D)/posix.o
+	$(WASI_CC) -O2 -Wall -isystem $(CURDIR)/posix/include -I$(UNKERNEL)/test/wasi -c posix/posix.c -o $(@D)/posix.o
 	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(@D)/posix.o
 
-$(BUILD)/tests/posix: tests/posix.c $(POSIX)
+$(POSIX)/.installed: $(POSIX)/libposix.a
+	for config in clang clang++; do
+	  printf '%s\n' '--sysroot=<CFGDIR>/../share/wasi-sysroot' '-isystem $(CURDIR)/posix/include' \
+	    '$$$(POSIX)/libposix.a' $(POSIX_WRAPPED:%='$$-Wl,--wrap=%') > $(SRC)/wasi-sdk/bin/$$config.cfg
+	done
+	touch $@
+
+$(BUILD)/tests/posix: tests/posix.c $(POSIX)/.installed
 	mkdir -p $(@D)
-	$(WASI_CC) -O2 -Wall $(POSIX_CFLAGS) tests/posix.c $(POSIX_LDFLAGS) -o $@
+	$(WASI_CC) -O2 -Wall $< -o $@
 
 TBLGEN := $(BUILD)/llvm-tblgen
 LLVM_OPTIONS := -Wno-dev -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD="AArch64;WebAssembly" \
@@ -91,7 +96,7 @@ $(TBLGEN)/bin/clang-tblgen: $(SRC)/llvm/.fetched
 	$(NICE) ninja -C $(TBLGEN) -j $(JOBS) llvm-tblgen clang-tblgen llvm-min-tblgen
 	touch $@
 
-$(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(SRC)/wasi-sdk/.fetched
+$(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(POSIX)/.installed
 	cmake --fresh -G Ninja -S $(SRC)/llvm/llvm -B $(BUILD)/llvm $(LLVM_OPTIONS) -DLLVM_ENABLE_PROJECTS="clang;lld" \
 	  -DCMAKE_TOOLCHAIN_FILE=$(SRC)/wasi-sdk/share/cmake/wasi-sdk-p1.cmake \
 	  -DCMAKE_C_FLAGS="$(WASI_DEFINES)" -DCMAKE_CXX_FLAGS="$(WASI_DEFINES)" \
