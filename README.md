@@ -66,3 +66,20 @@ Whole builds on the same machine, compiling and linking:
 ## OCaml
 
 Alpine ships its compilers for arm64 as portable bytecode too. [c_of_ocaml](https://github.com/rboudrouss/C_of_ocaml) turns that bytecode into C, and emscripten the C into WebAssembly with a 64-bit memory, as the compiler of a 64-bit machine needs 63-bit integers.
+
+## Download size
+
+Not worked on yet. What Chromium downloads in all, measured on 2026-12-26 with the files served as they are:
+
+| | MB |
+| --- | --- |
+| Opening the page (clangd starts with it) | 166 |
+| and a first `make` in C | 320 |
+| and a first `dune build` | 374 |
+
+A reload downloads it again. Ideas, for later:
+
+- compress: with zstd, clang and lld go from 141 to 28 MB, the whole image from 960 to 284 MB;
+- keep the parts of the image already read in the browser;
+- start the language servers when a file of their language is opened;
+- split the image by language, fetched when it is needed.
