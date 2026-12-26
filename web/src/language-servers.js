@@ -1,6 +1,6 @@
 import { AbstractMessageReader, AbstractMessageWriter, BaseLanguageClient, RevealOutputChannelOn } from 'vscode-languageclient/browser';
 import * as vscode from 'vscode';
-import { PATH, PROJECT } from './guest.js';
+import { ENVIRONMENT, PROJECT } from './guest.js';
 import { startPythonServer } from './python-server.js';
 
 const GUEST_SERVERS = [
@@ -88,7 +88,7 @@ class GuestLanguageClient extends BaseLanguageClient {
   async createMessageTransports() {
     const { command, args = [], env } = this.#server;
     const vm = await this.#guest;
-    const { stdin, stdout, stderr } = await vm.spawn(command, args, { pty: false, cwd: PROJECT, env: { PATH, ...env } });
+    const { stdin, stdout, stderr } = await vm.spawn(command, args, { pty: false, cwd: PROJECT, env: { ...ENVIRONMENT, ...env } });
     stderr.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.outputChannel.append(text) }));
     return { reader: new StreamReader(stdout), writer: new StreamWriter(stdin) };
   }

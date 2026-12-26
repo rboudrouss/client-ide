@@ -2,7 +2,10 @@ import { createKernel } from 'unkernel/web';
 import { serveWasiPrograms } from 'client-ide-wasi';
 
 export const PROJECT = '/home/user/project';
-export const PATH = '/opt/wasm/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+export const ENVIRONMENT = {
+  PATH: '/opt/wasm/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+  DUNE_JOBS: String(navigator.hardwareConcurrency),
+};
 
 export async function startGuest(project) {
   const vm = await createKernel({ distro: new URL('/files/image.erofs', location).href, memoryMiB: 2048 });
