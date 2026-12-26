@@ -63,11 +63,13 @@ $(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(SRC)/wasi-sdk/.f
 	  -DLLVM_DEFAULT_TARGET_TRIPLE=aarch64-alpine-linux-musl -DLLVM_HOST_TRIPLE=aarch64-alpine-linux-musl \
 	  -DLLVM_NATIVE_TOOL_DIR=$(TBLGEN)/bin -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
 	  -DLLVM_ENABLE_THREADS=OFF -DLLVM_ENABLE_PIC=OFF -DLLVM_BUILD_STATIC=ON -DLLVM_ENABLE_CRASH_OVERRIDES=OFF \
+	  -DCLANG_CONFIG_FILE_SYSTEM_DIR=/etc/clang22 \
 	  -DLLVM_ENABLE_BACKTRACES=OFF -DLLVM_INCLUDE_UTILS=OFF -DLLVM_INCLUDE_DOCS=OFF \
 	  -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_INCLUDE_TESTS=OFF -DCLANG_INCLUDE_DOCS=OFF -DCLANG_PLUGIN_SUPPORT=OFF
 	$(NICE) ninja -C $(BUILD)/llvm -j $(JOBS) clang lld clang-resource-headers
 	mkdir -p $(OUT)/bin $(OUT)/lib/clang
 	cp -L $(BUILD)/llvm/bin/clang $(OUT)/bin/clang
+	ln -sf clang $(OUT)/bin/clang++
 	cp -L $(BUILD)/llvm/bin/lld $(OUT)/bin/lld
 	cp -r $(BUILD)/llvm/lib/clang/22 $(OUT)/lib/clang/
 
