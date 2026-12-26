@@ -1,8 +1,9 @@
 import { AbstractMessageReader, AbstractMessageWriter, BaseLanguageClient, RevealOutputChannelOn } from 'vscode-languageclient/browser';
 import * as vscode from 'vscode';
 import { PATH, PROJECT } from './guest.js';
+import { startPythonServer } from './python-server.js';
 
-const SERVERS = [
+const GUEST_SERVERS = [
   { name: 'clangd', command: '/opt/wasm/bin/clangd', args: ['--log=error', '--background-index=false', '-j=2'], languages: ['c', 'cpp'] },
   {
     name: 'ocamllsp',
@@ -72,33 +73,37 @@ class StreamWriter extends AbstractMessageWriter {
 }
 
 class GuestLanguageClient extends BaseLanguageClient {
-  #vm;
+  #guest;
   #server;
 
-  constructor(vm, server) {
+  constructor(guest, server) {
     super(server.name, server.name, {
       documentSelector: server.languages.map((language) => ({ scheme: 'file', language })),
       revealOutputChannelOn: RevealOutputChannelOn.Never,
     });
-    this.#vm = vm;
+    this.#guest = guest;
     this.#server = server;
   }
 
   async createMessageTransports() {
     const { command, args = [], env } = this.#server;
-    const { stdin, stdout, stderr } = await this.#vm.spawn(command, args, { pty: false, cwd: PROJECT, env: { PATH, ...env } });
+    const vm = await this.#guest;
+    const { stdin, stdout, stderr } = await vm.spawn(command, args, { pty: false, cwd: PROJECT, env: { PATH, ...env } });
     stderr.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.outputChannel.append(text) }));
     return { reader: new StreamReader(stdout), writer: new StreamWriter(stdin) };
   }
 }
 
-export function startLanguageServers(vm) {
-  const waiting = new Set(SERVERS);
+export function startLanguageServers(guest, files) {
+  const waiting = new Set([
+    { languages: ['python'], start: () => startPythonServer(files, vscode.Uri.file(PROJECT)) },
+    ...GUEST_SERVERS.map((server) => ({ languages: server.languages, start: () => new GuestLanguageClient(guest, server).start() })),
+  ]);
   const startFor = ({ languageId }) => {
     const server = [...waiting].find(({ languages }) => languages.includes(languageId));
     if (!server) return;
     waiting.delete(server);
-    new GuestLanguageClient(vm, server).start();
+    server.start();
   };
   vscode.workspace.onDidOpenTextDocument(startFor);
   vscode.workspace.textDocuments.forEach(startFor);

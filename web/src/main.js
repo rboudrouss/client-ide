@@ -35,6 +35,7 @@ import '@codingame/monaco-vscode-cpp-default-extension';
 import '@codingame/monaco-vscode-json-default-extension';
 import '@codingame/monaco-vscode-make-default-extension';
 import '@codingame/monaco-vscode-markdown-basics-default-extension';
+import '@codingame/monaco-vscode-python-default-extension';
 import '@codingame/monaco-vscode-shellscript-default-extension';
 import '@codingame/monaco-vscode-theme-defaults-default-extension';
 import '@codingame/monaco-vscode-theme-seti-default-extension';
@@ -110,4 +111,4 @@ await initialize({
 }, { userHome: vscode.Uri.file('/home/user') });
 
 await vscode.commands.executeCommand('workbench.action.terminal.focus');
-startLanguageServers(await guest);
+startLanguageServers(guest, files);

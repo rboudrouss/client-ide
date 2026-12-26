@@ -36,6 +36,7 @@ await test('the workbench opens the project', () => page.getByRole('treeitem', {
 await test('the guest starts', () => page.waitForFunction(() => window.vm, undefined, { timeout: 60_000 }));
 await test('make in the terminal', () => run('make && ./hello | grep "Hello from C"', 'make'));
 await test('dune in the terminal', () => run('dune exec ./hello.exe | grep "Hello from OCaml"', 'dune'));
+await test('python in the terminal', () => run('python hello.py | grep "Hello from Python"', 'python'));
 await test('built files appear in the explorer', () => page.getByRole('treeitem', { name: 'hello', exact: true }).waitFor({ timeout: 10_000 }));
 await test('an edit reaches the guest', async () => {
   await page.getByRole('treeitem', { name: 'hello.c' }).click();
@@ -96,6 +97,26 @@ await test('clangd completes in C++ with the standard library', async () => {
   for (let i = 0; i < 'int main() { std::cou'.length; i++) await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Control+Space');
   await page.locator('.suggest-widget').getByText('cout').first().waitFor({ timeout: 60_000 });
+});
+
+const inGuest = (command, input) => page.evaluate(([command, input]) => window.vm.exec('sh', ['-c', `cd /home/user/project && ${command}`], { input }), [command, input]);
+await test('basedpyright checks a call to another file', async () => {
+  await inGuest('cat > util.py', 'def double(x: int) -> int:\n    return 2 * x\n');
+  await inGuest('cat > main.py', 'from util import double\nprint(double("a"))\n');
+  await page.getByRole('treeitem', { name: 'main.py' }).click();
+  await page.keyboard.press('Control+Shift+M');
+  await page.getByRole('treeitem', { name: /cannot be assigned to parameter "x"/ }).waitFor({ timeout: 60_000 });
+});
+await test('basedpyright follows a change made in the terminal', async () => {
+  await inGuest('cat > util.py', 'def double(x: str) -> str:\n    return 2 * x\n');
+  await page.getByRole('treeitem', { name: /cannot be assigned to parameter "x"/ }).waitFor({ state: 'detached', timeout: 60_000 });
+  await page.keyboard.press('Control+1');
+});
+await test('basedpyright completes', async () => {
+  await page.keyboard.press('Control+End');
+  await page.keyboard.insertText('double("a").upp');
+  await page.keyboard.press('Control+Space');
+  await page.locator('.suggest-widget').getByText('upper').first().waitFor({ timeout: 60_000 });
 });
 
 await browser.close();

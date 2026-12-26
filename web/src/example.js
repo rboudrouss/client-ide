@@ -5,6 +5,7 @@ This window is VS Code. Its terminal is a Linux, and both run in this page: no s
 
     make && ./hello          # C, with clang
     dune exec ./hello.exe    # OCaml
+    python hello.py          # Python
 `,
   'hello.c': `#include <stdio.h>
 
@@ -21,4 +22,5 @@ hello: hello.c
   'dune-project': '(lang dune 3.0)\n',
   dune: '(executable\n (name hello))\n',
   'hello.ml': 'let () = print_endline "Hello from OCaml"\n',
+  'hello.py': 'print("Hello from Python")\n',
 };
