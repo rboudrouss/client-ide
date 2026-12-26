@@ -1,0 +1,200 @@
+--- a/llvm/lib/Support/Unix/Path.inc
++++ b/llvm/lib/Support/Unix/Path.inc
+@@ -809,15 +809,11 @@
+ }
+ 
+ unsigned getUmask() {
+-#if defined(__wasi__)
+-  return 0022;
+-#else
+   // Chose arbitary new mask and reset the umask to the old mask.
+   // umask(2) never fails so ignore the return of the second call.
+   unsigned Mask = ::umask(0);
+   (void)::umask(Mask);
+   return Mask;
+-#endif
+ }
+ 
+ std::error_code setPermissions(const Twine &Path, perms Permissions) {
+--- a/llvm/lib/Support/Unix/Process.inc
++++ b/llvm/lib/Support/Unix/Process.inc
+@@ -19,10 +19,8 @@
+ #include <optional>
+ #include <fcntl.h>
+ #include <sys/time.h>
+-#if !defined(__wasi__)
+ #include <sys/resource.h>
+ #include <signal.h>
+-#endif
+ #include <sys/stat.h>
+ #if defined(HAVE_MALLINFO) || defined(HAVE_MALLINFO2)
+ #include <malloc.h>
+@@ -66,11 +64,7 @@
+ Process::Pid Process::getProcessId() {
+   static_assert(sizeof(Pid) >= sizeof(pid_t),
+                 "Process::Pid should be big enough to store pid_t");
+-#if defined(__wasi__)
+-  return Pid(0);
+-#else
+   return Pid(::getpid());
+-#endif
+ }
+ 
+ // On Cygwin, getpagesize() returns 64k(AllocationGranularity) and
+@@ -254,11 +248,7 @@
+ 
+     if (NullFD == StandardFD)
+       FDC.keepOpen();
+-#if defined(__wasi__)
+-    else // WASI does not have `dup2` by design. Return EBADF.
+-#else
+     else if (dup2(NullFD, StandardFD) < 0)
+-#endif
+       return errnoAsErrorCode();
+   }
+   return std::error_code();
+--- a/llvm/lib/Support/Unix/Program.inc
++++ b/llvm/lib/Support/Unix/Program.inc
+@@ -27,10 +27,8 @@
+ #include "llvm/Support/Path.h"
+ #include "llvm/Support/StringSaver.h"
+ #include "llvm/Support/raw_ostream.h"
+-#if !defined(__wasi__)
+ #include <sys/resource.h>
+ #include <signal.h>
+-#endif
+ #include <fcntl.h>
+ #include <sys/stat.h>
+ #if HAVE_UNISTD_H
+@@ -64,7 +62,6 @@
+ ErrorOr<std::string> sys::findProgramByName(StringRef Name,
+                                             ArrayRef<StringRef> Paths) {
+   assert(!Name.empty() && "Must have a name!");
+-#if !defined(__wasi__)
+   // Use the given path verbatim if it contains any slashes; this matches
+   // the behavior of sh(1) and friends.
+   if (Name.contains('/'))
+@@ -87,7 +84,6 @@
+     if (sys::fs::can_execute(FilePath.c_str()))
+       return std::string(FilePath); // Found the executable!
+   }
+-#endif
+   return errc::no_such_file_or_directory;
+ }
+ 
+@@ -175,12 +171,6 @@
+                     ArrayRef<std::optional<StringRef>> Redirects,
+                     unsigned MemoryLimit, std::string *ErrMsg,
+                     BitVector *AffinityMask, bool DetachProcess) {
+-#if defined(__wasi__)
+-  if (ErrMsg)
+-    *ErrMsg = std::string("WASI does not support spawning subprocesses");
+-  return false;
+-#else
+-
+   assert(!AffinityMask && "Starting a process with an affinity mask is "
+                           "currently not supported on Unix!");
+ 
+@@ -270,6 +260,11 @@
+   }
+ #endif // HAVE_POSIX_SPAWN
+ 
++#if defined(__wasi__)
++  if (ErrMsg)
++    *ErrMsg = std::string("WASI cannot limit or detach a subprocess");
++  return false;
++#else
+   // Create a child process.
+   int child = fork();
+   switch (child) {
+@@ -351,7 +346,7 @@
+ 
+ #if defined(_AIX)
+ static pid_t(wait4)(pid_t pid, int *status, int options, struct rusage *usage);
+-#elif !defined(__Fuchsia__) && !defined(__wasi__)
++#elif !defined(__Fuchsia__)
+ using ::wait4;
+ #endif
+ 
+@@ -397,10 +392,9 @@
+                             std::string *ErrMsg,
+                             std::optional<ProcessStatistics> *ProcStat,
+                             bool Polling) {
+-#if defined(__wasi__)
+-  assert(false && "Unsupported");
+-#else
++#if !defined(__wasi__)
+   struct sigaction Act, Old;
++#endif
+   assert(PI.Pid && "invalid pid to wait on, process not started?");
+ 
+   int WaitPidOptions = 0;
+@@ -412,6 +406,7 @@
+     if (*SecondsToWait == 0)
+       WaitPidOptions = WNOHANG;
+ 
++#if !defined(__wasi__)
+     // Install a timeout handler.  The handler itself does nothing, but the
+     // simple fact of having a handler at all causes the wait below to return
+     // with EINTR, unlike if we used SIG_IGN.
+@@ -421,6 +416,7 @@
+     sigaction(SIGALRM, &Act, &Old);
+     // FIXME The alarm signal may be delivered to another thread.
+     alarm(*SecondsToWait);
++#endif
+   }
+ 
+   // Parent process: Wait for the child process to terminate.
+@@ -441,6 +437,7 @@
+       // Non-blocking wait.
+       return WaitResult;
+     } else {
++#if !defined(__wasi__)
+       if (SecondsToWait && errno == EINTR && !Polling) {
+         // Kill the child.
+         kill(PI.Pid, SIGKILL);
+@@ -459,7 +456,9 @@
+ 
+         WaitResult.ReturnCode = -2; // Timeout detected
+         return WaitResult;
+-      } else if (errno != EINTR) {
++      } else
++#endif
++      if (errno != EINTR) {
+         MakeErrMsg(ErrMsg, "Error waiting for child process");
+         WaitResult.ReturnCode = -1;
+         return WaitResult;
+@@ -467,11 +466,13 @@
+     }
+   }
+ 
++#if !defined(__wasi__)
+   // We exited normally without timeout, so turn off the timer.
+   if (SecondsToWait && !WaitUntilTerminates) {
+     alarm(0);
+     sigaction(SIGALRM, &Old, nullptr);
+   }
++#endif
+ 
+ #ifndef __Fuchsia__
+   if (ProcStat) {
+@@ -517,7 +518,6 @@
+     WaitResult.ReturnCode = -2;
+   }
+   return WaitResult;
+-#endif
+ }
+ 
+ std::error_code llvm::sys::ChangeStdinMode(fs::OpenFlags Flags) {
+--- a/llvm/lib/Support/Unix/Unix.h
++++ b/llvm/lib/Support/Unix/Unix.h
+@@ -30,9 +30,7 @@
+ #include <string>
+ #include <sys/types.h>
+ 
+-#if !defined(__wasi__)
+ #include <sys/wait.h>
+-#endif
+ 
+ #ifdef HAVE_UNISTD_H
+ #include <unistd.h>

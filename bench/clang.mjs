@@ -22,7 +22,7 @@ const seconds = (ms) => (ms / 1000).toFixed(2);
 const rows = [];
 for (const { name, source, driver, flags } of CASES) {
   const { vm, check } = await boot();
-  const { stderr } = await check(`${driver} -### -Qn ${flags} -c ${source} -o OUTPUT.o`);
+  const { stderr } = await check(`/usr/bin/${driver} -### -Qn ${flags} -c ${source} -o OUTPUT.o`);
   const [program, ...args] = stderr.split('\n').find((line) => line.includes('"-cc1"')).trim().split(' ');
   const command = (compiler, output) => `${compiler} ${args.join(' ').replace('"OUTPUT.o"', output)}`;
 

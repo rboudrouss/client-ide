@@ -5,6 +5,7 @@ import { createKernel, directBackend, fetchDistro, nodeFs, policyBackend } from 
 
 const ALLOWED_HOSTS = new Set(['dl-cdn.alpinelinux.org']);
 const TOOLS = '/opt/wasm';
+const PATH = `${TOOLS}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 
 export async function startVm({ out, apkCache = join(out, '../apk-cache'), mounts = {}, packages = [], ...options }) {
   mkdirSync(apkCache, { recursive: true });
@@ -21,9 +22,9 @@ export async function startVm({ out, apkCache = join(out, '../apk-cache'), mount
   await vm.mount(TOOLS, nodeFs(out), { readOnly: true });
   for (const [path, dir] of Object.entries(mounts)) await vm.mount(path, nodeFs(dir), { readOnly: true });
 
-  const run = async (command, spawnOptions) => {
+  const run = async (command, { env, ...spawnOptions } = {}) => {
     const start = performance.now();
-    const result = await vm.exec('sh', ['-c', command], spawnOptions);
+    const result = await vm.exec('sh', ['-c', command], { ...spawnOptions, env: { PATH, ...env } });
     return { ...result, ms: performance.now() - start };
   };
   const check = async (command, spawnOptions) => {
@@ -31,7 +32,7 @@ export async function startVm({ out, apkCache = join(out, '../apk-cache'), mount
     if (result.exitCode !== 0) throw new Error(`${command}: exit ${result.exitCode}\n${result.stdout}${result.stderr}`);
     return result;
   };
-  await check(`rm /usr/lib/kw/kwwasi && cp ${TOOLS}/unkernel/kwwasi /usr/lib/kw/kwwasi`, { user: 'root' });
+  await check(`rm /usr/lib/kw/kwwasi && cp ${TOOLS}/unkernel/kwwasi /usr/lib/kw/kwwasi && echo 'export PATH=${PATH}' > /etc/profile.d/wasm.sh`, { user: 'root' });
   if (packages.length) await check(`sudo apk add --cache-dir /mnt/apk-cache ${packages.join(' ')}`);
   return { vm, wasi, run, check };
 }

@@ -65,15 +65,15 @@ $(OUT)/unkernel/node/wasi.mjs: $(UNKERNEL)/.fetched
 	    --bundle --format=esm --target=es2024 --external:node:* --out-extension:.js=.mjs --outdir=$(OUT)/unkernel/$$platform
 	done
 
-$(POSIX)/libposix.a: posix/posix.c $(wildcard posix/include/*.h posix/include/sys/*.h) $(UNKERNEL)/.fetched $(SRC)/wasi-sdk/.fetched
+$(POSIX)/libposix.a: posix/posix.c posix/linux.h $(wildcard posix/include/*.h posix/include/sys/*.h) $(SRC)/wasi-sdk/.fetched
 	mkdir -p $(@D)
-	$(WASI_CC) -O2 -Wall -isystem $(CURDIR)/posix/include -I$(UNKERNEL)/test/wasi -c posix/posix.c -o $(@D)/posix.o
+	$(WASI_CC) -O2 -Wall -isystem $(CURDIR)/posix/include -c posix/posix.c -o $(@D)/posix.o
 	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(@D)/posix.o
 
 $(POSIX)/.installed: $(POSIX)/libposix.a
 	for config in clang clang++; do
 	  printf '%s\n' '--sysroot=<CFGDIR>/../share/wasi-sysroot' '-isystem $(CURDIR)/posix/include' \
-	    '$$$(POSIX)/libposix.a' $(POSIX_WRAPPED:%='$$-Wl,--wrap=%') > $(SRC)/wasi-sdk/bin/$$config.cfg
+	    '$$$(POSIX)/libposix.a' '$$-lwasi-emulated-signal' $(POSIX_WRAPPED:%='$$-Wl,--wrap=%') > $(SRC)/wasi-sdk/bin/$$config.cfg
 	done
 	touch $@
 
@@ -88,6 +88,8 @@ LLVM_OPTIONS := -Wno-dev -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD="AAr
 WASI_DEFINES := -D_WASI_EMULATED_MMAN
 WASI_LINK_FLAGS := -lwasi-emulated-mman \
   -Wl,--max-memory=4294967296 -Wl,-z,stack-size=8388608,--stack-first,--strip-all
+CLANG_NAMES := clang++ clang-22 clang++-22 cc c++
+LLD_NAMES := ld ld.lld
 
 llvm: $(OUT)/bin/clang $(OUT)/bin/lld
 
@@ -110,13 +112,15 @@ $(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(POSIX)/.installe
 	$(NICE) ninja -C $(BUILD)/llvm -j $(JOBS) clang lld clang-resource-headers
 	mkdir -p $(OUT)/bin $(OUT)/lib/clang
 	cp -L $(BUILD)/llvm/bin/clang $(OUT)/bin/clang
-	ln -sf clang $(OUT)/bin/clang++
 	cp -L $(BUILD)/llvm/bin/lld $(OUT)/bin/lld
+	for name in $(CLANG_NAMES); do ln -sf clang $(OUT)/bin/$$name; done
+	for name in $(LLD_NAMES); do ln -sf lld $(OUT)/bin/$$name; done
 	cp -r $(BUILD)/llvm/lib/clang/22 $(OUT)/lib/clang/
 
 test: all $(BUILD)/tests/posix $(SRC)/lua/.fetched
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/clang.mjs $(OUT) $(SRC)
+	node tests/build.mjs $(OUT) $(SRC)
 
 bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 	node bench/clang.mjs $(OUT) $(SRC)
