@@ -11,6 +11,30 @@ extern "C" {
 #endif
 
 pid_t getppid(void);
+pid_t getpgid(pid_t pid);
+pid_t getpgrp(void);
+int setpgid(pid_t pid, pid_t group);
+pid_t getsid(pid_t pid);
+pid_t setsid(void);
+int nice(int increment);
+
+uid_t getuid(void);
+uid_t geteuid(void);
+gid_t getgid(void);
+gid_t getegid(void);
+int getgroups(int size, gid_t groups[]);
+char *getlogin(void);
+
+int fchdir(int fd);
+int chown(const char *path, uid_t owner, gid_t group);
+int lchown(const char *path, uid_t owner, gid_t group);
+int fchown(int fd, uid_t owner, gid_t group);
+int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flags);
+
+pid_t tcgetpgrp(int fd);
+int tcsetpgrp(int fd, pid_t group);
+char *ttyname(int fd);
+int ttyname_r(int fd, char *name, size_t size);
 
 #ifdef __cplusplus
 }

@@ -61,7 +61,12 @@ $(SRC)/%/.fetched:
 UNKERNEL := $(SRC)/unkernel
 WASI_CC := $(SRC)/wasi-sdk/bin/clang
 POSIX := $(BUILD)/posix
-POSIX_WRAPPED := access chdir chmod dup dup2 faccessat fchmod fstat fstatat lstat open openat pipe stat
+POSIX_SOURCES := $(wildcard posix/*.c)
+POSIX_SOURCES := $(filter-out posix/emscripten.c posix/ocaml-spawn.c,$(POSIX_SOURCES))
+POSIX_WRAPPED := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff accept accept4 access chdir chmod dup dup2 dup3 \
+  faccessat fchmod fchmodat fcntl fstat fstatat fstatvfs getsockopt inet_ntop inet_pton ioctl isatty lstat open openat \
+  pipe poll raise recv select send shutdown signal stat statvfs sysconf uname
+POSIX_REAL := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff chdir inet_ntop inet_pton sysconf
 
 unkernel: $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
 
@@ -79,21 +84,27 @@ $(OUT)/unkernel/node/wasi.mjs: $(UNKERNEL)/.fetched
 $(POSIX)/threads/% $(OUT)/bin/clangd: THREADS_FLAGS := --target=wasm32-wasip1-threads -pthread
 $(POSIX)/threads/%: CONFIG_PREFIX := wasm32-unknown-wasip1-threads-
 
-$(POSIX)/libposix.a $(POSIX)/threads/libposix.a: posix/posix.c posix/linux.h $(wildcard posix/include/*.h posix/include/sys/*.h) $(SRC)/wasi-sdk/.fetched
+$(POSIX)/libposix.a $(POSIX)/threads/libposix.a: $(POSIX_SOURCES) posix/linux.h $(wildcard posix/include/*.h posix/include/sys/*.h) $(SRC)/wasi-sdk/.fetched
 	mkdir -p $(@D)
-	$(WASI_CC) $(THREADS_FLAGS) -O2 -Wall -isystem $(CURDIR)/posix/include -c posix/posix.c -o $(@D)/posix.o
-	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(@D)/posix.o
+	for source in $(POSIX_SOURCES:posix/%.c=%); do
+	  $(WASI_CC) $(THREADS_FLAGS) -O2 -Wall -Wno-unused-function -isystem $(CURDIR)/posix/include -c posix/$$source.c -o $(@D)/$$source.o
+	done
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(POSIX_SOURCES:posix/%.c=$(@D)/%.o)
 
 $(POSIX)/.installed $(POSIX)/threads/.installed: %/.installed: %/libposix.a
 	for config in clang clang++; do
 	  printf '%s\n' '--sysroot=<CFGDIR>/../share/wasi-sysroot' '-isystem $(CURDIR)/posix/include' \
-	    '$$$<' '$$-lwasi-emulated-signal' $(POSIX_WRAPPED:%='$$-Wl,--wrap=%') '$$-Wl,--undefined=chdir' > $(SRC)/wasi-sdk/bin/$(CONFIG_PREFIX)$$config.cfg
+	    '$$$<' '$$-lwasi-emulated-signal' $(POSIX_WRAPPED:%='$$-Wl,--wrap=%') $(POSIX_REAL:%='$$-Wl,--undefined=%') > $(SRC)/wasi-sdk/bin/$(CONFIG_PREFIX)$$config.cfg
 	done
 	touch $@
 
 $(BUILD)/tests/posix: tests/posix.c $(POSIX)/.installed
 	mkdir -p $(@D)
 	$(WASI_CC) -O2 -Wall $< -o $@
+
+$(BUILD)/tests/posix-threads: tests/posix.c $(POSIX)/threads/.installed
+	mkdir -p $(@D)
+	$(WASI_CC) --target=wasm32-wasip1-threads -pthread -Wl,--import-memory,--export-memory,--max-memory=268435456 -O2 -Wall $< -o $@
 
 TBLGEN := $(BUILD)/llvm-tblgen
 LLVM_OPTIONS := -Wno-dev -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD="AArch64;WebAssembly" \
@@ -191,7 +202,7 @@ dev: image $(SRC)/ocaml-platform/.fetched
 preview: image site
 	$(VITE) preview -c web/vite.config.mjs
 
-test: all $(BUILD)/tests/posix $(SRC)/lua/.fetched
+test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/clangd.mjs $(OUT)

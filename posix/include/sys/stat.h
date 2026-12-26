@@ -8,6 +8,10 @@ extern "C" {
 #endif
 
 mode_t umask(mode_t mask);
+int mkfifo(const char *path, mode_t mode);
+int mkfifoat(int directory, const char *path, mode_t mode);
+int mknod(const char *path, mode_t mode, dev_t device);
+int mknodat(int directory, const char *path, mode_t mode, dev_t device);
 
 #ifdef __cplusplus
 }

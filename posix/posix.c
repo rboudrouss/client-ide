@@ -6,9 +6,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/times.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "linux.h"
+
+extern char **environ;
 
 int __real_chdir(const char *path);
 
@@ -98,6 +102,10 @@ int __wrap_dup2(int fd, int target) {
   return checked(ul_call(SYS_dup3, ul_imm(fd), ul_imm(target), ul_imm(0)));
 }
 
+int __wrap_dup3(int fd, int target, int flags) {
+  return checked(ul_call(SYS_dup3, ul_imm(fd), ul_imm(target), ul_imm(flags)));
+}
+
 int __wrap_pipe(int fds[2]) {
   return checked(ul_call(SYS_pipe2, ul_out(fds, 2 * sizeof *fds), ul_imm(LINUX_O_CLOEXEC)));
 }
@@ -110,8 +118,65 @@ pid_t getppid(void) {
   return ul_syscall(SYS_getppid, 0, 0);
 }
 
-int kill(pid_t pid, int signal) {
-  return checked(ul_call(SYS_kill, ul_imm(pid), ul_imm(signal)));
+pid_t getpgid(pid_t pid) {
+  return checked(ul_call(SYS_getpgid, ul_imm(pid)));
+}
+
+pid_t getpgrp(void) {
+  return getpgid(0);
+}
+
+int setpgid(pid_t pid, pid_t group) {
+  return checked(ul_call(SYS_setpgid, ul_imm(pid), ul_imm(group)));
+}
+
+pid_t getsid(pid_t pid) {
+  return checked(ul_call(SYS_getsid, ul_imm(pid)));
+}
+
+pid_t setsid(void) {
+  return checked(ul_syscall(SYS_setsid, 0, 0));
+}
+
+int getpriority(int which, id_t who) {
+  int64_t result = checked(ul_call(SYS_getpriority, ul_imm(which), ul_imm(who)));
+  return result < 0 ? -1 : 20 - result;
+}
+
+int setpriority(int which, id_t who, int priority) {
+  return checked(ul_call(SYS_setpriority, ul_imm(which), ul_imm(who), ul_imm(priority)));
+}
+
+int nice(int increment) {
+  int priority = getpriority(PRIO_PROCESS, 0) + increment;
+  return setpriority(PRIO_PROCESS, 0, priority) ? -1 : getpriority(PRIO_PROCESS, 0);
+}
+
+clock_t times(struct tms *times) {
+  return checked(ul_call(SYS_times, ul_out(times, sizeof *times)));
+}
+
+int __wrap_uname(struct utsname *name) {
+  return checked(ul_call(SYS_uname, ul_out(name, sizeof *name)));
+}
+
+static long count_processors(void) {
+  uint64_t processors[16] = { 0 };
+  long count = 0;
+  if (checked(ul_call(SYS_sched_getaffinity, ul_imm(0), ul_imm(sizeof processors), ul_out(processors, sizeof processors))) < 0) return -1;
+  for (int i = 0; i < 16; i++) count += __builtin_popcountll(processors[i]);
+  return count;
+}
+
+long __real_sysconf(int name);
+long __wrap_sysconf(int name) {
+  struct rlimit limit;
+  switch (name) {
+    case _SC_NPROCESSORS_CONF: case _SC_NPROCESSORS_ONLN: return count_processors();
+    case _SC_CLK_TCK: return 100;
+    case _SC_OPEN_MAX: return getrlimit(RLIMIT_NOFILE, &limit) ? -1 : (long)limit.rlim_cur;
+    default: return __real_sysconf(name);
+  }
 }
 
 int getrlimit(int resource, struct rlimit *limit) {
@@ -244,4 +309,18 @@ int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *
 int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *actions,
                  const posix_spawnattr_t *attributes, char *const argv[], char *const envp[]) {
   return spawn(pid, file, UL_SPAWN_PATH, actions, attributes, argv, envp);
+}
+
+int system(const char *command) {
+  pid_t pid;
+  int status;
+  if (!command) return 1;
+  int error = posix_spawn(&pid, "/bin/sh", NULL, NULL, (char *[]){ "sh", "-c", (char *)command, NULL }, environ);
+  if (error) {
+    errno = error;
+    return -1;
+  }
+  while (waitpid(pid, &status, 0) < 0)
+    if (errno != EINTR) return -1;
+  return status;
 }

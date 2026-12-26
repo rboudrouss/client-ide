@@ -26,6 +26,8 @@ UL_IMPORT("syscall") int64_t ul_syscall(uint32_t number, uint32_t count, ul_addr
 #define ul_in(pointer, size) ((struct ul_arg){ UL_IN, size, ul_address(pointer) })
 #define ul_out(pointer, size) ((struct ul_arg){ UL_OUT, size, ul_address(pointer) })
 #define ul_inout(pointer, size) ((struct ul_arg){ UL_INOUT, size, ul_address(pointer) })
+#define ul_null(size) ((struct ul_arg){ UL_IMM, size, 0 })
+#define ul_optional(kind, pointer, size) ((pointer) ? kind(pointer, size) : ul_null(size))
 #define ul_str(string) ul_in(string, __builtin_strlen(string) + 1)
 #define ul_call(number, ...) \
   ul_syscall(number, sizeof((struct ul_arg[]){ __VA_ARGS__ }) / sizeof(struct ul_arg), ul_address(((struct ul_arg[]){ __VA_ARGS__ })))
@@ -54,15 +56,33 @@ UL_IMPORT("start_cwd") int32_t ul_start_cwd(ul_address_t buffer, uint32_t size);
 enum {
   SYS_dup = 23,
   SYS_dup3 = 24,
+  SYS_fcntl = 25,
+  SYS_flock = 32,
+  SYS_mknodat = 33,
+  SYS_statfs = 43,
+  SYS_fstatfs = 44,
   SYS_faccessat = 48,
   SYS_chdir = 49,
+  SYS_fchdir = 50,
   SYS_fchmod = 52,
   SYS_fchmodat = 53,
+  SYS_fchownat = 54,
+  SYS_fchown = 55,
   SYS_openat = 56,
   SYS_pipe2 = 59,
+  SYS_ppoll = 73,
   SYS_newfstatat = 79,
   SYS_fstat = 80,
+  SYS_sched_getaffinity = 123,
   SYS_kill = 129,
+  SYS_setpriority = 140,
+  SYS_getpriority = 141,
+  SYS_times = 153,
+  SYS_setpgid = 154,
+  SYS_getpgid = 155,
+  SYS_getsid = 156,
+  SYS_setsid = 157,
+  SYS_uname = 160,
   SYS_getrusage = 165,
   SYS_umask = 166,
   SYS_getpid = 172,
@@ -72,6 +92,7 @@ enum {
 };
 
 enum {
+  LINUX_EINTR = 4,
   LINUX_AT_FDCWD = -100,
   LINUX_AT_SYMLINK_NOFOLLOW = 0x100,
   LINUX_O_WRONLY = 01,
@@ -109,8 +130,11 @@ static int error_number(int64_t result) {
   return converted ? converted : EINVAL;
 }
 
+void run_signal_handlers(void) __attribute__((weak));
+
 static int64_t checked(int64_t result) {
   if (result >= 0) return result;
+  if (result == -LINUX_EINTR && run_signal_handlers) run_signal_handlers();
   errno = error_number(result);
   return -1;
 }
@@ -119,17 +143,19 @@ static int64_t linux_directory(int fd) {
   return fd == AT_FDCWD ? LINUX_AT_FDCWD : fd;
 }
 
+static const struct { int wasi, linux; } open_flags[] = {
+  { O_CREAT, LINUX_O_CREAT }, { O_EXCL, LINUX_O_EXCL }, { O_TRUNC, LINUX_O_TRUNC }, { O_APPEND, LINUX_O_APPEND },
+  { O_NONBLOCK, LINUX_O_NONBLOCK }, { O_DSYNC, LINUX_O_DSYNC }, { O_SYNC, LINUX_O_SYNC },
+  { O_DIRECTORY, LINUX_O_DIRECTORY }, { O_NOFOLLOW, LINUX_O_NOFOLLOW },
+};
+enum { OPEN_FLAGS = sizeof open_flags / sizeof *open_flags };
+
 static uint32_t linux_open_flags(int flags) {
-  static const struct { int wasi, linux; } conversions[] = {
-    { O_CREAT, LINUX_O_CREAT }, { O_EXCL, LINUX_O_EXCL }, { O_TRUNC, LINUX_O_TRUNC }, { O_APPEND, LINUX_O_APPEND },
-    { O_NONBLOCK, LINUX_O_NONBLOCK }, { O_DSYNC, LINUX_O_DSYNC }, { O_SYNC, LINUX_O_SYNC },
-    { O_DIRECTORY, LINUX_O_DIRECTORY }, { O_NOFOLLOW, LINUX_O_NOFOLLOW },
-  };
   uint32_t converted = 0;
   if ((flags & O_RDWR) == O_RDWR) converted = LINUX_O_RDWR;
   else if (flags & O_WRONLY) converted = LINUX_O_WRONLY;
-  for (size_t i = 0; i < sizeof conversions / sizeof *conversions; i++)
-    if (flags & conversions[i].wasi) converted |= conversions[i].linux;
+  for (int i = 0; i < OPEN_FLAGS; i++)
+    if (flags & open_flags[i].wasi) converted |= open_flags[i].linux;
   return converted;
 }
 
