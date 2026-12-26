@@ -43,6 +43,9 @@ lua_SHA := 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6
 ocaml-platform_URL := https://github.com/ocamllabs/vscode-ocaml-platform/archive/refs/tags/2.4.0.tar.gz
 ocaml-platform_SHA := 02ee3db782570590c1b13571f234bb84f95130a4b46cc0a61101d862358750ea
 
+ocaml-lsp-server_URL := https://github.com/ocaml/ocaml-lsp/releases/download/1.21.0-4.14/lsp-1.21.0-4.14.tbz
+ocaml-lsp-server_SHA := f2de91772b72116d4746e1208c28ebe61a09e000313c9af92a0616df639637ec
+
 sqlite_URL := https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz
 sqlite_SHA := 1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
 
@@ -130,9 +133,12 @@ WASI_WRAPPED := args_get args_sizes_get clock_res_get clock_time_get environ_get
   fd_fdstat_get fd_pread fd_pwrite fd_read fd_seek fd_write random_get
 OCAML_PREFIX = $(shell opam var prefix --switch=$(OCAML_SWITCH))
 EMSCRIPTEN_ENV = PATH="$(OCAML_PREFIX)/bin:$(EMSDK):$(EMSDK)/upstream/emscripten:$$PATH" EMSDK=$(EMSDK) \
-  OPAMSWITCH=$(OCAML_SWITCH) OPAM_SWITCH_PREFIX=$(OCAML_PREFIX) OCAML_EMCC_JOBS=$(JOBS)
+  OPAMSWITCH=$(OCAML_SWITCH) OPAM_SWITCH_PREFIX=$(OCAML_PREFIX) CAML_LD_LIBRARY_PATH=$(OCAML_PREFIX)/lib/stublibs \
+  OCAML_EMCC_JOBS=$(JOBS)
 
-ocaml: $(OCAML_TOOLS:%=$(OUT)/bin/%.opt)
+OCAML_LINK_FLAGS := -sPURE_WASI=1 -sMAXIMUM_MEMORY=4GB $(WASI_WRAPPED:%=-Wl,--wrap=__wasi_%)
+
+ocaml: $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp
 
 $(BUILD)/ocaml/emscripten.o: posix/emscripten.c posix/linux.h
 	mkdir -p $(@D)
@@ -141,13 +147,24 @@ $(BUILD)/ocaml/emscripten.o: posix/emscripten.c posix/linux.h
 $(OCAML_TOOLS:%=$(OUT)/bin/%.opt): $(OUT)/bin/%.opt: $(SRC)/ocaml/.fetched $(BUILD)/ocaml/emscripten.o
 	mkdir -p $(@D)
 	$(EMSCRIPTEN_ENV) $(NICE) ocaml-emcc --target wasm64 link $(SRC)/ocaml/bin/$*.byte -o $(BUILD)/ocaml/$*.wasm \
-	  -l $(BUILD)/ocaml/emscripten.o -- -sPURE_WASI=1 -sMAXIMUM_MEMORY=4GB $(WASI_WRAPPED:%=-Wl,--wrap=__wasi_%)
+	  -l $(BUILD)/ocaml/emscripten.o -- $(OCAML_LINK_FLAGS)
 	cp $(BUILD)/ocaml/$*.wasm $@
 	ln -sf $*.opt $(OUT)/bin/$*
 
+$(BUILD)/ocaml/ocaml-spawn.o: posix/ocaml-spawn.c
+	mkdir -p $(@D)
+	$(EMSCRIPTEN_ENV) emcc $$($(EMSCRIPTEN_ENV) ocaml-emcc --target wasm64 env --cflags) -c $< -o $@
+
+$(OUT)/bin/ocamllsp: $(SRC)/ocaml-lsp-server/.fetched $(wildcard deps/ocaml-lsp-server/lev/*) $(BUILD)/ocaml/emscripten.o $(BUILD)/ocaml/ocaml-spawn.o
+	cp deps/ocaml-lsp-server/lev/* $(SRC)/ocaml-lsp-server/submodules/lev/lev/src/
+	cd $(SRC)/ocaml-lsp-server
+	$(EMSCRIPTEN_ENV) $(NICE) ocaml-emcc --target wasm64 build $(BUILD)/ocaml/ocamllsp.wasm --exe ocaml-lsp-server/bin/main \
+	  -l $(BUILD)/ocaml/emscripten.o -l $(BUILD)/ocaml/ocaml-spawn.o -- $(OCAML_LINK_FLAGS) -Wl,--wrap=spawn_unix_byte
+	cp $(BUILD)/ocaml/ocamllsp.wasm $@
+
 image: $(OUT)/image.erofs
 
-$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OCAML_TOOLS:%=$(OUT)/bin/%.opt)
+$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp
 	$(NICE) node vm/image.mjs $(OUT)
 
 VITE := env OUT=$(OUT) SRC=$(SRC) node_modules/.bin/vite
@@ -168,6 +185,7 @@ test: all $(BUILD)/tests/posix $(SRC)/lua/.fetched
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/build.mjs $(OUT) $(SRC)
 	node tests/ocaml.mjs $(OUT)
+	node tests/ocamllsp.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 
 bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched

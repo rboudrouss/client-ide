@@ -4,7 +4,7 @@ An IDE that runs any language entirely in the browser: a Linux in WebAssembly ([
 
 Such a build is a WASI program. The guest runs it like any other process, on its own files and pipes, but on the engine of the host instead of the emulated CPU.
 
-Early prototype: VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. clangd, still emulated, serves C and C++ (0.5 s for a completion in C, but 20 s to open a first file with `<iostream>`). The native programs so far are clang, lld and the OCaml 4.14 compilers. They come first in `PATH`, so that `make` or `dune build` use them without knowing, and produce the same files as Alpine's.
+Early prototype: VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. A language server starts when a file of its language is opened: ocamllsp for OCaml, and clangd, still emulated, for C and C++ (0.5 s for a completion in C, but 20 s to open a first file with `<iostream>`). The native programs so far are clang, lld, the OCaml 4.14 compilers and ocamllsp. They come first in `PATH`, so that `make` or `dune build` use them without knowing, and produce the same files as Alpine's.
 
 ## Usage
 
@@ -14,6 +14,7 @@ Needs Node 26+, pnpm, cmake and ninja, and for the OCaml tools [emsdk](https://g
 opam switch create client-ide --no-switch ocaml-base-compiler.4.14.4
 opam pin add --switch=client-ide c_of_ocaml.0.2.0 git+https://github.com/rboudrouss/C_of_ocaml.git
 opam pin add --switch=client-ide ocaml-emcc git+https://github.com/rboudrouss/ocaml-emcc.git
+OPAMKEEPBUILDDIR=1 opam install --switch=client-ide --deps-only ocaml-lsp-server.1.21.0-4.14
 ```
 
 ```sh
@@ -67,13 +68,15 @@ Whole builds on the same machine, compiling and linking:
 
 Alpine ships its compilers for arm64 as portable bytecode too. [c_of_ocaml](https://github.com/rboudrouss/C_of_ocaml) turns that bytecode into C, and emscripten the C into WebAssembly with a 64-bit memory, as the compiler of a 64-bit machine needs 63-bit integers.
 
+ocamllsp is built from its sources in the same way, with libev replaced by `Unix.select` and its work threads by plain calls. It starts `dune ocaml-merlin` for the settings of the project, so a project has to be built once in a session, and it shows the errors of a `dune build --watch` running in a terminal. Its first diagnostics take 0.9 s with the start, a completion 0.04 s.
+
 ## Download size
 
 Not worked on yet. What Chromium downloads in all, measured on 2026-12-26 with the files served as they are:
 
 | | MB |
 | --- | --- |
-| Opening the page (clangd starts with it) | 166 |
+| Opening the page and a C file (which starts clangd) | 166 |
 | and a first `make` in C | 320 |
 | and a first `dune build` | 374 |
 
@@ -81,5 +84,4 @@ A reload downloads it again. Ideas, for later:
 
 - compress: with zstd, clang and lld go from 141 to 28 MB, the whole image from 960 to 284 MB;
 - keep the parts of the image already read in the browser;
-- start the language servers when a file of their language is opened;
 - split the image by language, fetched when it is needed.

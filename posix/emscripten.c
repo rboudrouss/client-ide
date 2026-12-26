@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -30,6 +31,10 @@ enum {
   SYS_geteuid = 175,
   SYS_getgid = 176,
   SYS_getegid = 177,
+  SYS_socket = 198,
+  SYS_connect = 203,
+  SYS_getsockopt = 209,
+  SYS_shutdown = 210,
 };
 
 #define WASI_IMPORT(name) \
@@ -315,6 +320,24 @@ int __syscall_poll(struct pollfd *fds, nfds_t count, int timeout) {
   int64_t duration[2] = { timeout / 1000, timeout % 1000 * 1000000 };
   return linux_result(ul_call(SYS_ppoll, ul_inout(fds, count * sizeof *fds), ul_imm(count),
                               ul_in(timeout < 0 ? NULL : duration, sizeof duration), ul_imm(0), ul_imm(0)));
+}
+
+int __syscall_socket(int domain, int type, int protocol, int unused1, int unused2, int unused3) {
+  return linux_result(ul_call(SYS_socket, ul_imm(domain), ul_imm(type), ul_imm(protocol)));
+}
+
+int __syscall_connect(int fd, const struct sockaddr *address, socklen_t size, int unused1, int unused2, int unused3) {
+  return linux_result(ul_call(SYS_connect, ul_imm(fd), ul_in(address, size), ul_imm(size)));
+}
+
+int __syscall_getsockopt(int fd, int level, int option, void *restrict value, socklen_t *restrict size, int unused) {
+  int result = linux_result(ul_call(SYS_getsockopt, ul_imm(fd), ul_imm(level), ul_imm(option), ul_out(value, *size), ul_inout(size, sizeof *size)));
+  if (!result && level == SOL_SOCKET && option == SO_ERROR && *(int *)value) *(int *)value = error_number(-*(int *)value);
+  return result;
+}
+
+int __syscall_shutdown(int fd, int how, int unused1, int unused2, int unused3, int unused4) {
+  return linux_result(ul_call(SYS_shutdown, ul_imm(fd), ul_imm(how)));
 }
 
 int __syscall_uname(struct utsname *name) {

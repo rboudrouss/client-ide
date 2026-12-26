@@ -57,6 +57,20 @@ await test('OCaml is highlighted', async () => {
   await page.getByRole('treeitem', { name: 'hello.ml' }).click();
   await page.locator('.monaco-editor .view-line span span').filter({ hasText: /^let$/ }).first().waitFor({ timeout: 20_000 });
 });
+await test('ocamllsp reports an error', async () => {
+  await page.locator('.monaco-editor .view-lines').getByText('Hello from OCaml').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('let x : int = true\n');
+  await page.keyboard.press('Control+Shift+M');
+  await page.getByRole('treeitem', { name: /has type bool/ }).waitFor({ timeout: 60_000 });
+  await page.keyboard.press('Control+1');
+});
+await test('ocamllsp completes', async () => {
+  await page.keyboard.insertText('let y = List.filt');
+  await page.keyboard.press('Control+Space');
+  await page.locator('.suggest-widget').getByText('filter_map').first().waitFor({ timeout: 60_000 });
+  await page.keyboard.press('Escape');
+});
 
 await test('clangd reports an error', async () => {
   await page.getByRole('treeitem', { name: 'hello.c' }).click();

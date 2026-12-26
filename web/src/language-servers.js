@@ -1,7 +1,16 @@
-import { AbstractMessageReader, AbstractMessageWriter, BaseLanguageClient } from 'vscode-languageclient/browser';
-import { PROJECT } from './guest.js';
+import { AbstractMessageReader, AbstractMessageWriter, BaseLanguageClient, RevealOutputChannelOn } from 'vscode-languageclient/browser';
+import * as vscode from 'vscode';
+import { PATH, PROJECT } from './guest.js';
 
-const COMMAND = '/usr/bin/clangd';
+const SERVERS = [
+  { name: 'clangd', command: '/usr/bin/clangd', args: ['--log=error', '--background-index=false', '-j=2'], languages: ['c', 'cpp'] },
+  {
+    name: 'ocamllsp',
+    command: '/opt/wasm/bin/ocamllsp',
+    env: { OCAMLLIB: '/usr/lib/ocaml' },
+    languages: ['ocaml', 'ocaml.interface', 'ocaml.menhir', 'ocaml.ocamllex'],
+  },
+];
 const SEPARATOR = '\r\n\r\n';
 
 function concatenate(first, second) {
@@ -64,17 +73,33 @@ class StreamWriter extends AbstractMessageWriter {
 
 class GuestLanguageClient extends BaseLanguageClient {
   #vm;
+  #server;
 
-  constructor(vm) {
-    super('clangd', 'clangd', { documentSelector: [{ scheme: 'file', language: 'c' }, { scheme: 'file', language: 'cpp' }] });
+  constructor(vm, server) {
+    super(server.name, server.name, {
+      documentSelector: server.languages.map((language) => ({ scheme: 'file', language })),
+      revealOutputChannelOn: RevealOutputChannelOn.Never,
+    });
     this.#vm = vm;
+    this.#server = server;
   }
 
   async createMessageTransports() {
-    const server = await this.#vm.spawn(COMMAND, ['--log=error', '--background-index=false', '-j=2'], { pty: false, cwd: PROJECT });
-    server.stderr.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.outputChannel.append(text) }));
-    return { reader: new StreamReader(server.stdout), writer: new StreamWriter(server.stdin) };
+    const { command, args = [], env } = this.#server;
+    const { stdin, stdout, stderr } = await this.#vm.spawn(command, args, { pty: false, cwd: PROJECT, env: { PATH, ...env } });
+    stderr.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.outputChannel.append(text) }));
+    return { reader: new StreamReader(stdout), writer: new StreamWriter(stdin) };
   }
 }
 
-export const startClangd = (vm) => new GuestLanguageClient(vm).start();
+export function startLanguageServers(vm) {
+  const waiting = new Set(SERVERS);
+  const startFor = ({ languageId }) => {
+    const server = [...waiting].find(({ languages }) => languages.includes(languageId));
+    if (!server) return;
+    waiting.delete(server);
+    new GuestLanguageClient(vm, server).start();
+  };
+  vscode.workspace.onDidOpenTextDocument(startFor);
+  vscode.workspace.textDocuments.forEach(startFor);
+}
