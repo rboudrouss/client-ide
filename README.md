@@ -4,7 +4,7 @@ An IDE that runs any language entirely in the browser: a Linux in WebAssembly ([
 
 Such a build is a WASI program. The guest runs it like any other process, on its own files and pipes, but on the engine of the host instead of the emulated CPU.
 
-Early prototype: VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. There are no language servers yet. The native programs so far are clang, lld and the OCaml 4.14 compilers. They come first in `PATH`, so that `make` or `dune build` use them without knowing, and produce the same files as Alpine's.
+Early prototype: VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. clangd, still emulated, serves C and C++ (0.5 s for a completion in C, but 20 s to open a first file with `<iostream>`). The native programs so far are clang, lld and the OCaml 4.14 compilers. They come first in `PATH`, so that `make` or `dune build` use them without knowing, and produce the same files as Alpine's.
 
 ## Usage
 

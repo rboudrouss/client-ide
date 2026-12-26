@@ -43,6 +43,7 @@ import OutputLinkDetectionWorker from '@codingame/monaco-vscode-output-service-o
 import LocalFileSearchWorker from '@codingame/monaco-vscode-search-service-override/worker?worker&url';
 import TextMateWorker from '@codingame/monaco-vscode-textmate-service-override/worker?worker&url';
 import editorWorkerService from 'monaco-editor/esm/vs/editor/editor.worker.js?worker&url';
+import { startClangd } from './clangd.js';
 import { EXAMPLE } from './example.js';
 import { GuestFiles } from './files.js';
 import { PROJECT, startGuest } from './guest.js';
@@ -109,3 +110,4 @@ await initialize({
 }, { userHome: vscode.Uri.file('/home/user') });
 
 await vscode.commands.executeCommand('workbench.action.terminal.focus');
+await startClangd(await guest);

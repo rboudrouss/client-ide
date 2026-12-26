@@ -58,6 +58,19 @@ await test('OCaml is highlighted', async () => {
   await page.locator('.monaco-editor .view-line span span').filter({ hasText: /^let$/ }).first().waitFor({ timeout: 20_000 });
 });
 
+await test('clangd reports an error', async () => {
+  await page.getByRole('treeitem', { name: 'hello.c' }).click();
+  await page.locator('.monaco-editor .view-lines').getByText('edited').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('#include <stdio.h>\nint main(void) { return missing; }\n');
+  await page.locator('.monaco-editor .squiggly-error').first().waitFor({ timeout: 60_000 });
+});
+await test('clangd completes', async () => {
+  await page.keyboard.insertText('void f(void) { fprin');
+  await page.keyboard.press('Control+Space');
+  await page.locator('.suggest-widget').getByText('fprintf').first().waitFor({ timeout: 60_000 });
+});
+
 await browser.close();
 await server.close();
 process.exit(failures ? 1 : 0);
