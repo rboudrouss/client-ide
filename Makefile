@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all llvm
+.PHONY: all llvm bench
 
 all: llvm
 
@@ -24,6 +24,12 @@ wasi-sdk_SHA := 92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72
 llvm_VERSION := 22.1.3
 llvm_URL := https://github.com/llvm/llvm-project/releases/download/llvmorg-$(llvm_VERSION)/llvm-project-$(llvm_VERSION).src.tar.xz
 llvm_SHA := 2488c33a959eafba1c44f253e5bbe7ac958eb53fa626298a3a5f4b87373767cd
+
+lua_URL := https://www.lua.org/ftp/lua-5.4.9.tar.gz
+lua_SHA := 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6
+
+sqlite_URL := https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz
+sqlite_SHA := 1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
 
 $(SRC)/%/.fetched:
 	mkdir -p $(DL) $(SRC)/$*
@@ -64,3 +70,6 @@ $(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(SRC)/wasi-sdk/.f
 	cp -L $(BUILD)/llvm/bin/clang $(OUT)/bin/clang
 	cp -L $(BUILD)/llvm/bin/lld $(OUT)/bin/lld
 	cp -r $(BUILD)/llvm/lib/clang/22 $(OUT)/lib/clang/
+
+bench: llvm $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
+	node bench/clang.mjs $(OUT) $(SRC)
