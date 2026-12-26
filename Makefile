@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all llvm test bench bench-browser
+.PHONY: all unkernel llvm test bench bench-browser
 
-all: llvm
+all: unkernel llvm
 
 -include config.mk
 
@@ -25,6 +25,13 @@ llvm_VERSION := 22.1.3
 llvm_URL := https://github.com/llvm/llvm-project/releases/download/llvmorg-$(llvm_VERSION)/llvm-project-$(llvm_VERSION).src.tar.xz
 llvm_SHA := 2488c33a959eafba1c44f253e5bbe7ac958eb53fa626298a3a5f4b87373767cd
 
+zig_URL := https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
+zig_SHA := 70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+
+unkernel_COMMIT := a4099b4373250bdba9ac6b5809f465d5b6aab9b1
+unkernel_URL := https://github.com/pithings/unkernel/archive/$(unkernel_COMMIT).tar.gz
+unkernel_SHA := 5ae2f8e6268a127c5415e330b0768589f22565aa58a161f40f6047b963246a0c
+
 lua_URL := https://www.lua.org/ftp/lua-5.4.9.tar.gz
 lua_SHA := 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6
 
@@ -39,6 +46,35 @@ $(SRC)/%/.fetched:
 	$(NICE) tar xf $$archive -C $(SRC)/$* --strip-components=1
 	for p in $(sort $(wildcard $(CURDIR)/deps/$*/patches/*.patch)); do patch -d $(SRC)/$* -p1 < $$p; done
 	touch $@
+
+UNKERNEL := $(SRC)/unkernel
+WASI_CC := $(SRC)/wasi-sdk/bin/clang
+POSIX := $(BUILD)/posix/libposix.a
+POSIX_WRAPPED := access chdir chmod dup dup2 faccessat fchmod fstat fstatat lstat open openat pipe stat
+POSIX_CFLAGS := -isystem $(CURDIR)/posix/include
+POSIX_LDFLAGS := $(POSIX) $(POSIX_WRAPPED:%=-Wl,--wrap=%)
+
+unkernel: $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
+
+$(OUT)/unkernel/kwwasi: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
+	mkdir -p $(@D)
+	$(SRC)/zig/zig cc -target aarch64-linux-musl -mcpu=generic -static -O2 -s -o $@ $(UNKERNEL)/guest/src/kwwasi.c
+
+$(OUT)/unkernel/node/wasi.mjs: $(UNKERNEL)/.fetched
+	sed -i 's/wasi-entry\.ts"/wasi-entry.mjs"/' $(UNKERNEL)/js/node/wasi.ts $(UNKERNEL)/js/web/wasi.ts
+	for platform in node web; do
+	  node_modules/.bin/esbuild $(UNKERNEL)/js/$$platform/*wasi.ts $(UNKERNEL)/js/$$platform/*wasi-entry.ts \
+	    --bundle --format=esm --target=es2024 --external:node:* --out-extension:.js=.mjs --outdir=$(OUT)/unkernel/$$platform
+	done
+
+$(POSIX): posix/posix.c $(wildcard posix/include/*.h posix/include/sys/*.h) $(UNKERNEL)/.fetched $(SRC)/wasi-sdk/.fetched
+	mkdir -p $(@D)
+	$(WASI_CC) -O2 -Wall $(POSIX_CFLAGS) -I$(UNKERNEL)/test/wasi -c posix/posix.c -o $(@D)/posix.o
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(@D)/posix.o
+
+$(BUILD)/tests/posix: tests/posix.c $(POSIX)
+	mkdir -p $(@D)
+	$(WASI_CC) -O2 -Wall $(POSIX_CFLAGS) tests/posix.c $(POSIX_LDFLAGS) -o $@
 
 TBLGEN := $(BUILD)/llvm-tblgen
 LLVM_OPTIONS := -Wno-dev -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD="AArch64;WebAssembly" \
@@ -73,11 +109,12 @@ $(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(SRC)/wasi-sdk/.f
 	cp -L $(BUILD)/llvm/bin/lld $(OUT)/bin/lld
 	cp -r $(BUILD)/llvm/lib/clang/22 $(OUT)/lib/clang/
 
-test: llvm $(SRC)/lua/.fetched
+test: all $(BUILD)/tests/posix $(SRC)/lua/.fetched
+	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/clang.mjs $(OUT) $(SRC)
 
-bench: llvm $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
+bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 	node bench/clang.mjs $(OUT) $(SRC)
 
-bench-browser: llvm $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
+bench-browser: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 	node bench/browser.mjs $(OUT) $(SRC)

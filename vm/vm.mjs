@@ -1,10 +1,14 @@
 import { mkdirSync } from 'node:fs';
-import { createKernel, directBackend, fetchDistro, nodeFs, policyBackend, serveWasiPrograms } from 'unkernel';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createKernel, directBackend, fetchDistro, nodeFs, policyBackend } from 'unkernel';
 
 const ALLOWED_HOSTS = new Set(['dl-cdn.alpinelinux.org']);
+const TOOLS = '/opt/wasm';
 
-export async function startVm({ apkCache, mounts = {}, packages = [], ...options }) {
+export async function startVm({ out, apkCache = join(out, '../apk-cache'), mounts = {}, packages = [], ...options }) {
   mkdirSync(apkCache, { recursive: true });
+  const { serveWasiPrograms } = await import(pathToFileURL(join(out, 'unkernel/node/wasi.mjs')));
   const vm = await createKernel({
     distro: await fetchDistro('alpine'),
     net: policyBackend(directBackend(), ({ transport, name, port }) =>
@@ -14,18 +18,20 @@ export async function startVm({ apkCache, mounts = {}, packages = [], ...options
   });
   const wasi = serveWasiPrograms(vm.vsock, { log: console.error });
   await vm.mount('/mnt/apk-cache', nodeFs(apkCache));
+  await vm.mount(TOOLS, nodeFs(out), { readOnly: true });
   for (const [path, dir] of Object.entries(mounts)) await vm.mount(path, nodeFs(dir), { readOnly: true });
 
-  const run = async (command) => {
+  const run = async (command, spawnOptions) => {
     const start = performance.now();
-    const result = await vm.exec('sh', ['-c', command]);
+    const result = await vm.exec('sh', ['-c', command], spawnOptions);
     return { ...result, ms: performance.now() - start };
   };
-  const check = async (command) => {
-    const result = await run(command);
+  const check = async (command, spawnOptions) => {
+    const result = await run(command, spawnOptions);
     if (result.exitCode !== 0) throw new Error(`${command}: exit ${result.exitCode}\n${result.stdout}${result.stderr}`);
     return result;
   };
+  await check(`rm /usr/lib/kw/kwwasi && cp ${TOOLS}/unkernel/kwwasi /usr/lib/kw/kwwasi`, { user: 'root' });
   if (packages.length) await check(`sudo apk add --cache-dir /mnt/apk-cache ${packages.join(' ')}`);
   return { vm, wasi, run, check };
 }

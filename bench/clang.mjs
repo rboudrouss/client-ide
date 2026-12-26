@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { startVm } from '../vm/vm.mjs';
 
 const [out, sources, runs = '3'] = process.argv.slice(2);
@@ -14,8 +13,8 @@ const CASES = [
 ];
 
 const boot = () => startVm({
-  apkCache: join(out, '../apk-cache'),
-  mounts: { '/mnt/wasm': out, '/mnt/sources': sources, '/mnt/bench': import.meta.dirname },
+  out,
+  mounts: { '/mnt/sources': sources, '/mnt/bench': import.meta.dirname },
   packages: ['clang22', 'lld22', 'musl-dev', 'g++'],
 });
 
@@ -29,7 +28,7 @@ for (const { name, source, driver, flags } of CASES) {
 
   const times = { emulated: [], wasm: [] };
   for (let i = 0; i < RUNS; i++) times.emulated.push((await check(command(program, 'emulated.o'))).ms);
-  for (let i = 0; i < RUNS + 1; i++) times.wasm.push((await check(command('/mnt/wasm/bin/clang', 'wasm.o'))).ms);
+  for (let i = 0; i < RUNS + 1; i++) times.wasm.push((await check(command('/opt/wasm/bin/clang', 'wasm.o'))).ms);
   const same = (await vm.exec('cmp', ['emulated.o', 'wasm.o'])).exitCode === 0;
   rows.push({
     case: name,
