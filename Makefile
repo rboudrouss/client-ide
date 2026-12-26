@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all llvm test bench
+.PHONY: all llvm test bench bench-browser
 
 all: llvm
 
@@ -78,3 +78,6 @@ test: llvm $(SRC)/lua/.fetched
 
 bench: llvm $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 	node bench/clang.mjs $(OUT) $(SRC)
+
+bench-browser: llvm $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
+	node bench/browser.mjs $(OUT) $(SRC)
