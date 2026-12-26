@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml test bench bench-browser
+.PHONY: all unkernel llvm ocaml image site dev preview test bench bench-browser
 
-all: unkernel llvm ocaml
+all: unkernel llvm ocaml image site
 
 -include config.mk
 
@@ -39,6 +39,9 @@ ocaml_SHA := ea16bf35292757e69dcfdb7901db9d5487fd96af8f6d6b059b2448e0e825d08c
 
 lua_URL := https://www.lua.org/ftp/lua-5.4.9.tar.gz
 lua_SHA := 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6
+
+ocaml-platform_URL := https://github.com/ocamllabs/vscode-ocaml-platform/archive/refs/tags/2.4.0.tar.gz
+ocaml-platform_SHA := 02ee3db782570590c1b13571f234bb84f95130a4b46cc0a61101d862358750ea
 
 sqlite_URL := https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz
 sqlite_SHA := 1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
@@ -142,11 +145,30 @@ $(OCAML_TOOLS:%=$(OUT)/bin/%.opt): $(OUT)/bin/%.opt: $(SRC)/ocaml/.fetched $(BUI
 	cp $(BUILD)/ocaml/$*.wasm $@
 	ln -sf $*.opt $(OUT)/bin/$*
 
+image: $(OUT)/image.erofs
+
+$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OCAML_TOOLS:%=$(OUT)/bin/%.opt)
+	$(NICE) node vm/image.mjs $(OUT)
+
+VITE := env OUT=$(OUT) SRC=$(SRC) node_modules/.bin/vite
+
+site: $(OUT)/site/index.html
+
+$(OUT)/site/index.html: web/index.html web/vite.config.mjs web/files.mjs $(wildcard web/src/*) pnpm-lock.yaml $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
+	$(NICE) $(VITE) build -c web/vite.config.mjs
+
+dev: image $(SRC)/ocaml-platform/.fetched
+	$(VITE) -c web/vite.config.mjs
+
+preview: image site
+	$(VITE) preview -c web/vite.config.mjs
+
 test: all $(BUILD)/tests/posix $(SRC)/lua/.fetched
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/build.mjs $(OUT) $(SRC)
 	node tests/ocaml.mjs $(OUT)
+	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 
 bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 	node bench/clang.mjs $(OUT) $(SRC)

@@ -1,0 +1,23 @@
+import { createReadStream, statSync } from 'node:fs';
+import { extname, join, normalize } from 'node:path';
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
+
+export const ISOLATION = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
+
+export function serveFile(root, path, request, response) {
+  const file = join(root, normalize(join('/', path)));
+  const headers = { ...ISOLATION, 'Accept-Ranges': 'bytes', 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' };
+  const stats = statSync(file, { throwIfNoEntry: false });
+  if (!stats?.isFile()) return response.writeHead(404, headers).end();
+  headers['Last-Modified'] = stats.mtime.toUTCString();
+  headers.ETag = `"${stats.size}-${stats.mtimeMs}"`;
+  const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
+  const start = range ? Number(range[1]) : 0;
+  const end = Math.min(range?.[2] ? Number(range[2]) : Infinity, stats.size - 1);
+  headers['Content-Length'] = end - start + 1;
+  if (range) headers['Content-Range'] = `bytes ${start}-${end}/${stats.size}`;
+  response.writeHead(range ? 206 : 200, headers);
+  if (request.method === 'HEAD' || !stats.size) return response.end();
+  return createReadStream(file, { start, end }).pipe(response);
+}

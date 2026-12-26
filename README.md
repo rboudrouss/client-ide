@@ -4,7 +4,7 @@ An IDE that runs any language entirely in the browser: a Linux in WebAssembly ([
 
 Such a build is a WASI program. The guest runs it like any other process, on its own files and pipes, but on the engine of the host instead of the emulated CPU.
 
-Early prototype. The native programs so far are clang, lld and the OCaml 4.14 compilers. They come first in `PATH`, so that `make` or `dune build` use them without knowing, and produce the same files as Alpine's.
+Early prototype: VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. There are no language servers yet. The native programs so far are clang, lld and the OCaml 4.14 compilers. They come first in `PATH`, so that `make` or `dune build` use them without knowing, and produce the same files as Alpine's.
 
 ## Usage
 
@@ -18,8 +18,10 @@ opam pin add --switch=client-ide ocaml-emcc git+https://github.com/rboudrouss/oc
 
 ```sh
 pnpm install
-make         # build the programs (more than an hour for clang, needs several GB)
-make test    # compare what they produce with what the emulated ones do
+make         # build the programs, the guest's image and the site (more than an hour for clang, needs several GB)
+make preview # the IDE at http://localhost:4173
+make dev     # the same from the sources, reloaded at each change
+make test    # compare what the programs produce with what the emulated ones do, and drive the IDE in Chromium
 make bench   # compile the same files with both clangs in the guest
 make bench-browser   # the same in headless Chromium, after make test or make bench
 ```
@@ -30,7 +32,8 @@ An untracked `config.mk` may set the variables at the top of the `Makefile` (`BU
 
 | Path | Contents |
 | --- | --- |
-| `vm/` | starts the guest |
+| `web/` | the IDE: the workbench, its files (kept in IndexedDB) and its terminals |
+| `vm/` | starts the guest in Node, and makes the image of the browser's with its packages and programs installed, which the page fetches by parts as they are read |
 | `posix/` | what WASI lacks (processes, file modes, working directory…), on the guest's own system calls: `posix.c` for wasi-sdk, `emscripten.c` for 64-bit programs built with emscripten |
 | `deps/` | patches to unkernel and to the projects built for WASI. `deps/llvm/patches/0001-wasi.patch` is by Catherine, from [YoWASP](https://github.com/YoWASP/llvm-project), `*-alpine-*` are those of Alpine's own clang |
 | `tests/` | the tests |

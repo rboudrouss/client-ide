@@ -1,0 +1,24 @@
+export const EXAMPLE = {
+  'README.md': `# client-ide
+
+This window is VS Code. Its terminal is a Linux, and both run in this page: no server compiles or runs anything.
+
+    make && ./hello          # C, with clang
+    dune exec ./hello.exe    # OCaml
+`,
+  'hello.c': `#include <stdio.h>
+
+int main(void) {
+  puts("Hello from C");
+  return 0;
+}
+`,
+  Makefile: `CFLAGS = -O2 -Wall
+
+hello: hello.c
+	$(CC) $(CFLAGS) $< -o $@
+`,
+  'dune-project': '(lang dune 3.0)\n',
+  dune: '(executable\n (name hello))\n',
+  'hello.ml': 'let () = print_endline "Hello from OCaml"\n',
+};

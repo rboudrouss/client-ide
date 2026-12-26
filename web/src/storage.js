@@ -1,0 +1,66 @@
+import { MemoryFs } from 'unkernel/web';
+
+const STORE = 'files';
+const SAVE_DELAY = 300;
+const REBUILT = /\/_build(\/|$)/;
+
+const settled = (request) => new Promise((resolve, reject) => {
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+
+function openDatabase() {
+  const request = indexedDB.open('client-ide', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore(STORE);
+  return settled(request);
+}
+
+const below = (path) => IDBKeyRange.bound(`${path}/`, `${path}0`, false, true);
+
+export async function openProject(example) {
+  const database = await openDatabase();
+  const store = database.transaction(STORE).objectStore(STORE);
+  const [paths, entries] = await Promise.all([settled(store.getAllKeys()), settled(store.getAll())]);
+  const fs = new MemoryFs(paths.length ? undefined : example);
+  paths.forEach((path, i) => {
+    const { type, mode, content, target } = entries[i];
+    if (type === 'dir') fs.mkdirp(path, { mode });
+    else if (type === 'symlink') fs.writeLink(path, target);
+    else fs.writeFile(path, content, { mode });
+  });
+
+  const changed = new Set();
+  let timer;
+
+  const save = (store, path) => {
+    const attributes = fs.stat(path);
+    store.delete(path);
+    if (attributes?.type !== 'dir') store.delete(below(path));
+    if (!attributes) return;
+    const { type, mode } = attributes;
+    if (type === 'file') store.put({ type, mode, content: fs.readFile(path) }, path);
+    else if (type === 'symlink') store.put({ type, target: fs.readlink(path) }, path);
+    else {
+      store.put({ type, mode }, path);
+      for (const name of fs.list(path)) save(store, `${path}/${name}`);
+    }
+  };
+
+  const flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    const store = database.transaction(STORE, 'readwrite').objectStore(STORE);
+    for (const path of changed) save(store, path);
+    changed.clear();
+  };
+
+  const markChanged = (path) => {
+    if (path === '/' || REBUILT.test(path)) return;
+    changed.add(path);
+    timer ??= setTimeout(flush, SAVE_DELAY);
+  };
+
+  if (!paths.length) for (const name of fs.list('/')) markChanged(`/${name}`);
+  addEventListener('pagehide', () => timer && flush());
+  return { fs, markChanged };
+}
