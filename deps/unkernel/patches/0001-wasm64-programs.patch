@@ -1,0 +1,19 @@
+--- a/js/core/wasi-exec.ts
++++ b/js/core/wasi-exec.ts
+@@ -671,7 +671,6 @@
+ 	const exports = WebAssembly.Module.exports(module);
+ 	const hasStart = exports.some((e) => e.name === "_start" && e.kind === "function");
+ 	if (!hasStart) return link.exit(126, `kwwasi: ${name}: no _start export (not a WASI command)`);
+-	if (compiled.memory?.own) return link.exit(126, `kwwasi: ${name}: a wasm64 module (64-bit memory); WASI preview 1 is wasm32 only`);
+ 	const mem = memoryImport ? compiled.memory : undefined;
+ 	if (memoryImport && (!mem || mem.memory64)) return link.exit(126, `kwwasi: ${name}: imports a memory this host cannot make (${mem ? "64-bit" : "unreadable limits"})`);
+ 	if (threads && !mem?.shared) return link.exit(126, `kwwasi: ${name}: imports wasi.thread-spawn but no shared env.memory (wasi-threads needs one)`);
+@@ -1100,7 +1099,7 @@
+ 		const { module, memory: mem } = this.#compiled;
+ 		const start: Extract<WasiToProgram, { t: "start" }> = { t: "start", module, name: this.name, ...this.#start, channel, thread, cpu: this.#cpu };
+ 		if (this.#memory) start.memory = this.#memory;
+-		else if (mem) start.memoryType = { initial: mem.initial, maximum: mem.maximum };
++		else if (mem && !mem.own) start.memoryType = { initial: mem.initial, maximum: mem.maximum };
+ 		const go = () => {
+ 			worker.ep.post(start);
+ 			link.busyStart();

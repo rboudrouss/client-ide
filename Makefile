@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm test bench bench-browser
+.PHONY: all unkernel llvm ocaml test bench bench-browser
 
-all: unkernel llvm
+all: unkernel llvm ocaml
 
 -include config.mk
 
@@ -13,6 +13,8 @@ OUT ?= $(BUILD)/out
 JOBS ?= $(shell echo $$(( ($$(nproc) + 1) / 2 )))
 NICE ?= nice -n 19 ionice -c 3
 EXTRA_PATH ?=
+EMSDK ?= $(HOME)/tools/emsdk
+OCAML_SWITCH ?= client-ide
 export PATH := $(if $(EXTRA_PATH),$(EXTRA_PATH):)$(PATH)
 
 SRC := $(BUILD)/src
@@ -31,6 +33,9 @@ zig_SHA := 70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
 unkernel_COMMIT := a4099b4373250bdba9ac6b5809f465d5b6aab9b1
 unkernel_URL := https://github.com/pithings/unkernel/archive/$(unkernel_COMMIT).tar.gz
 unkernel_SHA := 5ae2f8e6268a127c5415e330b0768589f22565aa58a161f40f6047b963246a0c
+
+ocaml_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/community/aarch64/ocaml-byte-4.14.4-r0.apk
+ocaml_SHA := ea16bf35292757e69dcfdb7901db9d5487fd96af8f6d6b059b2448e0e825d08c
 
 lua_URL := https://www.lua.org/ftp/lua-5.4.9.tar.gz
 lua_SHA := 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6
@@ -117,10 +122,31 @@ $(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(POSIX)/.installe
 	for name in $(LLD_NAMES); do ln -sf lld $(OUT)/bin/$$name; done
 	cp -r $(BUILD)/llvm/lib/clang/22 $(OUT)/lib/clang/
 
+OCAML_TOOLS := ocamlc ocamldep ocamllex ocamlmklib ocamlobjinfo ocamlopt
+WASI_WRAPPED := args_get args_sizes_get clock_res_get clock_time_get environ_get environ_sizes_get \
+  fd_fdstat_get fd_pread fd_pwrite fd_read fd_seek fd_write random_get
+OCAML_PREFIX = $(shell opam var prefix --switch=$(OCAML_SWITCH))
+EMSCRIPTEN_ENV = PATH="$(OCAML_PREFIX)/bin:$(EMSDK):$(EMSDK)/upstream/emscripten:$$PATH" EMSDK=$(EMSDK) \
+  OPAMSWITCH=$(OCAML_SWITCH) OPAM_SWITCH_PREFIX=$(OCAML_PREFIX) OCAML_EMCC_JOBS=$(JOBS)
+
+ocaml: $(OCAML_TOOLS:%=$(OUT)/bin/%.opt)
+
+$(BUILD)/ocaml/emscripten.o: posix/emscripten.c posix/linux.h
+	mkdir -p $(@D)
+	$(EMSCRIPTEN_ENV) emcc -m64 -O2 -Wall -c $< -o $@
+
+$(OCAML_TOOLS:%=$(OUT)/bin/%.opt): $(OUT)/bin/%.opt: $(SRC)/ocaml/.fetched $(BUILD)/ocaml/emscripten.o
+	mkdir -p $(@D)
+	$(EMSCRIPTEN_ENV) $(NICE) ocaml-emcc --target wasm64 link $(SRC)/ocaml/bin/$*.byte -o $(BUILD)/ocaml/$*.wasm \
+	  -l $(BUILD)/ocaml/emscripten.o -- -sPURE_WASI=1 -sMAXIMUM_MEMORY=4GB $(WASI_WRAPPED:%=-Wl,--wrap=__wasi_%)
+	cp $(BUILD)/ocaml/$*.wasm $@
+	ln -sf $*.opt $(OUT)/bin/$*
+
 test: all $(BUILD)/tests/posix $(SRC)/lua/.fetched
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/build.mjs $(OUT) $(SRC)
+	node tests/ocaml.mjs $(OUT)
 
 bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 	node bench/clang.mjs $(OUT) $(SRC)

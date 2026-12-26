@@ -32,6 +32,7 @@ export async function startVm({ out, apkCache = join(out, '../apk-cache'), mount
     if (result.exitCode !== 0) throw new Error(`${command}: exit ${result.exitCode}\n${result.stdout}${result.stderr}`);
     return result;
   };
+  await check(`sed -n 's|/main$|/community|p' /etc/apk/repositories > /tmp/community && cat /tmp/community >> /etc/apk/repositories`, { user: 'root' });
   await check(`rm /usr/lib/kw/kwwasi && cp ${TOOLS}/unkernel/kwwasi /usr/lib/kw/kwwasi && echo 'export PATH=${PATH}' > /etc/profile.d/wasm.sh`, { user: 'root' });
   if (packages.length) await check(`sudo apk add --cache-dir /mnt/apk-cache ${packages.join(' ')}`);
   return { vm, wasi, run, check };
