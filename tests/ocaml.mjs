@@ -34,9 +34,20 @@ await test('emulated tools', `set -e; ${build('/usr/bin')}; mv ../build ../emula
 await test('WASI tools', `set -e; ${build('/opt/wasm/bin')}; mv ../build ../wasm`);
 await test('same files', 'diff -r emulated wasm');
 await test('a type error is reported', `echo 'let x : int = true' > bad.ml; ocamlopt -c bad.ml 2> error.txt; [ $? = 2 ] && grep -q 'expected of type' error.txt`);
-await test('dune builds a project', 'cp -r /mnt/project project && cd project && dune build ./bin/main.exe');
-await test('the program runs', 'project/_build/default/bin/main.exe', `${2n * 7n * 3037000500n * 100000000n - 1n}\n`);
+await test('the WASI dune builds a project', 'cp -r /mnt/project project && cd project && dune build && mv _build/default ../dune-wasm');
+await test('the same files as with the emulated one', 'cd project && rm -rf _build && /usr/bin/dune build && diff -r _build/default ../dune-wasm && rm -rf _build');
+await test('dune exec runs the program', 'cd project && dune exec bin/main.exe', `${2n * 7n * 3037000500n * 100000000n - 1n}\n`);
 await test('dune used the WASI compilers', 'grep -q /opt/wasm/bin/ocamlopt.opt project/_build/trace.csexp');
+await test('dune watches the files and reports their errors to other programs', `
+  cd project && dune build --watch > /dev/null 2>&1 &
+  cd project
+  until dune rpc ping > /dev/null 2>&1; do sleep 0.2; done
+  echo 'let x : int = true' >> bin/main.ml
+  for try in $(seq 50); do dune diagnostics 2>&1 | grep -q 'expected of type' && break; sleep 0.2; done
+  [ $try -lt 50 ] && dune shutdown > /dev/null && wait && sed -i '$d' bin/main.ml`);
+await test('Ctrl-C stops dune and what it runs', `
+  mkdir slow && cd slow && echo '(lang dune 3.0)' > dune-project && echo '(rule (alias default) (action (run sleep 100)))' > dune
+  timeout -s INT 2 dune build > /dev/null 2>&1; [ $? = 130 ] && ! pgrep sleep`);
 
 await vm.stop();
 process.exit(failures ? 1 : 0);

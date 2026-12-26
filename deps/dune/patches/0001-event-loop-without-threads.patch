@@ -1,0 +1,963 @@
+--- a/src/dune_scheduler/alarm_clock.ml
++++ b/src/dune_scheduler/alarm_clock.ml
+@@ -1,13 +1,11 @@
+ open Stdune
+-module Thread = Thread0
+ 
+ type alarm = [ `Finished | `Cancelled ] Fiber.Ivar.t
+ 
+ type t =
+   { events : Event.Queue.t
+   ; mutex : Mutex.t
+-  ; period_seconds : Time.Span.t
+-  ; mutable alarms : (Time.t * [ `Finished | `Cancelled ] Fiber.Ivar.t) list
++  ; mutable alarms : alarm list
+   ; mutable active : bool
+   }
+ 
+@@ -17,7 +15,7 @@
+   Mutex.lock t.mutex;
+   let found = ref false in
+   t.alarms
+-  <- List.filter t.alarms ~f:(fun (_, alarm') ->
++  <- List.filter t.alarms ~f:(fun alarm' ->
+        let eq = alarm' == alarm in
+        if eq then found := true;
+        not eq);
+@@ -26,39 +24,13 @@
+   then Event.Queue.send_timers_completed t.events [ Fiber.Fill (alarm, `Cancelled) ]
+ ;;
+ 
+-let polling_loop t () =
+-  let rec loop () =
+-    match t.active with
+-    | false -> ()
+-    | true ->
+-      let now = Time.now () in
+-      let expired, active =
+-        List.partition_map t.alarms ~f:(fun (expiration, ivar) ->
+-          if Time.( > ) now expiration
+-          then Left (Fiber.Fill (ivar, `Finished))
+-          else Right (expiration, ivar))
+-      in
+-      t.alarms <- active;
+-      Mutex.unlock t.mutex;
+-      (match Nonempty_list.of_list expired with
+-       | None -> ()
+-       | Some expired -> Event.Queue.send_timers_completed t.events expired);
+-      Thread.delay (Time.Span.to_secs t.period_seconds);
+-      Mutex.lock t.mutex;
+-      loop ()
+-  in
+-  Mutex.lock t.mutex;
+-  loop ();
+-  t.alarms <- [];
+-  Mutex.unlock t.mutex
+-;;
++let create events = { events; active = true; alarms = []; mutex = Mutex.create () }
+ 
+-let create events period_seconds =
+-  let t =
+-    { events; active = true; alarms = []; period_seconds; mutex = Mutex.create () }
+-  in
+-  let (_ : Thread.t) = Thread.spawn ~name:"alarm-clock" (polling_loop t) in
+-  t
++let expire t alarm () =
++  if List.exists t.alarms ~f:(fun alarm' -> alarm' == alarm)
++  then (
++    t.alarms <- List.filter t.alarms ~f:(fun alarm' -> alarm' != alarm);
++    Event.Queue.send_timers_completed t.events [ Fiber.Fill (alarm, `Finished) ])
+ ;;
+ 
+ let sleep t seconds =
+@@ -68,7 +40,8 @@
+   then (
+     Mutex.unlock t.mutex;
+     Code_error.raise "cannot schedule timers after close" []);
+-  t.alarms <- (Time.add (Time.now ()) seconds, ivar) :: t.alarms;
++  t.alarms <- ivar :: t.alarms;
++  Event_loop.after seconds (expire t ivar);
+   Mutex.unlock t.mutex;
+   ivar
+ ;;
+@@ -76,5 +49,6 @@
+ let close t =
+   Mutex.lock t.mutex;
+   t.active <- false;
++  t.alarms <- [];
+   Mutex.unlock t.mutex
+ ;;
+--- a/src/dune_scheduler/alarm_clock.mli
++++ b/src/dune_scheduler/alarm_clock.mli
+@@ -2,7 +2,7 @@
+ 
+ type t
+ 
+-val create : Event.Queue.t -> Time.Span.t -> t
++val create : Event.Queue.t -> t
+ 
+ type alarm
+ 
+--- a/src/dune_scheduler/async_io.ml
++++ b/src/dune_scheduler/async_io.ml
+@@ -15,24 +15,16 @@
+   val cancel_job_started : unit -> unit
+ end
+ 
+-let byte = Bytes.make 1 '0'
+-
+ module Task_id = Id.Make ()
+ 
+ type t =
+   { readers : (Unix.file_descr, packed_task Queue.t) Table.t
+   ; writers : (Unix.file_descr, packed_task Queue.t) Table.t
+   ; mutable to_close : Unix.file_descr list
+-  ; pipe_read : Unix.file_descr
+-  ; (* write a byte here to interrupt the select loop *)
+-    pipe_write : Unix.file_descr
+   ; mutex : Mutex.t
+   ; scheduler : (module Scheduler)
+   ; mutable running : bool
+   ; mutable started : bool
+-  ; (* this flag is to save a write to the pipe we used to interrupt select *)
+-    mutable interrupting : bool
+-  ; pipe_buf : Bytes.t
+   }
+ 
+ and ('a, 'label) task =
+@@ -47,13 +39,6 @@
+ 
+ and packed_task = Task : (_, 'label) task * 'label -> packed_task
+ 
+-let interrupt t =
+-  if not t.interrupting
+-  then (
+-    assert (Unix.single_write t.pipe_write byte 0 1 = 1);
+-    t.interrupting <- true)
+-;;
+-
+ let filter_queue q ~f =
+   let new_q = Queue.create () in
+   Queue.iter q ~f:(fun x -> if f x then Queue.push new_q x);
+@@ -77,23 +62,16 @@
+           | `Read -> t.select.readers
+           | `Write -> t.select.writers
+         in
+-        let should_interrupt =
+-          let should_interrupt = ref false in
+-          List.iter t.fds ~f:(fun fd ->
+-            match Table.find table fd with
+-            | None -> ()
+-            | Some q ->
+-              let new_q =
+-                filter_queue q ~f:(fun (Task (t', _)) -> not (Task_id.equal t.id t'.id))
+-              in
+-              should_interrupt
+-              := !should_interrupt || Queue.length new_q <> Queue.length q;
+-              if Queue.is_empty new_q
+-              then Table.remove table fd
+-              else Table.set table fd new_q);
+-          !should_interrupt
+-        in
+-        if should_interrupt then interrupt t.select;
++        List.iter t.fds ~f:(fun fd ->
++          match Table.find table fd with
++          | None -> ()
++          | Some q ->
++            let new_q =
++              filter_queue q ~f:(fun (Task (t', _)) -> not (Task_id.equal t.id t'.id))
++            in
++            if Queue.is_empty new_q
++            then Table.remove table fd
++            else Table.set table fd new_q);
+         let module Scheduler = (val t.select.scheduler) in
+         t.status <- `Filled;
+         Scheduler.cancel_job_started ();
+@@ -129,26 +107,14 @@
+     Fiber.Fill (task.ivar, result) :: acc
+ ;;
+ 
+-let make_fills fds pipe_fd waiters init =
+-  List.fold_left fds ~init:(false, init) ~f:(fun (pipe, acc) fd ->
+-    if Fd.equal fd pipe_fd
+-    then true, acc
+-    else (
+-      let acc =
+-        match Table.find waiters fd with
+-        | None -> acc
+-        | Some w ->
+-          let acc = drain_until_ready fd waiters w acc in
+-          if Queue.is_empty w then Table.remove waiters fd;
+-          acc
+-      in
+-      pipe, acc))
+-;;
+-
+-let drain_pipe pipe buf =
+-  match Unix.read pipe buf 0 (Bytes.length buf) with
+-  | _ -> ()
+-  | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
++let make_fills fds waiters init =
++  List.fold_left fds ~init ~f:(fun acc fd ->
++    match Table.find waiters fd with
++    | None -> acc
++    | Some w ->
++      let acc = drain_until_ready fd waiters w acc in
++      if Queue.is_empty w then Table.remove waiters fd;
++      acc)
+ ;;
+ 
+ let rec drain_cancel q acc =
+@@ -166,79 +132,41 @@
+     drain_cancel q acc
+ ;;
+ 
+-(* This exception is raised in [select_loop] whenever it fails and the mutex is
+-   unlocked. This makes sure that we don't unlock it again after [select_loop]
+-   finishes *)
+-exception Unlocked of Exn_with_backtrace.t
+-
+-let rec select_loop t =
+-  (match t.to_close with
+-   | [] -> ()
+-   | to_close ->
+-     let fills =
+-       List.fold_left to_close ~init:[] ~f:(fun acc fd ->
+-         Unix.close fd;
+-         let acc = maybe_cancel t.readers fd acc in
+-         maybe_cancel t.writers fd acc)
+-     in
+-     t.to_close <- [];
+-     (match fills with
+-      | [] -> ()
+-      | _ :: _ ->
+-        let module Scheduler = (val t.scheduler) in
+-        Scheduler.fill_jobs fills));
+-  match t.running with
+-  | false ->
+-    Unix.close t.pipe_write;
+-    if not Sys.win32
+-    then
+-      Unix.close t.pipe_read
+-      (* On Win32, both ends of the "pipe" are the same UDP socket *)
+-  | true ->
+-    let read = t.pipe_read :: Table.keys t.readers in
+-    let write = Table.keys t.writers in
+-    Mutex.unlock t.mutex;
+-    (* At this point, if any [ready] acquires the lock, they need to check if
+-       [read] or [write] contain their fd. If it doesn't, the write
+-       [t.pipe_write] will interrupt this select *)
+-    (match Unix.select read write [] (-1.0) with
+-     | exception Unix.Unix_error (Unix.(EINTR | EAGAIN), _, _) ->
+-       Mutex.lock t.mutex;
+-       select_loop t
+-     | exception exn ->
+-       let exn = Exn_with_backtrace.capture exn in
+-       raise_notrace (Unlocked exn)
+-     | readers, writers, ex ->
+-       assert (ex = []);
+-       (* Before we acquire the lock, it's possible that new tasks were added.
+-          This is fine. *)
+-       Mutex.lock t.mutex;
+-       let seen_pipe, fills = make_fills readers t.pipe_read t.readers [] in
+-       (* we will never see [t.pipe_read] in the next list, but there's no harm in
+-          this *)
+-       let _, fills = make_fills writers t.pipe_read t.writers fills in
+-       if seen_pipe
+-       then (
+-         drain_pipe t.pipe_read t.pipe_buf;
+-         t.interrupting <- false);
+-       (match fills with
+-        | [] -> ()
+-        | _ :: _ ->
+-          let module Scheduler = (val t.scheduler) in
+-          Scheduler.fill_jobs fills);
+-       select_loop t)
++let close_pending t =
++  match t.to_close with
++  | [] -> ()
++  | to_close ->
++    let fills =
++      List.fold_left to_close ~init:[] ~f:(fun acc fd ->
++        Unix.close fd;
++        let acc = maybe_cancel t.readers fd acc in
++        maybe_cancel t.writers fd acc)
++    in
++    t.to_close <- [];
++    (match fills with
++     | [] -> ()
++     | _ :: _ ->
++       let module Scheduler = (val t.scheduler) in
++       Scheduler.fill_jobs fills)
+ ;;
+ 
+ let start t =
+-  let module Scheduler = (val t.scheduler : Scheduler) in
+-  Thread0.spawn (fun () ->
+-    Mutex.lock t.mutex;
+-    match select_loop t with
+-    | () -> Mutex.unlock t.mutex
+-    | exception Unlocked exn -> Exn_with_backtrace.reraise exn
+-    | exception exn ->
+-      Mutex.unlock t.mutex;
+-      reraise exn)
++  let interest () : Event_loop.descriptors =
++    close_pending t;
++    if t.running
++    then { read = Table.keys t.readers; write = Table.keys t.writers }
++    else { read = []; write = [] }
++  in
++  let ready ({ read; write } : Event_loop.descriptors) =
++    let fills = make_fills read t.readers [] in
++    let fills = make_fills write t.writers fills in
++    match fills with
++    | [] -> ()
++    | _ :: _ ->
++      let module Scheduler = (val t.scheduler) in
++      Scheduler.fill_jobs fills
++  in
++  Event_loop.add_source { interest; ready }
+ ;;
+ 
+ module T_var : sig
+@@ -253,7 +181,7 @@
+     let+ t = Fiber.Var.get_exn t_var in
+     if not t.started
+     then (
+-      let (_ : Thread.t) = start ~name:"async-io" t in
++      start t;
+       t.started <- true);
+     t
+   ;;
+@@ -265,7 +193,6 @@
+         then (
+           Mutex.lock t.mutex;
+           t.running <- false;
+-          interrupt t;
+           Mutex.unlock t.mutex);
+         Fiber.return ()))
+   ;;
+@@ -273,26 +200,11 @@
+ 
+ let with_io scheduler f =
+   let t =
+-    let pipe_read, pipe_write =
+-      if not Sys.win32
+-      then Unix.pipe ~cloexec:true ()
+-      else (
+-        (* Create a self-connected UDP socket *)
+-        let udp_sock = Unix.socket ~cloexec:true PF_INET SOCK_DGRAM 0 in
+-        Unix.bind udp_sock (ADDR_INET (Unix.inet_addr_loopback, 0));
+-        Unix.connect udp_sock (Unix.getsockname udp_sock);
+-        udp_sock, udp_sock)
+-    in
+-    Unix.set_nonblock pipe_read;
+     { readers = Table.create (module Fd) 64
+     ; writers = Table.create (module Fd) 64
+     ; mutex = Mutex.create ()
+     ; scheduler
+     ; running = true
+-    ; pipe_read
+-    ; pipe_write
+-    ; pipe_buf = Bytes.create 512
+-    ; interrupting = false
+     ; to_close = []
+     ; started = false
+     }
+@@ -329,7 +241,6 @@
+       (fun () -> cancel_fd t.scheduler t.readers fd)
+       (fun () -> cancel_fd t.scheduler t.writers fd)
+   in
+-  interrupt t;
+   Mutex.unlock t.mutex
+ ;;
+ 
+@@ -341,25 +252,22 @@
+   let module Scheduler = (val t.scheduler) in
+   Scheduler.register_job_started ();
+   let ivar = Fiber.Ivar.create () in
+-  let queues, skip_interrupt =
++  let queues =
+     let table =
+       match what with
+       | `Read -> t.readers
+       | `Write -> t.writers
+     in
+-    let skip_interrupt = ref false in
+-    ( List.map fds ~f:(fun (label, fd) ->
+-        let q =
+-          match Table.find table fd with
+-          | Some q -> q
+-          | None ->
+-            let q = Queue.create () in
+-            Table.add_exn table fd q;
+-            skip_interrupt := false;
+-            q
+-        in
+-        label, q)
+-    , !skip_interrupt )
++    List.map fds ~f:(fun (label, fd) ->
++      let q =
++        match Table.find table fd with
++        | Some q -> q
++        | None ->
++          let q = Queue.create () in
++          Table.add_exn table fd q;
++          q
++      in
++      label, q)
+   in
+   let task =
+     { ivar
+@@ -372,7 +280,6 @@
+     }
+   in
+   List.iter queues ~f:(fun (label, q) -> Queue.push q (Task (task, label)));
+-  if not skip_interrupt then interrupt t;
+   Task.User_task task
+ ;;
+ 
+--- a/src/dune_scheduler/dune
++++ b/src/dune_scheduler/dune
+@@ -1,5 +1,8 @@
+ (library
+  (name dune_scheduler)
++ (foreign_stubs
++  (language c)
++  (names event_loop_stubs))
+  (libraries
+   async_inotify_for_dune
+   ocaml_inotify
+--- a/src/dune_scheduler/dune_scheduler.ml
++++ b/src/dune_scheduler/dune_scheduler.ml
+@@ -1,6 +1,7 @@
+ module Scheduler = Scheduler
+ module Async_io = Async_io
+ module File_watcher = File_watcher
++module Event_loop = Event_loop
+ 
+ module For_benchmarks = struct
+   module Thread_pool = Thread_pool
+--- a/src/dune_scheduler/event.ml
++++ b/src/dune_scheduler/event.ml
+@@ -238,7 +238,9 @@
+       | Some event -> event
+     and wait () =
+       q.got_event <- false;
+-      Condition.wait q.cond q.mutex;
++      Mutex.unlock q.mutex;
++      Event_loop.wait ~got_event:(fun () -> q.got_event);
++      Mutex.lock q.mutex;
+       loop ()
+     in
+     let ev = loop () in
+--- /dev/null
++++ b/src/dune_scheduler/event_loop.ml
+@@ -0,0 +1,63 @@
++open Stdune
++
++type descriptors =
++  { read : Unix.file_descr list
++  ; write : Unix.file_descr list
++  }
++
++type source =
++  { interest : unit -> descriptors
++  ; ready : descriptors -> unit
++  }
++
++external catch_signals : int list -> unit = "dune_event_loop_catch_signals"
++external take_signals : unit -> int list = "dune_event_loop_take_signals"
++
++let sources = ref []
++let timers = ref []
++let on_signal = ref ignore
++let add_source source = sources := source :: !sources
++
++let on_readable fd f =
++  add_source
++    { interest = (fun () -> { read = [ fd ]; write = [] })
++    ; ready = (fun { read; _ } -> if List.mem read fd ~equal:Poly.equal then f ())
++    }
++;;
++
++let after span f = timers := (Time.add (Time.now ()) span, f) :: !timers
++
++let handle_signals signals ~f =
++  catch_signals (List.map signals ~f:Signal.to_int);
++  on_signal := fun signal -> f (Signal.of_int signal)
++;;
++
++let run_expired_timers () =
++  let now = Time.now () in
++  let expired, waiting = List.partition !timers ~f:(fun (time, _) -> Time.( >= ) now time) in
++  timers := waiting;
++  List.iter expired ~f:(fun (_, f) -> f ())
++;;
++
++let seconds_to_next_timer () =
++  let now = Time.now () in
++  List.map !timers ~f:(fun (time, _) ->
++    Time.Span.to_secs (Time.Span.max Time.Span.zero (Time.diff time now)))
++  |> List.min ~f:Float.compare
++;;
++
++let wait ~got_event =
++  match take_signals () with
++  | _ :: _ as signals -> List.iter signals ~f:(fun signal -> !on_signal signal)
++  | [] ->
++    let interests = List.map !sources ~f:(fun source -> source.interest ()) in
++    let read = List.concat_map interests ~f:(fun { read; _ } -> read) in
++    let write = List.concat_map interests ~f:(fun { write; _ } -> write) in
++    let timeout =
++      if got_event () then 0. else Option.value (seconds_to_next_timer ()) ~default:(-1.)
++    in
++    (match Unix.select read write [] timeout with
++     | exception Unix.Unix_error ((EINTR | EAGAIN), _, _) -> ()
++     | read, write, _ -> List.iter !sources ~f:(fun source -> source.ready { read; write }));
++    run_expired_timers ()
++;;
+--- /dev/null
++++ b/src/dune_scheduler/event_loop.mli
+@@ -0,0 +1,17 @@
++open Stdune
++
++type descriptors =
++  { read : Unix.file_descr list
++  ; write : Unix.file_descr list
++  }
++
++type source =
++  { interest : unit -> descriptors
++  ; ready : descriptors -> unit
++  }
++
++val add_source : source -> unit
++val on_readable : Unix.file_descr -> (unit -> unit) -> unit
++val after : Time.Span.t -> (unit -> unit) -> unit
++val handle_signals : Signal.t list -> f:(Signal.t -> unit) -> unit
++val wait : got_event:(unit -> bool) -> unit
+--- /dev/null
++++ b/src/dune_scheduler/event_loop_stubs.c
+@@ -0,0 +1,40 @@
++#define CAML_INTERNALS
++#include <caml/alloc.h>
++#include <caml/memory.h>
++#include <caml/mlvalues.h>
++#include <caml/signals.h>
++#include <stdint.h>
++
++#ifdef __wasm__
++#define UL_IMPORT(name) __attribute__((import_module("unkernel_linux_v0"), import_name(name)))
++enum { UL_SIG_CATCH = 2 };
++UL_IMPORT("sigaction") int32_t ul_sigaction(uint32_t signal, uint32_t how);
++UL_IMPORT("sigtake") uint64_t ul_sigtake(uint64_t mask);
++#else
++enum { UL_SIG_CATCH };
++static int32_t ul_sigaction(uint32_t signal, uint32_t how) { return 0; }
++static uint64_t ul_sigtake(uint64_t mask) { return 0; }
++#endif
++
++CAMLprim value dune_event_loop_catch_signals(value signals)
++{
++  for (; Is_block(signals); signals = Field(signals, 1))
++    ul_sigaction(caml_convert_signal_number(Int_val(Field(signals, 0))), UL_SIG_CATCH);
++  return Val_unit;
++}
++
++CAMLprim value dune_event_loop_take_signals(value unit)
++{
++  CAMLparam1(unit);
++  CAMLlocal2(signals, rest);
++  uint64_t taken = ul_sigtake(~UINT64_C(0));
++  signals = Val_emptylist;
++  for (int number = 1; number <= 64; number++) {
++    if (!(taken >> (number - 1) & 1)) continue;
++    rest = signals;
++    signals = caml_alloc_small(2, Tag_cons);
++    Field(signals, 0) = Val_int(caml_rev_convert_signal_number(number));
++    Field(signals, 1) = rest;
++  }
++  CAMLreturn(signals);
++}
+--- a/src/dune_scheduler/file_watcher.ml
++++ b/src/dune_scheduler/file_watcher.ml
+@@ -431,7 +431,7 @@
+ 
+ let create_inotifylib_watcher ~sync_table ~(scheduler : Scheduler.t) should_exclude =
+   Inotify_lib.create
+-    ~spawn_thread:scheduler.spawn_thread
++    ~on_readable:Event_loop.on_readable
+     ~modify_event_selector:`Closed_writable_fd
+     ~send_emit_events_job_to_scheduler:(fun f ->
+       scheduler.thread_safe_send_emit_events_job (fun () ->
+--- a/src/dune_scheduler/scheduler.ml
++++ b/src/dune_scheduler/scheduler.ml
+@@ -68,8 +68,6 @@
+   ; fs_syncs : unit Fiber.Ivar.t File_watcher.Sync_id.Table.t
+   ; mutable build_inputs_changed : Trigger.t
+   ; mutable cancel : Fiber.Cancel.t
+-  ; thread_pool : Thread_pool.t Lazy.t
+-  ; signal_watcher : Thread.t
+   }
+ 
+ let to_dyn { events; process_watcher; _ } =
+@@ -176,13 +174,6 @@
+       ignore (Process_watcher.wait_unix t.process_watcher : Fiber.fill list)
+     | _ -> ()
+   done;
+-  (* This silliness is needed because we have tests that run the scheduler
+-     more than once per process. Such tests require the signal watcher to be
+-     reset with the correct event queue. *)
+-  if not Sys.win32
+-  then (
+-    Unix.kill (Unix.getpid ()) (Signal.to_int Thread.signal_watcher_interrupt);
+-    Thread.join t.signal_watcher);
+   !saw_signal
+ ;;
+ 
+@@ -196,11 +187,7 @@
+ ;;
+ 
+ let prepare (config : Config.t) ~(handler : Handler.t) ~events ~file_watcher =
+-  (* The signal watcher must be initialized first so that signals are
+-     blocked in all threads. *)
+-  let signal_watcher =
+-    Signal_watcher.init ~print_ctrl_c_warning:config.print_ctrl_c_warning events
+-  in
++  Signal_watcher.init ~print_ctrl_c_warning:config.print_ctrl_c_warning events;
+   let cancel = Fiber.Cancel.create () in
+   let process_watcher = Process_watcher.init events in
+   let t =
+@@ -221,10 +208,8 @@
+     ; file_watcher
+     ; fs_syncs = File_watcher.Sync_id.Table.create 64
+     ; build_inputs_changed = Trigger.create ()
+-    ; alarm_clock = lazy (Alarm_clock.create events (Time.Span.of_secs 0.1))
++    ; alarm_clock = lazy (Alarm_clock.create events)
+     ; cancel
+-    ; thread_pool = lazy (Thread_pool.create ~min_workers:4 ~max_workers:50)
+-    ; signal_watcher
+     }
+   in
+   current := Some t;
+@@ -363,12 +348,9 @@
+ let async f =
+   let* t = t () in
+   let ivar = Fiber.Ivar.create () in
+-  let f () =
+-    let res = Exn_with_backtrace.try_with f in
+-    Event.Queue.send_worker_task_completed t.events (Fiber.Fill (ivar, res))
+-  in
+-  Thread_pool.task (Lazy.force t.thread_pool) ~f;
++  let res = Exn_with_backtrace.try_with f in
+   Event.Queue.register_worker_task_started t.events;
++  Event.Queue.send_worker_task_completed t.events (Fiber.Fill (ivar, res));
+   Fiber.Ivar.read ivar
+ ;;
+ 
+--- a/src/dune_scheduler/signal_watcher.ml
++++ b/src/dune_scheduler/signal_watcher.ml
+@@ -1,7 +1,5 @@
+ open Stdune
+ 
+-let signos = List.map Thread0.interrupt_signals ~f:Signal.to_int
+-
+ let warning =
+   {|
+ 
+@@ -14,28 +12,13 @@
+ 
+ external sys_exit : int -> _ = "caml_sys_exit"
+ 
+-let signal_waiter () =
+-  if Sys.win32
+-  then (
+-    let r, w = Unix.pipe ~cloexec:true () in
+-    let buf = Bytes.create 1 in
+-    Sys.set_signal Sys.sigint (Signal_handle (fun _ -> assert (Unix.write w buf 0 1 = 1)));
+-    Staged.stage (fun () ->
+-      assert (Unix.read r buf 0 1 = 1);
+-      Signal.Int))
+-  else Staged.stage (fun () -> Thread.wait_signal signos |> Signal.of_int)
+-;;
+-
+-let run ~print_ctrl_c_warning q : unit =
++let init ~print_ctrl_c_warning q =
+   let last_exit_signals = Queue.create () in
+   let one_second = Time.Span.of_secs 1. in
+-  let wait_signal = Staged.unstage (signal_waiter ()) in
+-  while true do
+-    let signal = wait_signal () in
++  Event_loop.handle_signals [ Usr2; Chld; Int; Quit; Term ] ~f:(fun signal ->
+     Dune_trace.emit Process (fun () -> Dune_trace.Event.signal_received signal);
+     match signal with
+-    | _ when Signal.equal signal Thread0.signal_watcher_interrupt -> raise_notrace Exit
+-    | _ when Signal.equal signal Thread0.signal_watcher_debug ->
++    | Usr2 ->
+       Dune_trace.emit Diagnostics (fun () ->
+         let dump = Debug.dump () in
+         Dune_trace.Event.debug dump)
+@@ -44,7 +27,6 @@
+       Event.Queue.send_shutdown q (Signal signal);
+       let now = Time.now () in
+       Queue.push last_exit_signals now;
+-      (* Discard old signals *)
+       while
+         Queue.length last_exit_signals > 0
+         && Poly.(Time.diff now (Queue.peek_exn last_exit_signals) > one_second)
+@@ -54,28 +36,5 @@
+       let n = Queue.length last_exit_signals in
+       if n = 2 && print_ctrl_c_warning then prerr_endline warning;
+       if n = 3 then sys_exit 1
+-    | Kill ->
+-      (* On macOS, sometimes we process a `SIGKILL` either immediately before
+-         or after `SIGINT`. Given Dune is going to exit anyway, we ignore it. *)
+-      ()
+-    | _ -> (* we only blocked the signals above *) assert false
+-  done
+-;;
+-
+-(* Make sure that we never have more than one signal watcher running at a time *)
+-let m = Mutex.create ()
+-
+-let init ~print_ctrl_c_warning q =
+-  Thread0.spawn ~name:"signal-watcher" (fun () ->
+-    Mutex.lock m;
+-    let res =
+-      try
+-        run ~print_ctrl_c_warning q;
+-        None
+-      with
+-      | Exit -> None
+-      | exn -> Some exn
+-    in
+-    Mutex.unlock m;
+-    Option.iter res ~f:raise)
++    | _ -> ())
+ ;;
+--- a/src/dune_scheduler/signal_watcher.mli
++++ b/src/dune_scheduler/signal_watcher.mli
+@@ -1 +1 @@
+-val init : print_ctrl_c_warning:bool -> Event.Queue.t -> Thread.t
++val init : print_ctrl_c_warning:bool -> Event.Queue.t -> unit
+--- a/src/async_inotify_for_dune/async_inotify.ml
++++ b/src/async_inotify_for_dune/async_inotify.ml
+@@ -64,7 +64,6 @@
+   { fd : Unix.file_descr
+   ; watch_table : (Inotify_watch.t, string) Table.t
+   ; path_table : (string, Inotify.watch) Table.t
+-  ; send_emit_events_job_to_scheduler : (unit -> Event.t list) -> unit
+   ; select_events : Inotify.selector list
+   }
+ 
+@@ -148,22 +147,7 @@
+      | Some (_, fn) -> Moved (Away fn) :: actions)
+ ;;
+ 
+-let pump_events t ~spawn_thread =
+-  let fd = t.fd in
+-  let (_ : Thread.t) =
+-    spawn_thread (fun () ->
+-      while true do
+-        match UnixLabels.select ~read:[ fd ] ~write:[] ~except:[] ~timeout:(-1.) with
+-        | _, _, _ ->
+-          let events = Inotify.read fd in
+-          t.send_emit_events_job_to_scheduler (fun () -> process_raw_events t events)
+-        | exception Unix.Unix_error (EINTR, _, _) -> ()
+-      done)
+-  in
+-  ()
+-;;
+-
+-let create ~spawn_thread ~modify_event_selector ~send_emit_events_job_to_scheduler =
++let create ~on_readable ~modify_event_selector ~send_emit_events_job_to_scheduler =
+   let fd = Inotify.create () in
+   let watch_table = Table.create (module Inotify_watch) 10 in
+   let modify_selector : Inotify.selector =
+@@ -177,9 +161,10 @@
+     ; path_table = Table.create (module String) 10
+     ; select_events =
+         [ S_Create; S_Delete; modify_selector; S_Move_self; S_Moved_from; S_Moved_to ]
+-    ; send_emit_events_job_to_scheduler
+     }
+   in
+-  pump_events t ~spawn_thread;
++  on_readable fd (fun () ->
++    let events = Inotify.read fd in
++    send_emit_events_job_to_scheduler (fun () -> process_raw_events t events));
+   t
+ ;;
+--- a/src/async_inotify_for_dune/async_inotify.mli
++++ b/src/async_inotify_for_dune/async_inotify.mli
+@@ -57,7 +57,7 @@
+     [send_emit_events_job_to_scheduler f] is expected to run the job [f] in the
+     scheduler, and then process the events returned by that job. *)
+ val create
+-  :  spawn_thread:((unit -> unit) -> Thread.t)
++  :  on_readable:(Unix.file_descr -> (unit -> unit) -> unit)
+   -> modify_event_selector:modify_event_selector
+   -> send_emit_events_job_to_scheduler:((unit -> Event.t list) -> unit)
+   -> t
+--- a/src/dune_threaded_console/dune_threaded_console.ml
++++ b/src/dune_threaded_console/dune_threaded_console.ml
+@@ -4,7 +4,6 @@
+ let make ~frames_per_second (module Base : S) : (module Dune_console.Backend) =
+   let module T = struct
+     let mutex = Mutex.create ()
+-    let finish_cv = Condition.create ()
+ 
+     let state =
+       { messages = Queue.create ()
+@@ -15,14 +14,19 @@
+       }
+     ;;
+ 
++    let render () =
++      if state.dirty
++      then (
++        state.dirty <- false;
++        Base.render state)
++    ;;
++
+     let finish () =
+-      Mutex.lock mutex;
+-      state.dirty <- true;
+-      state.finish_requested <- true;
+-      while not state.finished do
+-        Condition.wait finish_cv mutex
+-      done;
+-      Mutex.unlock mutex
++      if not state.finished
++      then (
++        state.finish_requested <- true;
++        Exn.protect ~f:render ~finally:Base.finish;
++        state.finished <- true)
+     ;;
+ 
+     let print_user_message m =
+@@ -57,109 +61,26 @@
+       Exn.protect ~f:Base.reset_flush_history ~finally:(fun () -> Mutex.unlock mutex)
+     ;;
+ 
+-    type source =
+-      | Render
+-      | Handle_user_events
++    let frame_rate = Time.Span.of_secs (1. /. float_of_int frames_per_second)
+ 
+-    exception Exn of source * Exn_with_backtrace.t
++    let rec draw_frame () =
++      if not state.finished
++      then (
++        render ();
++        let (_ : Time.t) =
++          Base.handle_user_events
++            ~now:(Time.now ())
++            ~time_budget:Time.Span.zero
++            mutex
++            state
++        in
++        Event_loop.after frame_rate draw_frame)
++    ;;
+ 
+     let start () =
+       Base.start ();
+-      Scheduler.spawn_thread ~name:"console"
+-      @@ fun () ->
+       Terminal_signals.unblock ();
+-      let last = ref (Time.now ()) in
+-      let frame_rate = Time.Span.of_secs (1. /. float_of_int frames_per_second) in
+-      let cleanup exn =
+-        state.finished <- true;
+-        Option.iter exn ~f:(fun exn ->
+-          Log.warn "Console failed" [ "error", Exn_with_backtrace.to_dyn exn ]);
+-        (match Exn_with_backtrace.try_with Base.finish with
+-         | Ok () -> ()
+-         | Error exn ->
+-           (* we can't log to console because we are cleaning it up and we
+-              borked it *)
+-           Log.log (fun () ->
+-             Log.Message.create
+-               `Warn
+-               "threaded console error"
+-               [ "error", Exn_with_backtrace.to_dyn exn
+-               ; "message", Dyn.string "Error cleaning up console"
+-               ]));
+-        Condition.broadcast finish_cv;
+-        Mutex.unlock mutex
+-      in
+-      try
+-        (* This is the main event loop for a threaded backend.
+-
+-           Firstly we lock our mutex, to prevent other threads from mutating our
+-           state. Next we ask our implementation to render the given state,
+-           afterwards checking if a finish was requested.
+-
+-           If a finish was requested we exit the loop cleanly.
+-
+-           We unlock our mutex and go into a time calculation. This calculation
+-           gets the current time and compares it with the last recorded time.
+-           This lets us compute the elapsed time.
+-
+-           Next we check that the elapsed time is larger than our specified
+-           [frame_rate]. If this is the case then we can handle any pending user
+-           events and continue the loop as soon as possible.
+-
+-           If we have not yet reached the [frame_rate] then we can handle user
+-           events and sleep for the remaining time. *)
+-        while true do
+-          Mutex.lock mutex;
+-          (match state.dirty with
+-           | false -> ()
+-           | true ->
+-             (match Base.render state with
+-              | () -> ()
+-              | exception exn ->
+-                let exn = Exn_with_backtrace.capture exn in
+-                raise_notrace (Exn (Render, exn)));
+-             if state.finish_requested then raise_notrace Exit;
+-             state.dirty <- false);
+-          Mutex.unlock mutex;
+-          let new_time =
+-            let now = Time.now () in
+-            let time_budget =
+-              let elapsed = Time.diff now !last in
+-              if elapsed >= frame_rate
+-              then Time.Span.zero
+-              else Time.Span.diff frame_rate elapsed
+-            in
+-            match Base.handle_user_events ~now ~time_budget mutex state with
+-            | time -> time
+-            | exception exn ->
+-              let exn = Exn_with_backtrace.capture exn in
+-              raise_notrace (Exn (Handle_user_events, exn))
+-          in
+-          last := new_time
+-        done
+-      with
+-      | Exit -> cleanup None
+-      | Exn (Render, exn) -> cleanup (Some exn)
+-      | Exn (Handle_user_events, exn) ->
+-        (* we try to re-acquire the mutex because we can only reach this by
+-           failing in [Base.handle_user_events]. and we don't know if
+-           [Base.handle_user_events] released the mutex. This should be
+-           impossible if the code is bug free. *)
+-        (match Mutex.lock mutex with
+-         | exception Sys_error _ -> ()
+-         | () -> ());
+-        cleanup (Some exn)
+-      | exn ->
+-        (* If any unexpected exceptions are encountered, we catch them, make
+-           sure we [cleanup] and then re-raise them. *)
+-        let exn = Exn_with_backtrace.capture exn in
+-        Mutex.lock mutex;
+-        cleanup (Some exn)
+-    ;;
+-
+-    let start () =
+-      let (_ : Thread.t) = start () in
+-      ()
++      draw_frame ()
+     ;;
+   end
+   in

@@ -1,0 +1,113 @@
+--- a/src/csexp_rpc/csexp_rpc_stubs.c
++++ b/src/csexp_rpc/csexp_rpc_stubs.c
+@@ -69,7 +69,7 @@
+ 
+ #endif
+ 
+-#if __linux__
++#if __linux__ || __EMSCRIPTEN__
+ 
+ #include <caml/threads.h>
+ #include <string.h>
+--- a/otherlibs/stdune/src/copyfile_stubs.c
++++ b/otherlibs/stdune/src/copyfile_stubs.c
+@@ -139,6 +139,40 @@
+   CAMLreturn(Val_unit);
+ }
+ 
++#elif __EMSCRIPTEN__
++
++#include <caml/threads.h>
++#include <caml/unixsupport.h>
++#include <unistd.h>
++
++CAMLprim value stdune_copyfile(value v_from, value v_to) {
++  (void)v_from;
++  (void)v_to;
++  caml_failwith("copyfile: only on macos");
++}
++
++static ssize_t write_all(int out, const char *data, ssize_t length) {
++  for (ssize_t written; length > 0; data += written, length -= written) {
++    written = write(out, data, length);
++    if (written < 0) return written;
++  }
++  return 0;
++}
++
++CAMLprim value stdune_sendfile(value v_in, value v_out, value v_size) {
++  CAMLparam3(v_in, v_out, v_size);
++  static char buffer[1 << 18];
++  ssize_t length;
++  caml_release_runtime_system();
++  while ((length = read(Int_val(v_in), buffer, sizeof buffer)) > 0)
++    if ((length = write_all(Int_val(v_out), buffer, length)) < 0) break;
++  caml_acquire_runtime_system();
++  if (length < 0) {
++    uerror("sendfile", Nothing);
++  }
++  CAMLreturn(Val_unit);
++}
++
+ #else
+ 
+ CAMLprim value stdune_sendfile(value v_in, value v_out, value v_size) {
+--- a/vendor/ocaml-inotify/src/inotify_stubs.c
++++ b/vendor/ocaml-inotify/src/inotify_stubs.c
+@@ -27,11 +27,15 @@
+ #include <caml/callback.h>
+ #include <caml/unixsupport.h>
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__EMSCRIPTEN__)
+ 
+ #include <unistd.h>
+ #include <features.h>
++#ifdef __EMSCRIPTEN__
++#include "emscripten_inotify.h"
++#else
+ #include <sys/inotify.h>
++#endif
+ 
+ static int inotify_flag_table[] = {
+   IN_ACCESS, IN_ATTRIB, IN_CLOSE_WRITE, IN_CLOSE_NOWRITE,
+--- /dev/null
++++ b/vendor/ocaml-inotify/src/emscripten_inotify.h
+@@ -0,0 +1,37 @@
++#include <fcntl.h>
++#include <stdint.h>
++
++struct inotify_event {
++  int wd;
++  uint32_t mask, cookie, len;
++  char name[];
++};
++
++int inotify_init1(int flags);
++int inotify_add_watch(int fd, const char *path, uint32_t events);
++int inotify_rm_watch(int fd, int watch);
++
++#define IN_CLOEXEC O_CLOEXEC
++#define IN_ACCESS 0x00000001
++#define IN_MODIFY 0x00000002
++#define IN_ATTRIB 0x00000004
++#define IN_CLOSE_WRITE 0x00000008
++#define IN_CLOSE_NOWRITE 0x00000010
++#define IN_OPEN 0x00000020
++#define IN_MOVED_FROM 0x00000040
++#define IN_MOVED_TO 0x00000080
++#define IN_CREATE 0x00000100
++#define IN_DELETE 0x00000200
++#define IN_DELETE_SELF 0x00000400
++#define IN_MOVE_SELF 0x00000800
++#define IN_UNMOUNT 0x00002000
++#define IN_Q_OVERFLOW 0x00004000
++#define IN_IGNORED 0x00008000
++#define IN_ONLYDIR 0x01000000
++#define IN_DONT_FOLLOW 0x02000000
++#define IN_MASK_ADD 0x20000000
++#define IN_ISDIR 0x40000000
++#define IN_ONESHOT 0x80000000
++#define IN_CLOSE (IN_CLOSE_WRITE | IN_CLOSE_NOWRITE)
++#define IN_MOVE (IN_MOVED_FROM | IN_MOVED_TO)
++#define IN_ALL_EVENTS 0x00000fff
