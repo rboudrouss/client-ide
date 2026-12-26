@@ -8,7 +8,9 @@ const [out, sources] = process.argv.slice(2);
 const ROOTS = {
   unkernel: join(import.meta.dirname, '../node_modules/unkernel/dist'),
   distro: dirname(await fetchDistro('alpine')),
-  wasm: join(out, 'bin'),
+  host: join(out, 'unkernel/web'),
+  'opt-bin': join(out, 'bin'),
+  'opt-unkernel': join(out, 'unkernel'),
   'apk-cache': join(out, '../apk-cache'),
   bench: import.meta.dirname,
   lua: join(sources, 'lua/src'),
