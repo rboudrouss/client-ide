@@ -1,0 +1,11 @@
+import '@codingame/monaco-vscode-all-language-default-extensions';
+import '@codingame/monaco-vscode-css-language-features-default-extension';
+import '@codingame/monaco-vscode-emmet-default-extension';
+import '@codingame/monaco-vscode-html-language-features-default-extension';
+import '@codingame/monaco-vscode-json-language-features-default-extension';
+import '@codingame/monaco-vscode-markdown-language-features-default-extension';
+import '@codingame/monaco-vscode-references-view-default-extension';
+import '@codingame/monaco-vscode-search-result-default-extension';
+import '@codingame/monaco-vscode-theme-defaults-default-extension';
+import '@codingame/monaco-vscode-theme-seti-default-extension';
+import '@codingame/monaco-vscode-typescript-language-features-default-extension';

@@ -1,0 +1,66 @@
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { preview } from 'vite';
+
+export async function openIde({ screenshots, ignored } = {}) {
+  const server = process.env.SITE ? undefined : await preview({ configFile: join(import.meta.dirname, '../web/vite.config.mjs'), preview: { port: 0 } });
+  const url = process.env.SITE ?? server.resolvedUrls.local[0];
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  let failures = 0;
+
+  const openPage = async () => {
+    const page = await context.newPage();
+    page.on('pageerror', (error) => console.error('page error:', error.message));
+    page.on('console', (message) => message.type() === 'error' && !ignored?.test(message.text()) && console.error('console:', message.text().slice(0, 300)));
+    await page.goto(url);
+    return page;
+  };
+  const page = await openPage();
+
+  const test = async (name, action) => {
+    const start = performance.now();
+    let error;
+    await action().catch((caught) => { error = caught; });
+    if (error) failures++;
+    console.log(`${error ? 'FAIL' : 'ok  '} ${name} (${((performance.now() - start) / 1000).toFixed(2)} s)`);
+    if (error) console.log(error.message);
+    if (screenshots) await page.screenshot({ path: join(screenshots, `${name.replace(/\W+/g, '-')}.png`) });
+  };
+
+  const guestReady = () => page.waitForFunction(() => window.vm, undefined, { timeout: 60_000 });
+
+  const run = async (command, marker) => {
+    await page.locator('.terminal .xterm-screen').first().click();
+    await page.keyboard.type(`${command}; echo "[$?]" > /tmp/${marker}\n`);
+    let stdout = '';
+    for (const start = Date.now(); !stdout && Date.now() - start < 120_000; await page.waitForTimeout(100)) {
+      ({ stdout } = await page.evaluate((path) => window.vm.exec('cat', [path]), `/tmp/${marker}`));
+    }
+    if (stdout !== '[0]\n') throw new Error(`${command}: ${stdout}`);
+  };
+
+  const installExtension = async (id) => {
+    const search = page.locator('.extensions-viewlet .monaco-editor').first();
+    if (!await search.isVisible()) await page.keyboard.press('Control+Shift+X');
+    await search.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText(`@id:${id}`);
+    const extension = page.locator('.extensions-list .monaco-list-row').first();
+    await extension.getByRole('button', { name: /^Install/ }).first().click({ timeout: 20_000 });
+    const installed = extension.getByRole('button', { name: /^Manage/ }).first();
+    const trust = page.getByRole('button', { name: /^Trust Publisher/ });
+    await trust.or(installed).first().waitFor({ timeout: 20_000 });
+    if (await trust.isVisible()) await trust.click();
+    await installed.waitFor({ timeout: 40_000 });
+  };
+
+  const inGuest = (command, input) => page.evaluate(([command, input]) => window.vm.exec('sh', ['-c', `cd /home/user/project && ${command}`], { input }), [command, input]);
+
+  const finish = async () => {
+    await browser.close();
+    process.exit(failures ? 1 : 0);
+  };
+
+  return { page, openPage, test, run, installExtension, inGuest, guestReady, finish };
+}

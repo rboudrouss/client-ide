@@ -1,0 +1,81 @@
+import { WebExtensionsScannerService } from '@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensionManagement/browser/webExtensionsScannerService';
+import { ExtensionManifestPropertiesService } from '@codingame/monaco-vscode-api/vscode/vs/workbench/services/extensions/common/extensionManifestPropertiesService';
+import { WebExtensionManagementService } from '@codingame/monaco-vscode-extension-gallery-service-override/vscode/vs/workbench/services/extensionManagement/common/webExtensionManagementService';
+import { WebWorkerExtensionHost } from '@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensions/browser/webWorkerExtensionHost';
+import { Uri } from 'vscode';
+import { archivePath, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA } from './paths.js';
+
+const OPEN_VSX = 'https://open-vsx.org/vscode';
+const MACHINE_PLATFORM = 'alpine-arm64';
+
+export const GALLERY = {
+  serviceUrl: `${OPEN_VSX}/gallery`,
+  itemUrl: `${OPEN_VSX}/item`,
+  resourceUrlTemplate: `${OPEN_VSX}/unpkg/{publisher}/{name}/{version}/{path}`,
+  extensionUrlTemplate: `${OPEN_VSX}/gallery/{publisher}/{name}/latest`,
+  controlUrl: '',
+  nlsBaseUrl: '',
+  publisherUrl: '',
+};
+
+const UNPACK = `
+  set -e
+  mkdir -p "$1.new"
+  cat > "$1.vsix"
+  unzip -q -o "$1.vsix" 'extension/*' -d "$1.new"
+  rm "$1.vsix"
+  find "$1.new" -type f ! -name '*.*' -exec chmod +x {} +
+  rm -rf "$1"
+  mv "$1.new/extension" "$1"
+  rmdir "$1.new"
+`;
+
+async function download({ assets }) {
+  for (const uri of [assets.download.uri, assets.download.fallbackUri]) {
+    const response = await fetch(uri).catch(() => undefined);
+    if (response?.ok) return response.blob();
+  }
+  throw new Error('the extension could not be downloaded');
+}
+
+export function installExtensionsInMachine(machine) {
+  const run = async (script, directory, input) => {
+    const vm = await machine;
+    const { exitCode, stderr } = await vm.exec('sh', ['-c', script, 'sh', `${EXTENSIONS}/${directory}`], { input });
+    if (exitCode !== 0) throw new Error(stderr);
+  };
+
+  ExtensionManifestPropertiesService.prototype.getExtensionKind = () => ['web'];
+  WebExtensionManagementService.prototype.getTargetPlatform = async () => MACHINE_PLATFORM;
+
+  const { _createExtHostInitData: createInitData } = WebWorkerExtensionHost.prototype;
+  WebWorkerExtensionHost.prototype._createExtHostInitData = async function createInitDataInMachine() {
+    const { environment, ...data } = await createInitData.call(this);
+    return {
+      ...data,
+      logsLocation: Uri.file(`${EXTENSIONS_DATA}/logs`),
+      environment: { ...environment, globalStorageHome: Uri.file(`${EXTENSIONS_DATA}/globalStorage`), workspaceStorageHome: Uri.file(`${EXTENSIONS_DATA}/workspaceStorage`) },
+    };
+  };
+
+  const scanner = WebExtensionsScannerService.prototype;
+  scanner.toWebExtensionFromGallery = async function toWebExtensionFromGallery(extension, metadata) {
+    const directory = `${extension.identifier.id.toLowerCase()}-${extension.version}`;
+    const archive = await download(extension);
+    const cache = await caches.open(EXTENSIONS_CACHE);
+    await cache.put(archivePath(directory), new Response(archive));
+    const location = Uri.parse(`${window.location.origin}${EXTENSIONS}/${directory}`);
+    const [readme, changelog] = [extension.assets.readme, extension.assets.changelog].map((asset) => asset && Uri.parse(asset.uri));
+    const installed = await this.toWebExtension(location, extension.identifier, undefined, undefined, undefined, readme, changelog, metadata);
+    if (installed.manifest.main && !installed.manifest.browser) await run(UNPACK, directory, new Uint8Array(await archive.arrayBuffer()));
+    return installed;
+  };
+
+  const { removeExtension } = scanner;
+  scanner.removeExtension = async function removeInstalledExtension(extension, ...rest) {
+    await removeExtension.call(this, extension, ...rest);
+    const directory = extension.location.path.split('/').at(-1);
+    const cache = await caches.open(EXTENSIONS_CACHE);
+    if (await cache.delete(archivePath(directory))) await run('rm -rf "$1"', directory);
+  };
+}

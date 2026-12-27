@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { defineConfig } from 'vite';
 import { ISOLATION, serveFile } from './files.mjs';
+import { proxy } from './proxy.mjs';
 
 const { OUT, SRC } = process.env;
 
@@ -23,15 +24,39 @@ const files = {
 
 const serveOut = (middlewares) => {
   middlewares.use('/files', (request, response) => serveFile(OUT, new URL(request.url, 'http://localhost').pathname, request, response));
+  middlewares.use('/proxy', (request, response) => proxy(request, response).catch((error) => response.writeHead(502).end(error.message)));
+};
+
+const serviceWorker = {
+  name: 'service-worker',
+  apply: 'build',
+  buildStart() {
+    this.emitFile({ type: 'chunk', id: join(import.meta.dirname, 'src/service-worker/index.js'), fileName: 'service-worker.js' });
+  },
+};
+
+const COMPATIBLE = `(['web', productTargetPlatform].includes(extensionTargetPlatform)
+  || (extensionTargetPlatform === 'linux-arm64' && !allTargetPlatforms.includes('alpine-arm64')))`;
+const machinePlatform = {
+  name: 'extensions-for-the-machine',
+  transform(code, id) {
+    if (/extensionManagement\/common\/extensionGalleryService\.js/.test(id)) {
+      return code.replace(/const CURRENT_TARGET_PLATFORM = .*;/, "const CURRENT_TARGET_PLATFORM = 'alpine-arm64';");
+    }
+    if (/extensionManagement\/common\/extensionManagement\.js/.test(id)) {
+      return code.replace('extensionTargetPlatform === productTargetPlatform', COMPATIBLE);
+    }
+    return undefined;
+  },
 };
 
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [vscodeStyles, files],
+  plugins: [vscodeStyles, files, serviceWorker, machinePlatform],
   resolve: { alias: { 'client-ide-wasi': join(OUT, 'unkernel/web/wasi.mjs'), 'ocaml-platform': join(SRC, 'ocaml-platform') }, dedupe: ['vscode'] },
   worker: { format: 'es' },
-  build: { target: 'esnext', outDir: join(OUT, 'site'), emptyOutDir: true },
+  build: { target: 'esnext', outDir: process.env.SITE_OUT ?? join(OUT, 'site'), emptyOutDir: true },
   optimizeDeps: { exclude: ['unkernel'] },
-  server: { headers: ISOLATION, fs: { allow: ['..', OUT, SRC] } },
+  server: { headers: { ...ISOLATION, 'Service-Worker-Allowed': '/' }, fs: { allow: ['..', OUT, SRC] } },
   preview: { headers: ISOLATION },
 });

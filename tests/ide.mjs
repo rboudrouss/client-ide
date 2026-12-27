@@ -1,39 +1,9 @@
-import { join } from 'node:path';
-import { chromium } from 'playwright';
-import { preview } from 'vite';
+import { openIde } from './browser.mjs';
 
-const [screenshots] = process.argv.slice(2);
-const server = process.env.SITE ? undefined : await preview({ configFile: join(import.meta.dirname, '../web/vite.config.mjs'), preview: { port: 0 } });
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-page.on('pageerror', (error) => console.error('page error:', error.message));
-page.on('console', (message) => message.type() === 'error' && console.error('console:', message.text().slice(0, 300)));
+const { page, test, run, inGuest, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 
-let failures = 0;
-const test = async (name, action) => {
-  const start = performance.now();
-  let error;
-  await action().catch((caught) => { error = caught; });
-  if (error) failures++;
-  console.log(`${error ? 'FAIL' : 'ok  '} ${name} (${((performance.now() - start) / 1000).toFixed(2)} s)`);
-  if (error) console.log(error.message);
-  if (screenshots) await page.screenshot({ path: join(screenshots, `${name.replace(/\W+/g, '-')}.png`) });
-};
-
-const terminal = page.locator('.terminal .xterm-screen').first();
-const run = async (command, marker) => {
-  await terminal.click();
-  await page.keyboard.type(`${command}; echo "[$?]" > /tmp/${marker}\n`);
-  let stdout = '';
-  for (const start = Date.now(); !stdout && Date.now() - start < 120_000; await page.waitForTimeout(100)) {
-    ({ stdout } = await page.evaluate((path) => window.vm.exec('cat', [path]), `/tmp/${marker}`));
-  }
-  if (stdout !== '[0]\n') throw new Error(`${command}: ${stdout}`);
-};
-
-await page.goto(process.env.SITE ?? server.resolvedUrls.local[0]);
 await test('the workbench opens the project', () => page.getByRole('treeitem', { name: 'hello.c' }).waitFor({ timeout: 60_000 }));
-await test('the guest starts', () => page.waitForFunction(() => window.vm, undefined, { timeout: 60_000 }));
+await test('the guest starts', guestReady);
 await test('make in the terminal', () => run('make && ./hello | grep "Hello from C"', 'make'));
 await test('dune in the terminal', () => run('dune exec ./hello.exe | grep "Hello from OCaml"', 'dune'));
 await test('python in the terminal', () => run('python hello.py | grep "Hello from Python"', 'python'));
@@ -52,7 +22,7 @@ await test('files survive a reload', async () => {
   await page.waitForTimeout(1000);
   await page.reload();
   await page.getByRole('treeitem', { name: 'hello.ml' }).waitFor({ timeout: 60_000 });
-  await page.waitForFunction(() => window.vm, undefined, { timeout: 60_000 });
+  await guestReady();
   await run('./hello | grep edited', 'reload');
 });
 await test('OCaml is highlighted', async () => {
@@ -100,7 +70,6 @@ await test('clangd completes in C++ with the standard library', async () => {
   await page.locator('.suggest-widget').getByText('cout').first().waitFor({ timeout: 60_000 });
 });
 
-const inGuest = (command, input) => page.evaluate(([command, input]) => window.vm.exec('sh', ['-c', `cd /home/user/project && ${command}`], { input }), [command, input]);
 await test('basedpyright checks a call to another file', async () => {
   await inGuest('cat > util.py', 'def double(x: int) -> int:\n    return 2 * x\n');
   await inGuest('cat > main.py', 'from util import double\nprint(double("a"))\n');
@@ -134,6 +103,4 @@ await test('gopls completes', async () => {
   await page.locator('.suggest-widget').getByText('Sprintln').first().waitFor({ timeout: 60_000 });
 });
 
-await browser.close();
-await server?.close();
-process.exit(failures ? 1 : 0);
+await finish();
