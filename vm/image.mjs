@@ -13,9 +13,10 @@ await check(`
   go telemetry off
   go build std
   mkdir /tmp/warm
-  { echo 'package main'; go list std | grep -Ev '(^|/)(internal|vendor)(/|$)' | sed 's/.*/import _ "&"/'; echo 'func main() {}'; } > /tmp/warm/main.go
-  go vet /tmp/warm/main.go
-  gopls check /tmp/warm/main.go
+  cd /tmp/warm
+  { echo 'package main'; go list std | grep -Ev '(^|/)(internal|vendor)(/|$)' | sed 's/.*/import _ "&"/'; echo 'func main() {}'; } > main.go
+  go vet main.go
+  gopls check main.go
   find ~/.cache -type f -exec touch -d ${NEVER_TRIMMED} {} +
 `);
 await check(`
