@@ -5,6 +5,7 @@ import { startPythonServer } from './python-server.js';
 
 const GUEST_SERVERS = [
   { name: 'clangd', command: '/opt/wasm/bin/clangd', args: ['--log=error', '--background-index=false', '-j=2'], languages: ['c', 'cpp'] },
+  { name: 'gopls', command: '/opt/wasm/bin/gopls', languages: ['go', 'go.mod'] },
   {
     name: 'ocamllsp',
     command: '/opt/wasm/bin/ocamllsp',

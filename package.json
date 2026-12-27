@@ -14,6 +14,7 @@
     "@codingame/monaco-vscode-explorer-service-override": "41.0.0",
     "@codingame/monaco-vscode-extensions-service-override": "41.0.0",
     "@codingame/monaco-vscode-files-service-override": "41.0.0",
+    "@codingame/monaco-vscode-go-default-extension": "41.0.0",
     "@codingame/monaco-vscode-json-default-extension": "41.0.0",
     "@codingame/monaco-vscode-keybindings-service-override": "41.0.0",
     "@codingame/monaco-vscode-languages-service-override": "41.0.0",

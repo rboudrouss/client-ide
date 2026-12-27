@@ -32,6 +32,9 @@ importers:
       '@codingame/monaco-vscode-files-service-override':
         specifier: 41.0.0
         version: 41.0.0
+      '@codingame/monaco-vscode-go-default-extension':
+        specifier: 41.0.0
+        version: 41.0.0
       '@codingame/monaco-vscode-json-default-extension':
         specifier: 41.0.0
         version: 41.0.0
@@ -188,6 +191,9 @@ packages:
 
   '@codingame/monaco-vscode-files-service-override@41.0.0':
     resolution: {integrity: sha512-0Vh7+M0I2rvURE+GfWEbqUePffwaog4ILiLa6oB/TSdEndpGec/NzjMB/gYCwlVx1NrMQxmJKSQozsA5cl8zpw==}
+
+  '@codingame/monaco-vscode-go-default-extension@41.0.0':
+    resolution: {integrity: sha512-l8WbWzhr8SD1E69TZrF0Dj4uT3Xzj9Zq7c0DXifQkbmPru4638pX3zOUL2DiEEe8ZgLdIOR7XEI6TXUhbAEjgw==}
 
   '@codingame/monaco-vscode-host-service-override@41.0.0':
     resolution: {integrity: sha512-8/eGIiMNC5FrNZmCS4V6sX5gdkKoQKXBxKbmWaVj6uT7UY8oP1iwv0HFuXHbQ1Oy8uhCvOBUdDmG0O/+3HjOZg==}
@@ -1248,6 +1254,10 @@ snapshots:
       '@codingame/monaco-vscode-files-service-override': 41.0.0
 
   '@codingame/monaco-vscode-files-service-override@41.0.0':
+    dependencies:
+      '@codingame/monaco-vscode-api': 41.0.0
+
+  '@codingame/monaco-vscode-go-default-extension@41.0.0':
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
 

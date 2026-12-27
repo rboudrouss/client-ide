@@ -37,6 +37,7 @@ await test('the guest starts', () => page.waitForFunction(() => window.vm, undef
 await test('make in the terminal', () => run('make && ./hello | grep "Hello from C"', 'make'));
 await test('dune in the terminal', () => run('dune exec ./hello.exe | grep "Hello from OCaml"', 'dune'));
 await test('python in the terminal', () => run('python hello.py | grep "Hello from Python"', 'python'));
+await test('go in the terminal', () => run('go run hello.go | grep "Hello from Go"', 'go'));
 await test('built files appear in the explorer', () => page.getByRole('treeitem', { name: 'hello', exact: true }).waitFor({ timeout: 10_000 }));
 await test('an edit reaches the guest', async () => {
   await page.getByRole('treeitem', { name: 'hello.c' }).click();
@@ -117,6 +118,20 @@ await test('basedpyright completes', async () => {
   await page.keyboard.insertText('double("a").upp');
   await page.keyboard.press('Control+Space');
   await page.locator('.suggest-widget').getByText('upper').first().waitFor({ timeout: 60_000 });
+});
+
+await test('gopls reports an error', async () => {
+  await inGuest('cat > hello.go', 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Println(missing)\n}\n');
+  await page.getByRole('treeitem', { name: 'hello.go' }).click();
+  await page.keyboard.press('Control+Shift+M');
+  await page.getByRole('treeitem', { name: /undefined: missing/ }).waitFor({ timeout: 60_000 });
+  await page.keyboard.press('Control+1');
+});
+await test('gopls completes', async () => {
+  await page.keyboard.press('Control+End');
+  await page.keyboard.insertText('var out = fmt.Sprin');
+  await page.keyboard.press('Control+Space');
+  await page.locator('.suggest-widget').getByText('Sprintln').first().waitFor({ timeout: 60_000 });
 });
 
 await browser.close();

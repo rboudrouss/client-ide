@@ -32,6 +32,7 @@ import getWorkspaceTrust from '@codingame/monaco-vscode-workspace-trust-service-
 import * as vscode from 'vscode';
 import 'vscode/localExtensionHost';
 import '@codingame/monaco-vscode-cpp-default-extension';
+import '@codingame/monaco-vscode-go-default-extension';
 import '@codingame/monaco-vscode-json-default-extension';
 import '@codingame/monaco-vscode-make-default-extension';
 import '@codingame/monaco-vscode-markdown-basics-default-extension';

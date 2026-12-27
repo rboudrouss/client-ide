@@ -6,6 +6,7 @@ This window is VS Code. Its terminal is a Linux, and both run in this page: no s
     make && ./hello          # C, with clang
     dune exec ./hello.exe    # OCaml
     python hello.py          # Python
+    go run hello.go          # Go
 `,
   'hello.c': `#include <stdio.h>
 
@@ -24,4 +25,12 @@ hello: hello.c
   '.ocamlformat': 'profile = default\n',
   'hello.ml': 'let () = print_endline "Hello from OCaml"\n',
   'hello.py': 'print("Hello from Python")\n',
+  'hello.go': `package main
+
+import "fmt"
+
+func main() {
+	fmt.Println("Hello from Go")
+}
+`,
 };
