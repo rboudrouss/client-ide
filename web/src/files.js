@@ -9,6 +9,9 @@ const ERRORS = {
   EEXIST: FileSystemProviderErrorCode.FileExists,
   ENOTDIR: FileSystemProviderErrorCode.FileNotADirectory,
   EISDIR: FileSystemProviderErrorCode.FileIsADirectory,
+  EACCES: FileSystemProviderErrorCode.NoPermissions,
+  EPERM: FileSystemProviderErrorCode.NoPermissions,
+  EROFS: FileSystemProviderErrorCode.NoPermissions,
 };
 const CHANGES = { create: FileChangeType.ADDED, mkdir: FileChangeType.ADDED, symlink: FileChangeType.ADDED, remove: FileChangeType.DELETED };
 
@@ -16,12 +19,10 @@ const fail = (code) => {
   throw FileSystemProviderError.create(code, ERRORS[code] ?? FileSystemProviderErrorCode.Unknown);
 };
 
-export class GuestFiles {
+class ProjectFiles {
   #fs;
   #root;
   #changes = new vscode.EventEmitter();
-  capabilities = FileSystemProviderCapabilities.FileReadWrite | FileSystemProviderCapabilities.PathCaseSensitive;
-  onDidChangeCapabilities = new vscode.EventEmitter().event;
   onDidChangeFile = this.#changes.event;
 
   constructor(fs, root) {
@@ -104,5 +105,113 @@ export class GuestFiles {
     if (!overwrite && this.#fs.exists(target)) fail('EEXIST');
     this.#call('move', source, target);
     this.#changed([FileChangeType.DELETED, source], [FileChangeType.ADDED, target]);
+  }
+}
+
+class SystemFiles {
+  #machine;
+  #changes = new vscode.EventEmitter();
+  onDidChangeFile = this.#changes.event;
+
+  constructor(machine) {
+    this.#machine = machine;
+  }
+
+  #changed(type, path) {
+    this.#changes.fire([{ type, resource: vscode.Uri.file(path) }]);
+  }
+
+  async #call(method, ...args) {
+    try {
+      return await this.#machine[method](...args);
+    } catch (error) {
+      return fail(error.code);
+    }
+  }
+
+  watch({ path }) {
+    const types = { created: FileChangeType.ADDED, deleted: FileChangeType.DELETED, changed: FileChangeType.UPDATED };
+    const stopped = this.#machine.watch(path, ({ type, name }) => this.#changed(types[type], name ? `${path}/${name}` : path)).catch(() => () => {});
+    return { dispose: async () => (await stopped)() };
+  }
+
+  async stat({ path }) {
+    const link = await this.#call('lstat', path);
+    const isLink = link.type === 'symlink';
+    const { type, size, mtimeMs, ctimeMs } = isLink ? await this.#call('stat', path) : link;
+    return { type: (TYPES[type] ?? FileType.Unknown) | (isLink ? FileType.SymbolicLink : 0), size, mtime: mtimeMs, ctime: ctimeMs };
+  }
+
+  async readdir({ path }) {
+    return (await this.#call('readdir', path)).map(({ name, type }) => [name, TYPES[type] ?? FileType.Unknown]);
+  }
+
+  async readFile({ path }) {
+    return this.#call('read', path);
+  }
+
+  async writeFile({ path }, content, { create, overwrite }) {
+    await this.#call('write', path, content, { create, exclusive: create && !overwrite });
+    this.#changed(FileChangeType.UPDATED, path);
+  }
+
+  async mkdir({ path }) {
+    await this.#call('mkdir', path);
+    this.#changed(FileChangeType.ADDED, path);
+  }
+
+  async delete({ path }, { recursive }) {
+    await this.#remove(path, recursive);
+    this.#changed(FileChangeType.DELETED, path);
+  }
+
+  async #remove(path, recursive) {
+    const { type } = await this.#call('lstat', path);
+    if (type !== 'dir') return this.#call('unlink', path);
+    if (recursive) for (const { name } of await this.#call('readdir', path)) await this.#remove(`${path}/${name}`, true);
+    return this.#call('rmdir', path);
+  }
+
+  async rename(from, to, { overwrite }) {
+    if (!overwrite && await this.#machine.lstat(to.path).catch(() => undefined)) fail('EEXIST');
+    await this.#call('rename', from.path, to.path);
+    this.#changed(FileChangeType.DELETED, from.path);
+    this.#changed(FileChangeType.ADDED, to.path);
+  }
+}
+
+export class GuestFiles {
+  #root;
+  #project;
+  #system;
+  #changes = new vscode.EventEmitter();
+  capabilities = FileSystemProviderCapabilities.FileReadWrite | FileSystemProviderCapabilities.PathCaseSensitive;
+  onDidChangeCapabilities = new vscode.EventEmitter().event;
+  onDidChangeFile = this.#changes.event;
+
+  constructor(fs, root, machine) {
+    this.#root = root;
+    this.#project = new ProjectFiles(fs, root);
+    this.#system = new SystemFiles(machine);
+    for (const { onDidChangeFile } of [this.#project, this.#system]) onDidChangeFile((changes) => this.#changes.fire(changes));
+  }
+
+  #provider({ path }) {
+    return path === this.#root || path.startsWith(`${this.#root}/`) ? this.#project : this.#system;
+  }
+
+  watch = (resource, options) => this.#provider(resource).watch(resource, options);
+  stat = (resource) => this.#provider(resource).stat(resource);
+  readdir = (resource) => this.#provider(resource).readdir(resource);
+  readFile = (resource) => this.#provider(resource).readFile(resource);
+  writeFile = (resource, content, options) => this.#provider(resource).writeFile(resource, content, options);
+  mkdir = (resource) => this.#provider(resource).mkdir(resource);
+  delete = (resource, options) => this.#provider(resource).delete(resource, options);
+
+  async rename(from, to, options) {
+    const provider = this.#provider(from);
+    if (provider === this.#provider(to)) return provider.rename(from, to, options);
+    await this.writeFile(to, await this.readFile(from), { create: true, overwrite: options.overwrite });
+    return this.delete(from, { recursive: false });
   }
 }

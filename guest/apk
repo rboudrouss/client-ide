@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$(id -u)" = 0 ] && exec /sbin/apk "$@"
+exec sudo /sbin/apk "$@"

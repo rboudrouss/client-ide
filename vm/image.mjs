@@ -2,13 +2,14 @@ import { basename, dirname } from 'node:path';
 import { nodeFs } from 'unkernel';
 import { startVm } from './vm.mjs';
 
-const [out, tar] = process.argv.slice(2);
-const PACKAGES = ['bash', 'clang22', 'lld22', 'dune', 'g++', 'git', 'make', 'musl-dev', 'ocaml', 'python3', 'python3-pyc'];
+const [out, guest, tar] = process.argv.slice(2);
+const PACKAGES = ['bash', 'clang22', 'lld22', 'curl', 'dune', 'g++', 'gcompat', 'git', 'make', 'musl-dev', 'nodejs', 'npm', 'ocaml', 'py3-pip', 'python3', 'python3-pyc'];
 const NEVER_TRIMMED = '2100-01-01';
 const EXCLUDED = ['dev', 'mnt', 'proc', 'run', 'sys', 'tmp', 'var/cache/apk'];
 
 const { vm, check } = await startVm({ out, packages: [...PACKAGES, 'tar'], memoryMiB: 4096 });
 await vm.mount('/mnt/out', nodeFs(dirname(tar)));
+await vm.mount('/mnt/guest', nodeFs(guest), { readOnly: true });
 await check(`
   set -e
   go telemetry off
@@ -26,7 +27,13 @@ await check(`
   chown user:user /home/user/project
   mount --bind / /tmp/root
   mkdir -p /tmp/root/opt/wasm
+  rm -f /tmp/root/etc/profile.d/wasm.sh
   cp -a /opt/wasm/bin /opt/wasm/lib /opt/wasm/go /tmp/root/opt/wasm
+  install -D /opt/wasm/guest/files /tmp/root/usr/lib/client-ide/files
+  install -D -m 755 /mnt/guest/apk /tmp/root/usr/local/bin/apk
+  install -D -m 644 /mnt/guest/profile.sh /tmp/root/etc/profile.d/client-ide.sh
+  cp /etc/apk/world /tmp/root/usr/lib/client-ide/world
+  date -u +%Y%m%d%H%M%S > /tmp/root/usr/lib/kw-image
   install -D /opt/wasm/unkernel/kwwasi /tmp/root/opt/wasm/unkernel/kwwasi
   tar -C /tmp/root -cf /mnt/out/${basename(tar)} --sort=name --numeric-owner ${EXCLUDED.map((path) => `--exclude='./${path}/*'`).join(' ')} .
 `, { user: 'root' });

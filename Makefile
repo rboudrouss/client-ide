@@ -341,8 +341,12 @@ $(EROFS_TOOLS)/mkfs.erofs: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
 	PATH="$(SRC)/zig:$$PATH" $(NICE) $(UNKERNEL)/guest/tools/erofs-utils.sh
 	touch $@
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
-	$(NICE) node vm/image.mjs $(OUT) $@
+$(OUT)/guest/files: guest/files.c $(SRC)/zig/.fetched
+	mkdir -p $(@D)
+	$(SRC)/zig/zig cc -target aarch64-linux-musl -mcpu=generic -static -O2 -s -Wall -Wextra -o $@ $<
+
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk $(OUT)/guest/files $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
+	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
 	$(NICE) node vm/pack.mjs $(OUT) $(UNKERNEL) $< $@
@@ -371,6 +375,8 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/go.mjs $(OUT)
 	node tests/gopls.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs
+	node tests/network.mjs $(OUT)
 
 bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 	node bench/clang.mjs $(OUT) $(SRC)
@@ -386,7 +392,7 @@ COOLIFY_APP ?=
 TAG = $(shell git rev-parse --short HEAD)
 
 container: image site
-	docker build --build-context out=$(OUT) -t $(CONTAINER):$(TAG) deploy
+	docker build --build-context out=$(OUT) --build-context web=web -t $(CONTAINER):$(TAG) deploy
 
 deploy: container
 	docker push $(CONTAINER):$(TAG)

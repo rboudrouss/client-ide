@@ -1,6 +1,6 @@
 import { AbstractMessageReader, AbstractMessageWriter, BaseLanguageClient, RevealOutputChannelOn } from 'vscode-languageclient/browser';
 import * as vscode from 'vscode';
-import { ENVIRONMENT, PROJECT } from './guest.js';
+import { ENVIRONMENT, PROJECT } from './environment.js';
 import { startPythonServer } from './python-server.js';
 import { GUEST_SERVERS } from './servers.js';
 

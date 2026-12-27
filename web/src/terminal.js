@@ -1,8 +1,9 @@
 import { SimpleTerminalBackend, SimpleTerminalProcess } from '@codingame/monaco-vscode-terminal-service-override';
 import * as vscode from 'vscode';
-import { ENVIRONMENT, PROJECT } from './guest.js';
+import { ENVIRONMENT, PROJECT } from './environment.js';
 
 const SHELL = '/bin/bash';
+const withoutMissing = (env) => Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === 'string'));
 
 class GuestProcess extends SimpleTerminalProcess {
   #guest;
@@ -22,12 +23,12 @@ class GuestProcess extends SimpleTerminalProcess {
   }
 
   async start() {
-    const { executable = SHELL, args = ['-l'], cwd } = this.#config;
+    const { executable = SHELL, args = ['-l'], cwd, env } = this.#config;
     const vm = await this.#guest;
     this.#process = await vm.spawn(executable, [args].flat(), {
       ...this.#size,
       cwd: (cwd?.path ?? cwd) || PROJECT,
-      env: { ...ENVIRONMENT, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+      env: withoutMissing({ ...ENVIRONMENT, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...env }),
     });
     this.#run();
     return undefined;
