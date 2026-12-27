@@ -1,0 +1,20 @@
+--- a/clang/tools/driver/CMakeLists.txt
++++ b/clang/tools/driver/CMakeLists.txt
+@@ -212,3 +212,7 @@
+     VERBATIM
+   )
+ endif()
++
++if(LLVM_TOOL_LLVM_DRIVER_BUILD)
++  set_property(GLOBAL APPEND PROPERTY LLVM_DRIVER_HIDDEN_TOOL_ALIASES_clang cc c++)
++endif()
+--- a/llvm/tools/llvm-driver/CMakeLists.txt
++++ b/llvm/tools/llvm-driver/CMakeLists.txt
+@@ -30,7 +30,6 @@
+ set_target_properties(llvm-driver PROPERTIES OUTPUT_NAME llvm)
+ 
+ target_link_libraries(llvm-driver PUBLIC ${LLVM_DRIVER_OBJLIBS})
+-target_link_libraries(llvm-driver PUBLIC LLVMDebuginfod)
+ 
+ if(APPLE)
+   # dsymutil uses some CoreFoundation stuff on Darwin...

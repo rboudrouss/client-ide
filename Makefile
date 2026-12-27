@@ -148,26 +148,29 @@ LLVM_WASI_OPTIONS = -DCMAKE_TOOLCHAIN_FILE=$(SRC)/wasi-sdk/share/cmake/wasi-sdk-
   -DCLANG_CONFIG_FILE_SYSTEM_DIR=/etc/clang22 \
   -DLLVM_ENABLE_BACKTRACES=OFF -DLLVM_INCLUDE_UTILS=OFF -DLLVM_INCLUDE_DOCS=OFF \
   -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_INCLUDE_TESTS=OFF -DCLANG_INCLUDE_DOCS=OFF -DCLANG_PLUGIN_SUPPORT=OFF
-CLANG_NAMES := clang++ clang-22 clang++-22 cc c++
-LLD_NAMES := ld ld.lld
+LLVM_NAMES := clang clang++ clang-22 clang++-22 cc c++ lld ld ld.lld
+LLVM_LEFT_OUT := LLVM_TOOL_DSYMUTIL LLVM_TOOL_LLVM_AR LLVM_TOOL_LLVM_CGDATA LLVM_TOOL_LLVM_CXXFILT LLVM_TOOL_LLVM_DEBUGINFOD \
+  LLVM_TOOL_LLVM_DEBUGINFOD_FIND LLVM_TOOL_LLVM_DWP LLVM_TOOL_LLVM_GSYMUTIL LLVM_TOOL_LLVM_IFS LLVM_TOOL_LLVM_LIBTOOL_DARWIN \
+  LLVM_TOOL_LLVM_LIPO LLVM_TOOL_LLVM_ML LLVM_TOOL_LLVM_MT LLVM_TOOL_LLVM_NM LLVM_TOOL_LLVM_OBJCOPY LLVM_TOOL_LLVM_OBJDUMP \
+  LLVM_TOOL_LLVM_RC LLVM_TOOL_LLVM_READOBJ LLVM_TOOL_LLVM_SIZE LLVM_TOOL_LLVM_SYMBOLIZER LLVM_TOOL_SANCOV \
+  CLANG_TOOL_CLANG_SCAN_DEPS CLANG_TOOL_CLANG_INSTALLAPI
 
-llvm: $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd
+llvm: $(OUT)/bin/llvm $(OUT)/bin/clangd
 
 $(TBLGEN)/bin/clang-tblgen: $(SRC)/llvm/.fetched
 	cmake --fresh -G Ninja -S $(SRC)/llvm/llvm -B $(TBLGEN) $(LLVM_OPTIONS) -DLLVM_ENABLE_PROJECTS=clang
 	$(NICE) ninja -C $(TBLGEN) -j $(JOBS) llvm-tblgen clang-tblgen llvm-min-tblgen
 	touch $@
 
-$(OUT)/bin/clang $(OUT)/bin/lld &: $(TBLGEN)/bin/clang-tblgen $(POSIX)/.installed
+$(OUT)/bin/llvm: $(TBLGEN)/bin/clang-tblgen $(POSIX)/.installed
 	cmake --fresh -G Ninja -S $(SRC)/llvm/llvm -B $(BUILD)/llvm $(LLVM_OPTIONS) $(LLVM_WASI_OPTIONS) \
-	  -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_ENABLE_THREADS=OFF
-	rm -f $(BUILD)/llvm/bin/clang-22 $(BUILD)/llvm/bin/lld
-	$(NICE) ninja -C $(BUILD)/llvm -j $(JOBS) clang lld clang-resource-headers
+	  -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_ENABLE_THREADS=OFF \
+	  -DLLVM_TOOL_LLVM_DRIVER_BUILD=ON $(LLVM_LEFT_OUT:%=-D%_BUILD=OFF)
+	rm -f $(BUILD)/llvm/bin/llvm
+	$(NICE) ninja -C $(BUILD)/llvm -j $(JOBS) llvm-driver clang-resource-headers
 	mkdir -p $(OUT)/bin $(OUT)/lib/clang
-	cp -L $(BUILD)/llvm/bin/clang $(OUT)/bin/clang
-	cp -L $(BUILD)/llvm/bin/lld $(OUT)/bin/lld
-	for name in $(CLANG_NAMES); do ln -sf clang $(OUT)/bin/$$name; done
-	for name in $(LLD_NAMES); do ln -sf lld $(OUT)/bin/$$name; done
+	cp $(BUILD)/llvm/bin/llvm $@
+	for name in $(LLVM_NAMES); do ln -sf llvm $(OUT)/bin/$$name; done
 	cp -r $(BUILD)/llvm/lib/clang/22 $(OUT)/lib/clang/
 
 $(OUT)/bin/clangd: WASI_LINK_FLAGS += -Wl,--import-memory,--export-memory
@@ -338,7 +341,7 @@ $(EROFS_TOOLS)/mkfs.erofs: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
 	PATH="$(SRC)/zig:$$PATH" $(NICE) $(UNKERNEL)/guest/tools/erofs-utils.sh
 	touch $@
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
 	$(NICE) node vm/image.mjs $(OUT) $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
