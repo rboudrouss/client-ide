@@ -42,6 +42,12 @@ await test('hover', async () => {
   const { contents } = await server.request('textDocument/hover', { textDocument: { uri: URI }, position: { line: 0, character: 4 } });
   return contents.value.includes('int list -> int list') || contents;
 });
+await test('formatting', async () => {
+  await check(`touch ${ROOT}/.ocamlformat`);
+  await server.change(URI, 'let   x=1\n');
+  const edits = await server.request('textDocument/formatting', { textDocument: { uri: URI }, options: { tabSize: 2, insertSpaces: true } });
+  return edits.map(({ newText }) => newText).join('') === 'let x = 1\n' || edits;
+});
 await test('dune in watch mode reports the errors of other files', async () => {
   const dune = await vm.spawn('/bin/sh', ['-c', 'exec dune build --watch > /dev/null 2>&1'], { pty: false, cwd: ROOT, env: { PATH } });
   await check(`echo 'let x : int = true' > ${ROOT}/src/broken.ml`);

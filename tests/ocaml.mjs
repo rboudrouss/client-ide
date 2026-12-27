@@ -45,6 +45,9 @@ await test('dune watches the files and reports their errors to other programs', 
   echo 'let x : int = true' >> bin/main.ml
   for try in $(seq 50); do dune diagnostics 2>&1 | grep -q 'expected of type' && break; sleep 0.2; done
   [ $try -lt 50 ] && dune shutdown > /dev/null && wait && sed -i '$d' bin/main.ml`);
+await test('dune fmt formats the files', `
+  mkdir format && cd format && echo '(lang dune 3.0)' > dune-project && touch .ocamlformat && echo '(executable (name   a))' > dune && echo 'let   x=1' > a.ml
+  dune fmt 2> /dev/null; dune fmt && cat a.ml dune`, 'let x = 1\n(executable\n (name a))\n');
 await test('Ctrl-C stops dune and what it runs', `
   mkdir slow && cd slow && echo '(lang dune 3.0)' > dune-project && echo '(rule (alias default) (action (run sleep 100)))' > dune
   timeout -s INT 2 dune build > /dev/null 2>&1; [ $? = 130 ] && ! pgrep sleep`);

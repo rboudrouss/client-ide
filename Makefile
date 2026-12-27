@@ -49,6 +49,9 @@ ocaml-lsp-server_SHA := f2de91772b72116d4746e1208c28ebe61a09e000313c9af92a0616df
 dune_URL := https://github.com/ocaml/dune/releases/download/3.22.2/dune-3.22.2.tbz
 dune_SHA := c2ccf8bc6b17afa47c450297357496303aa7c8680e329b79d98c68e35013a118
 
+ocamlformat_URL := https://github.com/ocaml-ppx/ocamlformat/releases/download/0.30.0/ocamlformat-0.30.0.tbz
+ocamlformat_SHA := 586a5cc2f4aa5949d2059189eb2dd25d3505fc9224f4b07b994ca819ec640de4
+
 python_URL := https://www.python.org/ftp/python/3.14.11/Python-3.14.11.tar.xz
 python_SHA := 700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335
 
@@ -248,7 +251,7 @@ EMSCRIPTEN_ENV = PATH="$(OCAML_PREFIX)/bin:$(EMSDK):$(EMSDK)/upstream/emscripten
 
 OCAML_LINK_FLAGS := -sPURE_WASI=1 -sMAXIMUM_MEMORY=4GB $(WASI_WRAPPED:%=-Wl,--wrap=__wasi_%)
 
-ocaml: $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune
+ocaml: $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat
 
 $(BUILD)/ocaml/emscripten.o: posix/emscripten.c posix/linux.h
 	mkdir -p $(@D)
@@ -278,9 +281,15 @@ $(OUT)/bin/dune: $(SRC)/dune/.fetched $(BUILD)/ocaml/emscripten.o $(BUILD)/ocaml
 	  -l $(BUILD)/ocaml/emscripten.o -l $(BUILD)/ocaml/ocaml-spawn.o -- $(OCAML_LINK_FLAGS) -Wl,--wrap=spawn_unix_byte
 	cp $(BUILD)/ocaml/dune.wasm $@
 
+$(OUT)/bin/ocamlformat: $(SRC)/ocamlformat/.fetched $(BUILD)/ocaml/emscripten.o
+	cd $(SRC)/ocamlformat
+	$(EMSCRIPTEN_ENV) $(NICE) ocaml-emcc --target wasm64 build $(BUILD)/ocaml/ocamlformat.wasm --exe bin/ocamlformat/ocamlformat \
+	  -l $(BUILD)/ocaml/emscripten.o -- $(OCAML_LINK_FLAGS)
+	cp $(BUILD)/ocaml/ocamlformat.wasm $@
+
 image: $(OUT)/image.erofs
 
-$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/python3
+$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3
 	$(NICE) node vm/image.mjs $(OUT)
 
 VITE := env OUT=$(OUT) SRC=$(SRC) node_modules/.bin/vite
