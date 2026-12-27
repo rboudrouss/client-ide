@@ -3,13 +3,14 @@ import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createKernel, directBackend, fetchDistro, nodeFs, policyBackend } from 'unkernel';
+import { TRUST } from '../web/src/network/trust.js';
 
 const ALLOWED_HOSTS = new Set(['dl-cdn.alpinelinux.org']);
 const TOOLS = '/opt/wasm';
 const PATH = `${TOOLS}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 const ENVIRONMENT = { PATH, DUNE_JOBS: String(availableParallelism()), GOFLAGS: `-p=${availableParallelism()}` };
 
-export async function startVm({ out, apkCache = join(out, '../apk-cache'), mounts = {}, packages = [], ...options }) {
+export async function startVm({ out, apkCache = join(out, '../apk-cache'), mounts = {}, packages = [], certificate, ...options }) {
   mkdirSync(apkCache, { recursive: true });
   const { serveWasiPrograms } = await import(pathToFileURL(join(out, 'unkernel/node/wasi.mjs')));
   const vm = await createKernel({
@@ -36,6 +37,7 @@ export async function startVm({ out, apkCache = join(out, '../apk-cache'), mount
   };
   await check(`sed -n 's|/main$|/community|p' /etc/apk/repositories > /tmp/community && cat /tmp/community >> /etc/apk/repositories`, { user: 'root' });
   await check(`rm /usr/lib/kw/kwwasi && cp ${TOOLS}/unkernel/kwwasi /usr/lib/kw/kwwasi && echo 'export PATH=${PATH}' > /etc/profile.d/wasm.sh`, { user: 'root' });
+  if (certificate) await check(TRUST, { user: 'root', input: certificate });
   if (packages.length) await check(`sudo apk add --cache-dir /mnt/apk-cache ${packages.join(' ')}`);
   return { vm, wasi, run, check };
 }
