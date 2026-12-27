@@ -1,0 +1,216 @@
+import { Buffer } from '@jspm/core/nodelibs/buffer';
+import EventEmitter from '@jspm/core/nodelibs/events';
+import { startThread } from './thread.js';
+import { readableFrom, writableTo } from './streams.js';
+
+const PROMISIFIED = Symbol.for('nodejs.util.promisify.custom');
+const SIGNALS = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 4: 'SIGILL', 6: 'SIGABRT', 7: 'SIGBUS', 8: 'SIGFPE', 9: 'SIGKILL', 11: 'SIGSEGV', 13: 'SIGPIPE', 14: 'SIGALRM', 15: 'SIGTERM' };
+const signalName = (signal = 'SIGTERM') => SIGNALS[signal] ?? signal;
+const environment = (env) => Object.fromEntries(Object.entries(env).filter(([, value]) => value !== undefined).map(([name, value]) => [name, String(value)]));
+const asPath = (path) => (path instanceof URL || path?.protocol === 'file:' ? decodeURIComponent(path.pathname) : path);
+
+function normalize(file, args, options) {
+  if (!Array.isArray(args)) return normalize(file, [], args ?? options);
+  const { shell } = options ?? {};
+  return shell
+    ? { file: typeof shell === 'string' ? shell : '/bin/sh', args: ['-c', [file, ...args].join(' ')], options }
+    : { file: String(asPath(file)), args: args.map(String), options: options ?? {} };
+}
+
+export function createChildProcess(runtime) {
+  const { bridge, process } = runtime;
+  const guestOptions = ({ cwd, env = process.env }) => ({ cwd: asPath(cwd) ?? process.cwd(), env: environment(env) });
+
+  class ChildProcess extends EventEmitter {
+    exitCode = null;
+    signalCode = null;
+    killed = false;
+    connected = false;
+    stdin = null;
+    stdout = null;
+    stderr = null;
+    ref() {}
+    unref() {}
+
+    _attach({ stdin, stdout, stderr }, stdio) {
+      const modes = Array.isArray(stdio) ? stdio : [stdio, stdio, stdio];
+      const isPiped = (mode) => !mode || mode === 'pipe' || mode === 'overlapped';
+      if (isPiped(modes[0])) this.stdin = stdin;
+      else stdin.end();
+      for (const [name, stream, mode] of [['stdout', stdout, modes[1]], ['stderr', stderr, modes[2]]]) {
+        if (isPiped(mode)) this[name] = stream;
+        else if (mode === 'inherit' || mode === process[name]) stream.pipe(process[name], { end: false });
+        else if (mode?.write) stream.pipe(mode);
+        else stream.resume();
+      }
+      this.stdio = [this.stdin, this.stdout, this.stderr];
+    }
+
+    _ended(code, signal) {
+      Object.assign(this, { exitCode: code, signalCode: signal });
+      this.emit('exit', code, signal);
+      const open = [this.stdout, this.stderr].filter((stream) => stream && !stream.destroyed && !stream.readableEnded);
+      let left = open.length;
+      const closed = () => { if (--left <= 0) this.emit('close', code, signal); };
+      open.forEach((stream) => {
+        stream.once('close', closed);
+        if (stream.readableFlowing === null && !stream.listenerCount('readable')) stream.resume();
+      });
+      if (!left) process.nextTick(closed);
+    }
+  }
+
+  class GuestProcess extends ChildProcess {
+    #control = new MessageChannel();
+
+    constructor(file, args, options) {
+      super();
+      const input = new TransformStream();
+      const outputs = { stdout: new TransformStream(), stderr: new TransformStream() };
+      this.spawnfile = file;
+      this.spawnargs = [file, ...args];
+      this._attach({ stdin: writableTo(input.writable), stdout: readableFrom(outputs.stdout.readable), stderr: readableFrom(outputs.stderr.readable) }, options.stdio);
+      this.#control.port1.onmessage = ({ data: { type, code, signal } }) => this._ended(type === 'exit' ? code : null, type === 'exit' ? null : signalName(signal ?? 1));
+      const key = crypto.randomUUID();
+      try {
+        this.pid = bridge.callSync('spawn', [key, file, args, guestOptions(options)]);
+      } catch (error) {
+        process.nextTick(() => this.emit('error', Object.assign(error, { path: file, spawnargs: args, syscall: `spawn ${file}` })));
+        return;
+      }
+      process.nextTick(() => this.emit('spawn'));
+      this.#attach(key, input, outputs);
+      const abort = () => this.kill();
+      if (options.signal?.aborted) abort();
+      options.signal?.addEventListener('abort', abort);
+    }
+
+    async #attach(key, input, outputs) {
+      const { stdin, stdout, stderr } = await bridge.call('attach', [key, this.#control.port2], [this.#control.port2]);
+      input.readable.pipeTo(stdin).catch(() => {});
+      stdout.pipeTo(outputs.stdout.writable).catch(() => {});
+      stderr.pipeTo(outputs.stderr.writable).catch(() => {});
+    }
+
+    kill(signal) {
+      if (this.exitCode !== null || this.signalCode !== null || this.pid === undefined) return false;
+      this.killed = true;
+      this.#control.port1.postMessage(signalName(signal));
+      return true;
+    }
+  }
+
+  class NodeProcess extends ChildProcess {
+    #thread;
+
+    constructor(script, args, options) {
+      super();
+      this.connected = true;
+      this.pid = 100_000 + Math.floor(Math.random() * 100_000);
+      this.spawnfile = process.execPath;
+      this.spawnargs = [process.execPath, script, ...args];
+      this.#thread = startThread(runtime, {
+        script, args, env: environment(options.env ?? process.env), cwd: asPath(options.cwd) ?? process.cwd(), pid: this.pid, isProcess: true,
+      }, {
+        message: (message) => this.emit('message', message),
+        error: (error) => console.error(error),
+        exit: (code, signal) => { this.connected = false; this._ended(code, signal); },
+      });
+      this._attach(this.#thread, options.stdio ?? (options.silent ? 'pipe' : 'inherit'));
+      process.nextTick(() => this.emit('spawn'));
+    }
+
+    send(message, ...rest) {
+      const callback = rest.at(-1);
+      this.#thread.postMessage(message);
+      if (typeof callback === 'function') process.nextTick(callback, null);
+      return true;
+    }
+
+    disconnect() {
+      this.connected = false;
+      this.emit('disconnect');
+    }
+
+    kill(signal) {
+      if (this.exitCode !== null || this.signalCode !== null) return false;
+      this.killed = true;
+      this.#thread.terminate(null, signalName(signal));
+      return true;
+    }
+  }
+
+  const spawn = (command, commandArgs, commandOptions) => {
+    const { file, args, options } = normalize(command, commandArgs, commandOptions);
+    if (file !== process.execPath) return new GuestProcess(file, args, options);
+    const script = args.findIndex((arg) => !arg.startsWith('-'));
+    return new NodeProcess(args[script], args.slice(script + 1), { stdio: 'pipe', ...options });
+  };
+
+  const fork = (script, args, options) => (Array.isArray(args)
+    ? new NodeProcess(asPath(script), args, options ?? {})
+    : new NodeProcess(asPath(script), [], args ?? {}));
+
+  const failed = (command, { code, signal, stdout, stderr }) => Object.assign(new Error(`Command failed: ${command}\n${stderr}`), { code, signal, killed: false, cmd: command, stdout, stderr });
+  const outputs = (chunks, encoding = 'utf8') => {
+    const bytes = Buffer.concat(chunks);
+    return encoding === 'buffer' || encoding === null ? bytes : bytes.toString(encoding);
+  };
+
+  const execFile = (file, ...rest) => {
+    const callback = typeof rest.at(-1) === 'function' ? rest.pop() : undefined;
+    const [args, options] = Array.isArray(rest[0]) ? [rest[0], rest[1] ?? {}] : [[], rest[0] ?? {}];
+    const child = spawn(file, args, { ...options, stdio: 'pipe' });
+    const [stdout, stderr] = [[], []];
+    child.stdout.on('data', (chunk) => stdout.push(chunk));
+    child.stderr.on('data', (chunk) => stderr.push(chunk));
+    const timer = options.timeout && setTimeout(() => child.kill(options.killSignal), options.timeout);
+    let done = false;
+    const finish = (error, code, signal) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const result = { code, signal, stdout: outputs(stdout, options.encoding), stderr: outputs(stderr, options.encoding) };
+      callback?.(error ?? (code === 0 ? null : failed([file, ...args].join(' '), result)), result.stdout, result.stderr);
+    };
+    child.on('error', (error) => finish(error));
+    child.on('close', (code, signal) => finish(null, code, signal));
+    return child;
+  };
+
+  const exec = (command, options, callback) => (typeof options === 'function'
+    ? exec(command, {}, options)
+    : execFile(command, [], { shell: true, ...options }, callback));
+
+  const promised = (run) => (...args) => {
+    let child;
+    const promise = new Promise((resolve, reject) => {
+      child = run(...args, (error, stdout, stderr) => (error ? reject(Object.assign(error, { stdout, stderr })) : resolve({ stdout, stderr })));
+    });
+    return Object.assign(promise, { child });
+  };
+  exec[PROMISIFIED] = promised(exec);
+  execFile[PROMISIFIED] = promised(execFile);
+
+  const spawnSync = (command, commandArgs, commandOptions) => {
+    const { file, args, options } = normalize(command, commandArgs, commandOptions);
+    const input = typeof options.input === 'string' ? options.input : options.input && new Uint8Array(options.input);
+    try {
+      const { exitCode, signal, stdout, stderr } = bridge.callSync('exec', [file, args, { ...guestOptions(options), input }]);
+      const [out, errors] = [stdout, stderr].map((bytes) => outputs([bytes], options.encoding ?? 'buffer'));
+      return { pid: 0, status: exitCode, signal: signal ? signalName(signal) : null, stdout: out, stderr: errors, output: [null, out, errors] };
+    } catch (error) {
+      return { pid: 0, status: null, signal: null, stdout: null, stderr: null, output: null, error: Object.assign(error, { syscall: `spawnSync ${file}`, path: file, spawnargs: args }) };
+    }
+  };
+
+  const execFileSync = (file, ...rest) => {
+    const { error, status, signal, stdout, stderr } = spawnSync(file, ...rest);
+    if (error) throw error;
+    if (status !== 0) throw Object.assign(new Error(`Command failed: ${file}\n${stderr}`), { status, signal, stdout, stderr });
+    return stdout;
+  };
+  const execSync = (command, options) => execFileSync(command, [], { shell: true, ...options });
+
+  return { ChildProcess, exec, execFile, execFileSync, execSync, fork, spawn, spawnSync };
+}

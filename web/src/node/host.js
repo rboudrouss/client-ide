@@ -1,0 +1,90 @@
+import { answerFromBrowser } from '../network/fetch.js';
+import { writeSharedAnswer } from './shared-answer.js';
+
+const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
+const describe = ({ message, code, syscall, path }) => ({ message, code, syscall, path });
+
+export class NodeHost {
+  #machine;
+  #files;
+  #watched = new Map();
+  #children = new Map();
+
+  constructor(machine, files) {
+    this.#machine = machine;
+    this.#files = files;
+  }
+
+  openPort() {
+    const { port1, port2 } = new MessageChannel();
+    this.#serve(port1);
+    return port2;
+  }
+
+  #serve(port) {
+    port.onmessage = async ({ data: { adopted, id, shared, method, args } }) => {
+      if (adopted) return this.#serve(adopted);
+      const answer = {};
+      let transfer = [];
+      try {
+        const { result, streams = [] } = await this.#answer(method, args);
+        answer.result = result;
+        transfer = streams;
+      } catch (error) {
+        answer.error = describe(error);
+      }
+      return shared ? writeSharedAnswer(shared, answer) : port.postMessage({ id, ...answer }, transfer);
+    };
+  }
+
+  async #answer(method, args) {
+    return this[`$${method}`] ? this[`$${method}`](...args) : { result: await this.#files[method](...args) };
+  }
+
+  async $watch(id, path, port) {
+    this.#watched.set(id, await this.#files.watch(path, (event) => port.postMessage(event)));
+    return {};
+  }
+
+  async $unwatch(id) {
+    this.#watched.get(id)?.();
+    this.#watched.delete(id);
+    return {};
+  }
+
+  async $exec(file, args, options) {
+    const vm = await this.#machine;
+    return { result: await vm.exec(file, args, { ...options, encoding: 'buffer' }) };
+  }
+
+  async $spawn(key, file, args, options) {
+    const vm = await this.#machine;
+    const child = await vm.spawn(file, args, { ...options, pty: false });
+    this.#children.set(key, child);
+    return { result: child.pid };
+  }
+
+  async $attach(key, port) {
+    const child = this.#children.get(key);
+    this.#children.delete(key);
+    port.onmessage = ({ data: signal }) => child.kill(signal);
+    child.ended.then(({ type, code, signal }) => port.postMessage({ type, code, signal }));
+    const { stdin, stdout, stderr } = child;
+    return { result: { stdin, stdout, stderr }, streams: [stdin, stdout, stderr] };
+  }
+
+  async $connect(port) {
+    const vm = await this.#machine;
+    const { readable, writable } = await vm.connect(port);
+    return { result: { readable, writable }, streams: [readable, writable] };
+  }
+
+  async $fetch(url, { method, headers, body }) {
+    const request = { method, headers: new Headers(headers), body: body?.length ? body : undefined };
+    const response = LOOPBACK.test(new URL(url).hostname)
+      ? await (await this.#machine).fetch(url, request)
+      : await answerFromBrowser({ url, ...request });
+    const { status, statusText, body: content } = response;
+    return { result: { status, statusText, headers: [...response.headers], body: content }, streams: content ? [content] : [] };
+  }
+}
