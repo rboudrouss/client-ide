@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go image site dev preview test bench bench-browser
+.PHONY: all unkernel llvm ocaml python go image site dev preview test bench bench-browser bench-download
 
 all: unkernel llvm ocaml python go image site
 
@@ -332,8 +332,17 @@ $(OUT)/bin/gopls: $(SRC)/go/.ported $(wildcard deps/gopls/*)
 
 image: $(OUT)/image.erofs
 
-$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
-	$(NICE) node vm/image.mjs $(OUT)
+EROFS_TOOLS := $(UNKERNEL)/vendor/toolchain/erofs-utils/bin
+
+$(EROFS_TOOLS)/mkfs.erofs: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
+	PATH="$(SRC)/zig:$$PATH" $(NICE) $(UNKERNEL)/guest/tools/erofs-utils.sh
+	touch $@
+
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
+	$(NICE) node vm/image.mjs $(OUT) $@
+
+$(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
+	$(NICE) node vm/pack.mjs $(OUT) $(UNKERNEL) $< $@
 
 VITE := env OUT=$(OUT) SRC=$(SRC) node_modules/.bin/vite
 
@@ -365,3 +374,6 @@ bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 
 bench-browser: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 	node bench/browser.mjs $(OUT) $(SRC)
+
+bench-download: all
+	OUT=$(OUT) SRC=$(SRC) node bench/download.mjs $(OUT)

@@ -1,13 +1,14 @@
+import { basename, dirname } from 'node:path';
 import { nodeFs } from 'unkernel';
 import { startVm } from './vm.mjs';
 
-const [out] = process.argv.slice(2);
+const [out, tar] = process.argv.slice(2);
 const PACKAGES = ['bash', 'clang22', 'lld22', 'dune', 'g++', 'git', 'make', 'musl-dev', 'ocaml', 'python3', 'python3-pyc'];
 const NEVER_TRIMMED = '2100-01-01';
 const EXCLUDED = ['dev', 'mnt', 'proc', 'run', 'sys', 'tmp', 'var/cache/apk'];
 
-const { vm, check } = await startVm({ out, packages: [...PACKAGES, 'erofs-utils'], memoryMiB: 4096 });
-await vm.mount('/mnt/out', nodeFs(out));
+const { vm, check } = await startVm({ out, packages: [...PACKAGES, 'tar'], memoryMiB: 4096 });
+await vm.mount('/mnt/out', nodeFs(dirname(tar)));
 await check(`
   set -e
   go telemetry off
@@ -27,7 +28,7 @@ await check(`
   mkdir -p /tmp/root/opt/wasm
   cp -a /opt/wasm/bin /opt/wasm/lib /opt/wasm/go /tmp/root/opt/wasm
   install -D /opt/wasm/unkernel/kwwasi /tmp/root/opt/wasm/unkernel/kwwasi
-  mkfs.erofs -L kwroot -b 4096 ${EXCLUDED.map((path) => `--exclude-regex='^${path}/.*'`).join(' ')} /mnt/out/image.erofs /tmp/root
+  tar -C /tmp/root -cf /mnt/out/${basename(tar)} --sort=name --numeric-owner ${EXCLUDED.map((path) => `--exclude='./${path}/*'`).join(' ')} .
 `, { user: 'root' });
 await vm.stop();
 process.exit(0);
