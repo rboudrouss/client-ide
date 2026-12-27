@@ -34,6 +34,7 @@ make dev     # the same from the sources, reloaded at each change
 make test    # compare what the programs produce with what the emulated ones do, and drive the IDE in Chromium
 make bench   # compile the same files with both clangs in the guest
 make bench-browser   # the same in headless Chromium, after make test or make bench
+make bench-download  # what the page downloads, for each language
 ```
 
 An untracked `config.mk` may set the variables at the top of the `Makefile` (`BUILD`, `JOBS`, `EXTRA_PATH`…).
@@ -113,22 +114,25 @@ What is missing:
 
 The image comes with the standard library compiled, and with gopls's analysis of it: 160 MB, without which a first build takes minutes.
 
-`deps/go/patches/0002-hash-of-a-nil-interface-on-wasm.patch` fixes a crash that upstream's `wasip1` has too, when a nil interface is looked up in a map of more than about 900 entries.
+`deps/go/patches/0002-hash-of-a-nil-interface-on-wasm.patch` fixes a crash when a nil interface is looked up in a map of more than about 900 entries. It is upstream's [#83042](https://github.com/golang/go/issues/83042), fixed after Go 1.27.5.
 
 ## Download size
 
-Not worked on yet. What Chromium downloads in all, measured on 2026-12-26 with the files served as they are:
+The guest's image is an erofs file system compressed with zstd, which the guest's kernel reads by itself: 365 MB instead of 1450. `vm/pack.mjs` starts it once uncompressed, records the files that each language reads, and puts them side by side, so that the page fetches few and large parts. The browser keeps them.
 
-| | MB |
-| --- | --- |
-| Opening the page | 22 |
-| and a first `make` in C | 182 |
-| and a C file, which starts clangd | 223 |
-| and a first `dune build` | 271 |
-| and an OCaml file, which starts ocamllsp | 285 |
+`make bench-download`, from this machine to itself (Chromium 156, 2026-12-27):
 
-Go alone takes about 200 MB for a first `go build`, then 60 for gopls. A reload downloads it again. Ideas, for later:
+| | First visit | Next visit |
+| --- | --- | --- |
+| Opening the page | 15.9 MB | 1.1 MB |
+| A first `make` in C | 35.1 MB | 2.1 MB |
+| A C file, which starts clangd | 9.4 MB | 0 |
+| A first `python` | 8.4 MB | 0 |
+| A Python file, which starts basedpyright | 3.2 MB | 0 |
+| A first `dune build` | 4.2 MB | 0 |
+| An OCaml file, which starts ocamllsp | 4.2 MB | 0 |
+| A first `go run` | 21.2 MB | 0 |
+| A Go file, which starts gopls | 12.6 MB | 0 |
+| All of it | 114 MB | 3 MB |
 
-- compress: with zstd, clang and lld go from 141 to 28 MB, clangd from 45 to 8, ocamllsp from 12 to 2, the whole image from 975 to 320 (before Go, which adds 420 MB);
-- keep the parts of the image already read in the browser;
-- split the image by language, fetched when it is needed.
+It was 564 MB with the image as it is.
