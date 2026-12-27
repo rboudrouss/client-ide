@@ -7,11 +7,12 @@ export const ISOLATION = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-O
 
 export function serveFile(root, path, request, response) {
   const file = join(root, normalize(join('/', path)));
-  const headers = { ...ISOLATION, 'Accept-Ranges': 'bytes', 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' };
+  const headers = { ...ISOLATION, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' };
   const stats = statSync(file, { throwIfNoEntry: false });
   if (!stats?.isFile()) return response.writeHead(404, headers).end();
   headers['Last-Modified'] = stats.mtime.toUTCString();
   headers.ETag = `"${stats.size}-${stats.mtimeMs}"`;
+  if (request.headers['if-none-match'] === headers.ETag) return response.writeHead(304, headers).end();
   const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
   const start = range ? Number(range[1]) : 0;
   const end = Math.min(range?.[2] ? Number(range[2]) : Infinity, stats.size - 1);
