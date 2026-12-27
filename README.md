@@ -4,17 +4,26 @@ An IDE that runs any language entirely in the browser: a Linux in WebAssembly ([
 
 Such a build is a WASI program. The guest runs it like any other process, on its own files and pipes, but on the engine of the host instead of the emulated CPU.
 
-Early prototype: VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. A language server starts when a file of its language is opened: clangd for C and C++, ocamllsp for OCaml. The native programs so far are clang, lld, clangd, the OCaml 4.14 compilers and ocamllsp. They come first in `PATH`, so that `make` or `dune build` use them without knowing, and produce the same files as Alpine's.
+Early prototype: VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. A language server starts when a file of its language is opened: clangd for C and C++, ocamllsp for OCaml, gopls for Go, and basedpyright, which runs in the page itself, for Python. The native programs come first in `PATH`, so that `make` or a script use them without knowing. So far:
+
+| Language | Programs |
+| --- | --- |
+| C, C++ | clang, lld, clangd (LLVM 22) |
+| OCaml | the 4.14 compilers, dune, ocamlformat, ocamllsp |
+| Python | CPython 3.14 with its standard library |
+| Go | the whole toolchain 1.26, gopls, and the programs it compiles |
+
+The compilers produce the same files as Alpine's.
 
 ## Usage
 
-Needs Node 26+, pnpm, cmake and ninja, and for the OCaml tools [emsdk](https://github.com/emscripten-core/emsdk) in `~/tools/emsdk` and an opam switch:
+Needs Node 26+, pnpm, cmake, ninja and rsync, and for the OCaml tools [emsdk](https://github.com/emscripten-core/emsdk) in `~/tools/emsdk` and an opam switch:
 
 ```sh
 opam switch create client-ide --no-switch ocaml-base-compiler.4.14.4
 opam pin add --switch=client-ide c_of_ocaml.0.2.0 git+https://github.com/rboudrouss/C_of_ocaml.git
 opam pin add --switch=client-ide ocaml-emcc git+https://github.com/rboudrouss/ocaml-emcc.git
-OPAMKEEPBUILDDIR=1 opam install --switch=client-ide --deps-only ocaml-lsp-server.1.21.0-4.14
+OPAMKEEPBUILDDIR=1 opam install --switch=client-ide --deps-only ocaml-lsp-server.1.21.0-4.14 ocamlformat.0.30.0
 ```
 
 ```sh
@@ -62,7 +71,8 @@ Whole builds on the same machine, compiling and linking:
 | `cc -O2 hello.c` | 0.80 | 0.15 |
 | `make -j4` of Lua | 374 | 9.3 |
 | `ocamlopt -c -S` of `camlinternalFormat` and `hashtbl`, from OCaml's standard library | 14.5 | 2.8 |
-| `dune build` of `tests/ocaml/project` (dune itself is emulated) | 3.9 | 1.9 |
+| `dune build` of `tests/ocaml/project` | 3.9 | 1.9 |
+| The same when nothing has changed | 0.25 | 0.11 |
 
 clangd, asked the same questions one after the other (`tests/clangd.mjs`):
 
@@ -74,13 +84,36 @@ clangd, asked the same questions one after the other (`tests/clangd.mjs`):
 | The same after an edit | 3.82 | 0.46 |
 | Completion there, after an edit | 2.30 | 0.10 |
 
-clangd is the only program built with threads (WASI's `wasi-threads`), which need a cross-origin isolated page. It comes without the checks of clang-tidy.
+clangd and Python are built with threads (WASI's `wasi-threads`), which need a cross-origin isolated page. It comes without the checks of clang-tidy.
 
 ## OCaml
 
 Alpine ships its compilers for arm64 as portable bytecode too. [c_of_ocaml](https://github.com/rboudrouss/C_of_ocaml) turns that bytecode into C, and emscripten the C into WebAssembly with a 64-bit memory, as the compiler of a 64-bit machine needs 63-bit integers.
 
 ocamllsp is built from its sources in the same way, with libev replaced by `Unix.select` and its work threads by plain calls. It starts `dune ocaml-merlin` for the settings of the project, so a project has to be built once in a session, and it shows the errors of a `dune build --watch` running in a terminal. Its first diagnostics take 0.9 s with the start, a completion 0.04 s.
+
+dune and ocamlformat are built like ocamllsp. dune runs its commands, watches files and answers over RPC in a single thread. On a project that small, all the gain of a whole build comes from the compilers.
+
+## Python
+
+CPython is built with wasi-sdk and its threads, for the platform it would have on Alpine, so that it reads the `.pyc` files and the modules of Alpine's package. `subprocess`, `threading`, `socket`, `select`, `signal`, `sqlite3`, `pty` and the compression modules work. What is missing: `os.fork` and all that needs it (`multiprocessing`, `preexec_fn`), `mmap`, `ctypes`, `curses`, `readline`, `ssl`, and packages with extensions in C. `/usr/bin/python3` is still Alpine's, for those.
+
+It starts in 0.13 s against 0.3 emulated, and computes 7 to 11 times faster.
+
+## Go
+
+Go compiles itself to WebAssembly, but only for JavaScript or bare WASI, without processes or sockets. `deps/go` adds a target, `linux/wasm`: its system calls are those of the guest's kernel, so files, processes, signals and network work as on any Linux. The toolchain and gopls are built for it, and it is also the default target of `go build` in the guest: the programs of the user run natively too, up to 6 times slower than on the host's CPU and 1.6 to 8 times faster than emulated. `GOARCH=arm64 go build` makes an ordinary Linux program.
+
+What is missing:
+
+- goroutines all run on one thread;
+- cgo, and writable shared `mmap`;
+- `golang.org/x/sys/unix`, whose published versions do not know this target. `deps/go/x-sys.sh` adds it to a vendored copy;
+- in the browser, the network to download modules: vendor them.
+
+The image comes with the standard library compiled, and with gopls's analysis of it: 160 MB, without which a first build takes minutes.
+
+`deps/go/patches/0002-hash-of-a-nil-interface-on-wasm.patch` fixes a crash that upstream's `wasip1` has too, when a nil interface is looked up in a map of more than about 900 entries.
 
 ## Download size
 
@@ -94,8 +127,8 @@ Not worked on yet. What Chromium downloads in all, measured on 2026-12-26 with t
 | and a first `dune build` | 271 |
 | and an OCaml file, which starts ocamllsp | 285 |
 
-A reload downloads it again. Ideas, for later:
+Go alone takes about 200 MB for a first `go build`, then 60 for gopls. A reload downloads it again. Ideas, for later:
 
-- compress: with zstd, clang and lld go from 141 to 28 MB, clangd from 45 to 8, ocamllsp from 12 to 2, the whole image from 975 to 320;
+- compress: with zstd, clang and lld go from 141 to 28 MB, clangd from 45 to 8, ocamllsp from 12 to 2, the whole image from 975 to 320 (before Go, which adds 420 MB);
 - keep the parts of the image already read in the browser;
 - split the image by language, fetched when it is needed.
