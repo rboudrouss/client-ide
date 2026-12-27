@@ -21,6 +21,7 @@ hello: hello.c
 `,
   'dune-project': '(lang dune 3.0)\n',
   dune: '(executable\n (name hello))\n',
+  '.ocamlformat': 'profile = default\n',
   'hello.ml': 'let () = print_endline "Hello from OCaml"\n',
   'hello.py': 'print("Hello from Python")\n',
 };
