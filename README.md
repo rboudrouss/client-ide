@@ -118,21 +118,21 @@ The image comes with the standard library compiled, and with gopls's analysis of
 
 ## Download size
 
-The guest's image is an erofs file system compressed with zstd, which the guest's kernel reads by itself: 365 MB instead of 1450. `vm/pack.mjs` starts it once uncompressed, records the files that each language reads, and puts them side by side, so that the page fetches few and large parts. The browser keeps them.
+The guest's image is an erofs file system compressed with zstd, which the guest's kernel reads by itself: 355 MB instead of 1400. `vm/pack.mjs` starts it once uncompressed, records the files that each language reads, and puts them side by side, so that the page fetches few and large parts. The browser keeps them.
 
 `make bench-download`, from this machine to itself (Chromium 156, 2026-12-27):
 
 | | First visit | Next visit |
 | --- | --- | --- |
-| Opening the page | 15.9 MB | 1.1 MB |
-| A first `make` in C | 35.1 MB | 2.1 MB |
-| A C file, which starts clangd | 9.4 MB | 0 |
-| A first `python` | 8.4 MB | 0 |
+| Opening the page | 14.8 MB | 0 |
+| A first `make` in C | 23.6 MB | 0 |
+| A C file, which starts clangd | 12.6 MB | 0 |
+| A first `python` | 4.2 MB | 0 |
 | A Python file, which starts basedpyright | 3.2 MB | 0 |
-| A first `dune build` | 4.2 MB | 0 |
-| An OCaml file, which starts ocamllsp | 4.2 MB | 0 |
-| A first `go run` | 21.2 MB | 0 |
-| A Go file, which starts gopls | 12.6 MB | 0 |
-| All of it | 114 MB | 3 MB |
+| A first `dune build` | 8.4 MB | 0 |
+| An OCaml file, which starts ocamllsp | 0 | 0 |
+| A first `go run` | 25.4 MB | 0 |
+| A Go file, which starts gopls | 14.9 MB | 0 |
+| All of it | 107 MB | 0 |
 
 It was 564 MB with the image as it is.
