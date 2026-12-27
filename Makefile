@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go image site dev preview test bench bench-browser bench-download
+.PHONY: all unkernel llvm ocaml python go image site dev preview test bench bench-browser bench-download container deploy
 
 all: unkernel llvm ocaml python go image site
 
@@ -380,3 +380,15 @@ bench-browser: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
 
 bench-download: all
 	OUT=$(OUT) SRC=$(SRC) node bench/download.mjs $(OUT)
+
+CONTAINER ?= localhost:5000/client-ide
+COOLIFY_APP ?=
+TAG = $(shell git rev-parse --short HEAD)
+
+container: image site
+	docker build --build-context out=$(OUT) -t $(CONTAINER):$(TAG) deploy
+
+deploy: container
+	docker push $(CONTAINER):$(TAG)
+	coolify app update $(COOLIFY_APP) --docker-tag $(TAG)
+	coolify deploy uuid $(COOLIFY_APP)

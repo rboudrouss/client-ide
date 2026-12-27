@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import { preview } from 'vite';
 
 const [screenshots] = process.argv.slice(2);
-const server = await preview({ configFile: join(import.meta.dirname, '../web/vite.config.mjs'), preview: { port: 0 } });
+const server = process.env.SITE ? undefined : await preview({ configFile: join(import.meta.dirname, '../web/vite.config.mjs'), preview: { port: 0 } });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 page.on('pageerror', (error) => console.error('page error:', error.message));
@@ -31,7 +31,7 @@ const run = async (command, marker) => {
   if (stdout !== '[0]\n') throw new Error(`${command}: ${stdout}`);
 };
 
-await page.goto(server.resolvedUrls.local[0]);
+await page.goto(process.env.SITE ?? server.resolvedUrls.local[0]);
 await test('the workbench opens the project', () => page.getByRole('treeitem', { name: 'hello.c' }).waitFor({ timeout: 60_000 }));
 await test('the guest starts', () => page.waitForFunction(() => window.vm, undefined, { timeout: 60_000 }));
 await test('make in the terminal', () => run('make && ./hello | grep "Hello from C"', 'make'));
@@ -135,5 +135,5 @@ await test('gopls completes', async () => {
 });
 
 await browser.close();
-await server.close();
+await server?.close();
 process.exit(failures ? 1 : 0);

@@ -4,7 +4,7 @@ An IDE that runs any language entirely in the browser: a Linux in WebAssembly ([
 
 Such a build is a WASI program. The guest runs it like any other process, on its own files and pipes, but on the engine of the host instead of the emulated CPU.
 
-Early prototype: VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. A language server starts when a file of its language is opened: clangd for C and C++, ocamllsp for OCaml, gopls for Go, and basedpyright, which runs in the page itself, for Python. The native programs come first in `PATH`, so that `make` or a script use them without knowing. So far:
+Early prototype, at [ide.rboud.com](https://ide.rboud.com): VS Code's workbench ([monaco-vscode-api](https://github.com/CodinGame/monaco-vscode-api)) on a project shared with the guest, whose shells are the terminals. A language server starts when a file of its language is opened: clangd for C and C++, ocamllsp for OCaml, gopls for Go, and basedpyright, which runs in the page itself, for Python. The native programs come first in `PATH`, so that `make` or a script use them without knowing. So far:
 
 | Language | Programs |
 | --- | --- |
@@ -35,9 +35,14 @@ make test    # compare what the programs produce with what the emulated ones do,
 make bench   # compile the same files with both clangs in the guest
 make bench-browser   # the same in headless Chromium, after make test or make bench
 make bench-download  # what the page downloads, for each language
+make container       # an image that serves the IDE on port 8080
+make deploy          # push it to CONTAINER and deploy the Coolify application COOLIFY_APP
+SITE=https://ide.rboud.com/ node tests/ide.mjs   # drive a deployed IDE in Chromium
 ```
 
-An untracked `config.mk` may set the variables at the top of the `Makefile` (`BUILD`, `JOBS`, `EXTRA_PATH`…).
+An untracked `config.mk` may set the variables at the top of the `Makefile` (`BUILD`, `JOBS`, `EXTRA_PATH`, `COOLIFY_APP`…).
+
+The server only sends static files (`deploy/`): everything runs in the browser.
 
 ## Layout
 
