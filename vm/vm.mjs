@@ -7,7 +7,7 @@ import { createKernel, directBackend, fetchDistro, nodeFs, policyBackend } from 
 const ALLOWED_HOSTS = new Set(['dl-cdn.alpinelinux.org']);
 const TOOLS = '/opt/wasm';
 const PATH = `${TOOLS}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
-const DUNE_JOBS = String(availableParallelism());
+const ENVIRONMENT = { PATH, DUNE_JOBS: String(availableParallelism()), GOFLAGS: `-p=${availableParallelism()}` };
 
 export async function startVm({ out, apkCache = join(out, '../apk-cache'), mounts = {}, packages = [], ...options }) {
   mkdirSync(apkCache, { recursive: true });
@@ -26,7 +26,7 @@ export async function startVm({ out, apkCache = join(out, '../apk-cache'), mount
 
   const run = async (command, { env, ...spawnOptions } = {}) => {
     const start = performance.now();
-    const result = await vm.exec('sh', ['-c', command], { ...spawnOptions, env: { PATH, DUNE_JOBS, ...env } });
+    const result = await vm.exec('sh', ['-c', command], { ...spawnOptions, env: { ...ENVIRONMENT, ...env } });
     return { ...result, ms: performance.now() - start };
   };
   const check = async (command, spawnOptions) => {

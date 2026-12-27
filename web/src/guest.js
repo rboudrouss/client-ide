@@ -5,6 +5,7 @@ export const PROJECT = '/home/user/project';
 export const ENVIRONMENT = {
   PATH: '/opt/wasm/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
   DUNE_JOBS: String(navigator.hardwareConcurrency),
+  GOFLAGS: `-p=${navigator.hardwareConcurrency}`,
 };
 
 export async function startGuest(project) {
