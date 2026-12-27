@@ -1,0 +1,3163 @@
+--- a/src/cmd/internal/obj/wasm/wasmobj.go
++++ b/src/cmd/internal/obj/wasm/wasmobj.go
+@@ -1011,7 +1011,9 @@
+ var notUsePC_B = map[string]bool{
+ 	"_rt0_wasm_js":            true,
+ 	"_rt0_wasm_wasip1":        true,
++	"_rt0_wasm_linux":         true,
+ 	"_rt0_wasm_wasip1_lib":    true,
++	"_rt0_wasm_linux_lib":     true,
+ 	"wasm_export_run":         true,
+ 	"wasm_export_resume":      true,
+ 	"wasm_export_getsp":       true,
+@@ -1068,7 +1070,7 @@
+ 	// Function starts with declaration of locals: numbers and types.
+ 	// Some functions use a special calling convention.
+ 	switch s.Name {
+-	case "_rt0_wasm_js", "_rt0_wasm_wasip1", "_rt0_wasm_wasip1_lib",
++	case "_rt0_wasm_js", "_rt0_wasm_wasip1", "_rt0_wasm_wasip1_lib", "_rt0_wasm_linux", "_rt0_wasm_linux_lib",
+ 		"wasm_export_run", "wasm_export_resume", "wasm_export_getsp",
+ 		"wasm_pc_f_loop", "runtime.wasmDiv", "runtime.wasmTruncS", "runtime.wasmTruncU", "memeqbody":
+ 		varDecls = []*varDecl{}
+--- a/src/cmd/link/internal/ld/main.go
++++ b/src/cmd/link/internal/ld/main.go
+@@ -239,7 +239,11 @@
+ 		}
+ 	}
+ 	if ctxt.HeadType == objabi.Hunknown {
+-		ctxt.HeadType.Set(buildcfg.GOOS)
++		if buildcfg.GOOS == "linux" && ctxt.Arch.Family == sys.Wasm {
++			ctxt.HeadType = objabi.Hwasip1
++		} else {
++			ctxt.HeadType.Set(buildcfg.GOOS)
++		}
+ 	}
+ 
+ 	if !*flagAslr && ctxt.BuildMode != BuildModeCShared {
+--- a/src/cmd/link/internal/ld/outbuf_linux.go
++++ b/src/cmd/link/internal/ld/outbuf_linux.go
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
++//go:build !wasm
++
+ package ld
+ 
+ import "syscall"
+--- a/src/cmd/link/internal/ld/outbuf_mmap.go
++++ b/src/cmd/link/internal/ld/outbuf_mmap.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix && !(linux && wasm)
+ 
+ package ld
+ 
+--- a/src/cmd/link/internal/ld/outbuf_nofallocate.go
++++ b/src/cmd/link/internal/ld/outbuf_nofallocate.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !darwin && !freebsd && !linux && !(netbsd && go1.25)
++//go:build !darwin && !freebsd && !linux && !(netbsd && go1.25) || (linux && wasm)
+ 
+ package ld
+ 
+--- a/src/cmd/link/internal/ld/outbuf_nommap.go
++++ b/src/cmd/link/internal/ld/outbuf_nommap.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !unix && !windows
++//go:build !unix && !windows || (linux && wasm)
+ 
+ package ld
+ 
+--- a/src/cmd/link/internal/wasm/asm.go
++++ b/src/cmd/link/internal/wasm/asm.go
+@@ -68,7 +68,9 @@
+ var wasmFuncTypes = map[string]*wasmFuncType{
+ 	"_rt0_wasm_js":            {Params: []byte{}},                                         //
+ 	"_rt0_wasm_wasip1":        {Params: []byte{}},                                         //
++	"_rt0_wasm_linux":         {Params: []byte{}},                                         //
+ 	"_rt0_wasm_wasip1_lib":    {Params: []byte{}},                                         //
++	"_rt0_wasm_linux_lib":     {Params: []byte{}},                                         //
+ 	"wasm_export__start":      {},                                                         //
+ 	"wasm_export_run":         {Params: []byte{I32, I32}},                                 // argc, argv
+ 	"wasm_export_resume":      {Params: []byte{}},                                         //
+@@ -417,15 +419,15 @@
+ 	sizeOffset := writeSecHeader(ctxt, sectionExport)
+ 
+ 	switch buildcfg.GOOS {
+-	case "wasip1":
++	case "wasip1", "linux":
+ 		writeUleb128(ctxt.Out, uint64(2+len(ldr.WasmExports))) // number of exports
+ 		var entry, entryExpName string
+ 		switch ctxt.BuildMode {
+ 		case ld.BuildModeExe:
+-			entry = "_rt0_wasm_wasip1"
++			entry = "_rt0_wasm_" + buildcfg.GOOS
+ 			entryExpName = "_start"
+ 		case ld.BuildModeCShared:
+-			entry = "_rt0_wasm_wasip1_lib"
++			entry = "_rt0_wasm_" + buildcfg.GOOS + "_lib"
+ 			entryExpName = "_initialize"
+ 		}
+ 		s := ldr.Lookup(entry, 0)
+--- a/src/crypto/x509/root_wasm.go
++++ b/src/crypto/x509/root_wasm.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm
++//go:build wasm && !linux
+ 
+ package x509
+ 
+--- a/src/internal/platform/zosarch.go
++++ b/src/internal/platform/zosarch.go
+@@ -39,6 +39,7 @@
+ 	{"linux", "riscv64"},
+ 	{"linux", "s390x"},
+ 	{"linux", "sparc64"},
++	{"linux", "wasm"},
+ 	{"netbsd", "386"},
+ 	{"netbsd", "amd64"},
+ 	{"netbsd", "arm"},
+@@ -92,6 +93,7 @@
+ 	{"linux", "riscv64"}:   {CgoSupported: true},
+ 	{"linux", "s390x"}:     {CgoSupported: true},
+ 	{"linux", "sparc64"}:   {CgoSupported: true, Broken: true},
++	{"linux", "wasm"}:     {},
+ 	{"netbsd", "386"}:      {CgoSupported: true},
+ 	{"netbsd", "amd64"}:    {CgoSupported: true},
+ 	{"netbsd", "arm"}:      {CgoSupported: true},
+--- a/src/internal/poll/fd_unix.go
++++ b/src/internal/poll/fd_unix.go
+@@ -45,6 +45,10 @@
+ 
+ 	// Whether this is a file rather than a network socket.
+ 	isFile bool
++
++	// Whether a read may wait though the file is polled: one that the
++	// program inherited, whose O_NONBLOCK others would see.
++	Waits bool
+ }
+ 
+ // Init initializes the FD. The Sysfd field should already be set.
+@@ -158,7 +162,7 @@
+ 		p = p[:maxRW]
+ 	}
+ 	for {
+-		n, err := ignoringEINTRIO(syscall.Read, fd.Sysfd, p)
++		n, err := fd.read(p)
+ 		if err != nil {
+ 			n = 0
+ 			if err == syscall.EAGAIN && fd.pd.pollable() {
+--- a/src/internal/poll/read_linux_wasm.go
++++ b/src/internal/poll/read_linux_wasm.go
+@@ -0,0 +1,29 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package poll
++
++import (
++	"syscall"
++	"unsafe"
++)
++
++func (fd *FD) read(p []byte) (int, error) {
++	if fd.Waits && fd.pd.pollable() && !readable(fd.Sysfd) {
++		return -1, syscall.EAGAIN
++	}
++	return ignoringEINTRIO(syscall.Read, fd.Sysfd, p)
++}
++
++func readable(fd int) bool {
++	const pollIn = 1
++	request := struct {
++		fd      int32
++		events  int16
++		revents int16
++	}{fd: int32(fd), events: pollIn}
++	var now syscall.Timespec
++	n, _, _ := syscall.Syscall6(syscall.SYS_PPOLL, uintptr(unsafe.Pointer(&request)), 1, uintptr(unsafe.Pointer(&now)), 0, 0, 0)
++	return n != 0
++}
+--- a/src/internal/poll/read_unix.go
++++ b/src/internal/poll/read_unix.go
+@@ -0,0 +1,13 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build (unix && !(linux && wasm)) || (js && wasm) || wasip1
++
++package poll
++
++import "syscall"
++
++func (fd *FD) read(p []byte) (int, error) {
++	return ignoringEINTRIO(syscall.Read, fd.Sysfd, p)
++}
+--- a/src/internal/runtime/syscall/linux/syscall_linux_asm.go
++++ b/src/internal/runtime/syscall/linux/syscall_linux_asm.go
+@@ -0,0 +1,10 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build linux && !wasm
++
++package linux
++
++// Syscall6 calls system call number 'num' with arguments a1-6.
++func Syscall6(num, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, errno uintptr)
+--- a/src/internal/runtime/syscall/linux/syscall_linux.go
++++ b/src/internal/runtime/syscall/linux/syscall_linux.go
+@@ -12,9 +12,6 @@
+ 
+ // TODO(https://go.dev/issue/51087): Move remaining syscalls to this package.
+ 
+-// Syscall6 calls system call number 'num' with arguments a1-6.
+-func Syscall6(num, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, errno uintptr)
+-
+ func EpollCreate1(flags int32) (fd int32, errno uintptr) {
+ 	r1, _, e := Syscall6(SYS_EPOLL_CREATE1, uintptr(flags), 0, 0, 0, 0, 0)
+ 	return int32(r1), e
+--- a/src/internal/runtime/syscall/linux/syscall_linux_wasm.go
++++ b/src/internal/runtime/syscall/linux/syscall_linux_wasm.go
+@@ -0,0 +1,932 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package linux
++
++import (
++	"structs"
++	"unsafe"
++)
++
++// The guest's kernel is called through a module of the host, which gets the
++// arguments of a system call with the direction and the size of its buffers.
++// What WASI has, the host leaves to it.
++
++const (
++	sysGetcwd           = 17
++	sysDup              = 23
++	sysDup3             = 24
++	sysInotifyInit1     = 26
++	sysInotifyAddWatch  = 27
++	sysInotifyRmWatch   = 28
++	sysIoctl            = 29
++	sysFlock            = 32
++	sysMknodat          = 33
++	sysMkdirat          = 34
++	sysUnlinkat         = 35
++	sysSymlinkat        = 36
++	sysLinkat           = 37
++	sysRenameat         = 38
++	sysStatfs           = 43
++	sysFstatfs          = 44
++	sysTruncate         = 45
++	sysFtruncate        = 46
++	sysFaccessat        = 48
++	sysChdir            = 49
++	sysFchdir           = 50
++	sysFchmod           = 52
++	sysFchmodat         = 53
++	sysFchownat         = 54
++	sysFchown           = 55
++	sysPipe2            = 59
++	sysGetdents64       = 61
++	sysLseek            = 62
++	sysWrite            = 64
++	sysReadv            = 65
++	sysWritev           = 66
++	sysPwrite64         = 68
++	sysPpoll            = 73
++	sysReadlinkat       = 78
++	sysNewfstatat       = 79
++	sysFstat            = 80
++	sysFsync            = 82
++	sysFdatasync        = 83
++	sysTimerfdCreate    = 85
++	sysTimerfdSettime   = 86
++	sysTimerfdGettime   = 87
++	sysUtimensat        = 88
++	sysExit             = 93
++	sysExitGroup        = 94
++	sysNanosleep        = 101
++	sysClockGettime     = 113
++	sysSchedGetaffinity = 123
++	sysSchedYield       = 124
++	sysTgkill           = 131
++	sysSetpriority      = 140
++	sysGetpriority      = 141
++	sysTimes            = 153
++	sysSetpgid          = 154
++	sysGetpgid          = 155
++	sysGetsid           = 156
++	sysSetsid           = 157
++	sysGetgroups        = 158
++	sysGetrusage        = 165
++	sysUmask            = 166
++	sysGettimeofday     = 169
++	sysGetppid          = 173
++	sysGetuid           = 174
++	sysGeteuid          = 175
++	sysGetgid           = 176
++	sysGetegid          = 177
++	sysGettid           = 178
++	sysSysinfo          = 179
++	sysSocket           = 198
++	sysSocketpair       = 199
++	sysBind             = 200
++	sysListen           = 201
++	sysAccept           = 202
++	sysConnect          = 203
++	sysGetsockname      = 204
++	sysGetpeername      = 205
++	sysSendto           = 206
++	sysRecvfrom         = 207
++	sysSetsockopt       = 208
++	sysGetsockopt       = 209
++	sysShutdown         = 210
++	sysSendmsg          = 211
++	sysRecvmsg          = 212
++	sysMunmap           = 215
++	sysMadvise          = 233
++	sysAccept4          = 242
++	sysWait4            = 260
++	sysPrlimit64        = 261
++	sysRenameat2        = 276
++	sysGetrandom        = 278
++	sysStatx            = 291
++	sysPidfdSendSignal  = 424
++	sysPidfdOpen        = 434
++	sysFaccessat2       = 439
++
++	SYS_GETPID = 172
++	SYS_KILL   = 129
++)
++
++const (
++	einval = 22
++	enotty = 25
++	enosys = 38
++	eperm  = 1
++
++	atRemovedir       = 0x200
++	atSymlinkFollow   = 0x400
++	atSymlinkNofollow = 0x100
++
++	maxTransfer = 1 << 20
++)
++
++type address = uint32
++
++type argument struct {
++	_     structs.HostLayout
++	kind  uint32
++	size  uint32
++	value uint64
++}
++
++const (
++	kindNumber = iota
++	kindIn
++	kindOut
++	kindInOut
++)
++
++// How a system call uses an argument: its direction in the low bits, then
++// where its size comes from, then that argument's index, then the size.
++type use uint32
++
++const (
++	number     use = 0
++	sizeFixed      = 0 << 2
++	sizeString     = 1 << 2
++	sizeCount      = 2 << 2
++	sizeLength     = 3 << 2
++	path           = kindIn | sizeString
++)
++
++type signature [6]use
++
++const (
++	in4     = kindIn | sizeFixed | 4<<8
++	in8     = kindIn | sizeFixed | 8<<8
++	in16    = kindIn | sizeFixed | 16<<8
++	in32    = kindIn | sizeFixed | 32<<8
++	in36    = kindIn | sizeFixed | 36<<8
++	out4    = kindOut | sizeFixed | 4<<8
++	out8    = kindOut | sizeFixed | 8<<8
++	out16   = kindOut | sizeFixed | 16<<8
++	out32   = kindOut | sizeFixed | 32<<8
++	out36   = kindOut | sizeFixed | 36<<8
++	out112  = kindOut | sizeFixed | 112<<8
++	out120  = kindOut | sizeFixed | 120<<8
++	out128  = kindOut | sizeFixed | 128<<8
++	out144  = kindOut | sizeFixed | 144<<8
++	out256  = kindOut | sizeFixed | 256<<8
++	out390  = kindOut | sizeFixed | 390<<8
++	inOut4  = kindInOut | sizeFixed | 4<<8
++	inOut32 = kindInOut | sizeFixed | 32<<8
++
++	countIn    = kindIn | sizeCount
++	countOut   = kindOut | sizeCount
++	countInOut = kindInOut | sizeCount
++	lengthOut  = kindOut | sizeLength
++
++	arg0 = 0 << 5
++	arg1 = 1 << 5
++	arg2 = 2 << 5
++	arg4 = 4 << 5
++	arg5 = 5 << 5
++	by1  = 1 << 8
++	by4  = 4 << 8
++	by8  = 8 << 8
++	by16 = 16 << 8
++)
++
++var signatures = [452]struct {
++	count uint32
++	uses  signature
++}{
++	sysGetcwd:           {2, signature{countOut | arg1 | by1}},
++	SYS_EVENTFD2:        {2, signature{}},
++	SYS_EPOLL_CREATE1:   {1, signature{}},
++	SYS_EPOLL_CTL:       {4, signature{3: in16}},
++	SYS_EPOLL_PWAIT:     {6, signature{1: countOut | arg2 | by16}},
++	sysDup:              {1, signature{}},
++	sysDup3:             {3, signature{}},
++	sysInotifyInit1:     {1, signature{}},
++	sysInotifyAddWatch:  {3, signature{1: path}},
++	sysInotifyRmWatch:   {2, signature{}},
++	sysFlock:            {2, signature{}},
++	sysMknodat:          {4, signature{1: path}},
++	sysStatfs:           {2, signature{path, out120}},
++	sysFstatfs:          {2, signature{1: out120}},
++	sysFaccessat:        {3, signature{1: path}},
++	sysChdir:            {1, signature{path}},
++	sysFchdir:           {1, signature{}},
++	sysFchmod:           {2, signature{}},
++	sysFchmodat:         {3, signature{1: path}},
++	sysFchownat:         {5, signature{1: path}},
++	sysFchown:           {3, signature{}},
++	SYS_OPENAT:          {4, signature{1: path}},
++	SYS_CLOSE:           {1, signature{}},
++	sysPipe2:            {2, signature{out8}},
++	sysPpoll:            {5, signature{0: countInOut | arg1 | by8, 2: in16}},
++	sysNewfstatat:       {4, signature{1: path, 2: out128}},
++	sysFstat:            {2, signature{1: out128}},
++	sysTimerfdCreate:    {2, signature{}},
++	sysTimerfdSettime:   {4, signature{2: in32, 3: out32}},
++	sysTimerfdGettime:   {2, signature{1: out32}},
++	sysSchedGetaffinity: {3, signature{2: countOut | arg1 | by1}},
++	SYS_KILL:            {2, signature{}},
++	sysSetpriority:      {3, signature{}},
++	sysGetpriority:      {2, signature{}},
++	sysTimes:            {1, signature{out32}},
++	sysSetpgid:          {2, signature{}},
++	sysGetpgid:          {1, signature{}},
++	sysGetsid:           {1, signature{}},
++	sysSetsid:           {0, signature{}},
++	sysGetgroups:        {2, signature{1: countOut | arg0 | by4}},
++	SYS_UNAME:           {1, signature{out390}},
++	sysGetrusage:        {2, signature{1: out144}},
++	sysUmask:            {1, signature{}},
++	SYS_GETPID:          {0, signature{}},
++	sysGetppid:          {0, signature{}},
++	sysGetuid:           {0, signature{}},
++	sysGeteuid:          {0, signature{}},
++	sysGetgid:           {0, signature{}},
++	sysGetegid:          {0, signature{}},
++	sysGettid:           {0, signature{}},
++	sysSysinfo:          {1, signature{out112}},
++	sysSocket:           {3, signature{}},
++	sysSocketpair:       {4, signature{3: out8}},
++	sysBind:             {3, signature{1: countIn | arg2 | by1}},
++	sysListen:           {2, signature{}},
++	sysConnect:          {3, signature{1: countIn | arg2 | by1}},
++	sysGetsockname:      {3, signature{1: lengthOut | arg2, 2: inOut4}},
++	sysGetpeername:      {3, signature{1: lengthOut | arg2, 2: inOut4}},
++	sysSendto:           {6, signature{1: countIn | arg2 | by1, 4: countIn | arg5 | by1}},
++	sysRecvfrom:         {6, signature{1: countOut | arg2 | by1, 4: lengthOut | arg5, 5: inOut4}},
++	sysSetsockopt:       {5, signature{3: countIn | arg4 | by1}},
++	sysGetsockopt:       {5, signature{3: lengthOut | arg4, 4: inOut4}},
++	sysShutdown:         {2, signature{}},
++	sysAccept4:          {4, signature{1: lengthOut | arg2, 2: inOut4}},
++	sysWait4:            {4, signature{1: out4, 3: out144}},
++	sysPrlimit64:        {4, signature{3: out16}},
++	sysStatx:            {5, signature{1: path, 4: out256}},
++	sysPidfdSendSignal:  {4, signature{}},
++	sysPidfdOpen:        {2, signature{}},
++	sysFaccessat2:       {4, signature{1: path}},
++}
++
++var linuxErrors = [...]uint8{
++	0, 7, 13, 98, 99, 97, 11, 114, 9, 74, 16, 125, 10, 103, 111, 104,
++	35, 89, 33, 122, 17, 14, 27, 113, 43, 84, 115, 4, 22, 5, 106, 21,
++	40, 24, 31, 90, 72, 36, 100, 102, 101, 23, 105, 19, 2, 8, 37, 67,
++	12, 42, 92, 28, 38, 107, 20, 39, 131, 88, 95, 25, 6, 75, 130, 1,
++	32, 71, 93, 91, 34, 30, 29, 3, 116, 110, 26, 18, 5,
++}
++
++//go:wasmimport unkernel_linux_v0 syscall
++//go:noescape
++func hostSyscall(number, count uint32, arguments unsafe.Pointer) int64
++
++//go:wasmimport unkernel_linux_v0 sendmsg
++//go:noescape
++func hostSendmsg(fd int32, message unsafe.Pointer, flags uint32) int32
++
++//go:wasmimport unkernel_linux_v0 recvmsg
++//go:noescape
++func hostRecvmsg(fd int32, message unsafe.Pointer, flags uint32) int32
++
++//go:wasmimport unkernel_linux_v0 spawn
++//go:noescape
++func hostSpawn(request unsafe.Pointer) int32
++
++//go:wasmimport unkernel_linux_v0 sigaction
++func hostSigaction(signal, how uint32) int32
++
++//go:wasmimport unkernel_linux_v0 sigtake
++func hostSigtake(mask uint64) uint64
++
++//go:wasmimport wasi_snapshot_preview1 fd_read
++//go:noescape
++func fdRead(fd int32, vectors unsafe.Pointer, count uint32, size unsafe.Pointer) uint32
++
++//go:wasmimport wasi_snapshot_preview1 fd_write
++//go:noescape
++func fdWrite(fd int32, vectors unsafe.Pointer, count uint32, size unsafe.Pointer) uint32
++
++//go:wasmimport wasi_snapshot_preview1 fd_pread
++//go:noescape
++func fdPread(fd int32, vectors unsafe.Pointer, count uint32, offset int64, size unsafe.Pointer) uint32
++
++//go:wasmimport wasi_snapshot_preview1 fd_pwrite
++//go:noescape
++func fdPwrite(fd int32, vectors unsafe.Pointer, count uint32, offset int64, size unsafe.Pointer) uint32
++
++//go:wasmimport wasi_snapshot_preview1 fd_seek
++//go:noescape
++func fdSeek(fd int32, offset int64, whence uint32, position unsafe.Pointer) uint32
++
++//go:wasmimport wasi_snapshot_preview1 fd_filestat_set_size
++func fdFilestatSetSize(fd int32, size int64) uint32
++
++//go:wasmimport wasi_snapshot_preview1 fd_filestat_set_times
++func fdFilestatSetTimes(fd int32, atime, mtime uint64, flags uint32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 fd_sync
++func fdSync(fd int32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 fd_datasync
++func fdDatasync(fd int32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 fd_readdir
++//go:noescape
++func fdReaddir(fd int32, buffer unsafe.Pointer, size uint32, cookie uint64, used unsafe.Pointer) uint32
++
++//go:wasmimport wasi_snapshot_preview1 path_create_directory
++//go:noescape
++func pathCreateDirectory(fd int32, path unsafe.Pointer, size uint32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 path_remove_directory
++//go:noescape
++func pathRemoveDirectory(fd int32, path unsafe.Pointer, size uint32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 path_unlink_file
++//go:noescape
++func pathUnlinkFile(fd int32, path unsafe.Pointer, size uint32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 path_rename
++//go:noescape
++func pathRename(fd int32, from unsafe.Pointer, fromSize uint32, newFd int32, to unsafe.Pointer, toSize uint32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 path_link
++//go:noescape
++func pathLink(fd int32, flags uint32, from unsafe.Pointer, fromSize uint32, newFd int32, to unsafe.Pointer, toSize uint32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 path_symlink
++//go:noescape
++func pathSymlink(target unsafe.Pointer, targetSize uint32, fd int32, path unsafe.Pointer, size uint32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 path_readlink
++//go:noescape
++func pathReadlink(fd int32, path unsafe.Pointer, size uint32, buffer unsafe.Pointer, bufferSize uint32, used unsafe.Pointer) uint32
++
++//go:wasmimport wasi_snapshot_preview1 path_filestat_set_times
++//go:noescape
++func pathFilestatSetTimes(fd int32, flags uint32, path unsafe.Pointer, size uint32, atime, mtime uint64, timeFlags uint32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 random_get
++//go:noescape
++func randomGet(buffer unsafe.Pointer, size uint32) uint32
++
++//go:wasmimport wasi_snapshot_preview1 clock_time_get
++//go:noescape
++func clockTimeGet(clock uint32, precision uint64, time unsafe.Pointer) uint32
++
++//go:wasmimport wasi_snapshot_preview1 poll_oneoff
++//go:noescape
++func pollOneoff(subscriptions, events unsafe.Pointer, count uint32, size unsafe.Pointer) uint32
++
++//go:wasmimport wasi_snapshot_preview1 proc_exit
++func procExit(code int32)
++
++type vector struct {
++	_    structs.HostLayout
++	base address
++	size uint32
++}
++
++type vector64 struct {
++	base uintptr
++	size uint64
++}
++
++type message struct {
++	_           structs.HostLayout
++	name        address
++	nameSize    uint32
++	vectors     address
++	vectorCount uint32
++	control     address
++	controlSize uint32
++	flags       int32
++}
++
++type message64 struct {
++	name        uintptr
++	nameSize    uint32
++	vectors     uintptr
++	vectorCount uint64
++	control     uintptr
++	controlSize uint64
++	flags       int32
++}
++
++const (
++	maxVectors     = 64
++	directoryBytes = 8192
++	maxDirectories = 1024
++)
++
++// One thread runs, and nothing interrupts a system call: its structs are here
++// and not on the stack, which cannot grow in it.
++var (
++	arguments [6]argument
++	vectors   [maxVectors]vector
++	msg       message
++	size32    uint32
++	size64    uint64
++	directory [directoryBytes / 8]uint64
++	cookies   [maxDirectories]uint64
++	poll      struct {
++		subscription [6]uint64
++		event        [4]uint64
++	}
++)
++
++// Syscall6 calls system call number 'num' with arguments a1-6.
++//
++//go:nosplit
++//go:uintptrkeepalive
++func Syscall6(num, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, errno uintptr) {
++	switch num {
++	case sysAccept:
++		return call(sysAccept4, a1, a2, a3, 0, 0, 0)
++	case SYS_FCNTL:
++		return fcntl(a1, a2, a3)
++	case sysIoctl:
++		return ioctl(a1, a2, a3)
++	case sysPrlimit64:
++		if a3 != 0 {
++			return ^uintptr(0), 0, eperm
++		}
++	case SYS_OPENAT:
++		r1, r2, errno = call(num, a1, a2, a3, a4, 0, 0)
++		if errno == 0 && r1 < maxDirectories {
++			cookies[r1] = 0
++		}
++		return
++	}
++	if num < uintptr(len(signatures)) && (signatures[num].count != 0 || SYS_GETPID <= num && num <= sysGettid || num == sysSetsid) {
++		return call(num, a1, a2, a3, a4, a5, a6)
++	}
++	var result int64
++	switch num {
++	case SYS_READ, sysWrite, sysReadv, sysWritev, SYS_PREAD64, sysPwrite64:
++		result = transfer(num, a1, a2, a3, a4)
++	case sysSendmsg, sysRecvmsg:
++		result = transferMessage(num, a1, a2, a3)
++	case sysGetdents64:
++		result = getdents(int32(a1), a2, a3)
++	case sysMkdirat, sysUnlinkat, sysTruncate, sysReadlinkat:
++		result = onPath(num, a1, a2, a3, a4)
++	case sysSymlinkat:
++		result = wasi(pathSymlink(unsafe.Pointer(a1), length(a1), int32(a2), unsafe.Pointer(a3), length(a3)))
++	case sysLinkat, sysRenameat, sysRenameat2:
++		result = onPaths(num, a1, a2, a3, a4, a5)
++	case sysUtimensat:
++		result = utimensat(a1, a2, a3, a4)
++	default:
++		result = other(num, a1, a2, a3)
++	}
++	if result < 0 {
++		return ^uintptr(0), 0, uintptr(-result)
++	}
++	return uintptr(result), 0, 0
++}
++
++//go:nosplit
++func length(s uintptr) (n uint32) {
++	if s == 0 {
++		return 0
++	}
++	for *(*byte)(unsafe.Pointer(s + uintptr(n))) != 0 {
++		n++
++	}
++	return n
++}
++
++//go:nosplit
++func wasi(errno uint32) int64 {
++	if errno >= uint32(len(linuxErrors)) {
++		return -int64(linuxErrors[29])
++	}
++	return -int64(linuxErrors[errno])
++}
++
++//go:nosplit
++func call(num, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, errno uintptr) {
++	arguments[0].value = uint64(a1)
++	arguments[1].value = uint64(a2)
++	arguments[2].value = uint64(a3)
++	arguments[3].value = uint64(a4)
++	arguments[4].value = uint64(a5)
++	arguments[5].value = uint64(a6)
++	s := &signatures[num]
++	for i := range arguments {
++		describe(&arguments[i], s.uses[i])
++	}
++	return host(num, s.count)
++}
++
++//go:nosplit
++func host(num uintptr, count uint32) (r1, r2, errno uintptr) {
++	result := hostSyscall(uint32(num), count, unsafe.Pointer(&arguments))
++	if result < 0 {
++		return ^uintptr(0), 0, uintptr(-result)
++	}
++	return uintptr(result), 0, 0
++}
++
++//go:nosplit
++func describe(a *argument, u use) {
++	a.kind = uint32(u & 3)
++	a.size = 0
++	if a.kind == kindNumber {
++		return
++	}
++	by := uint32(u >> 8)
++	from := uint32(arguments[u>>5&7].value)
++	switch u & (3 << 2) {
++	case sizeFixed:
++		a.size = by
++	case sizeString:
++		a.size = length(uintptr(a.value)) + 1
++	case sizeCount:
++		a.size = from * by
++	case sizeLength:
++		if from != 0 {
++			a.size = *(*uint32)(unsafe.Pointer(uintptr(from)))
++		}
++	}
++	if a.value == 0 {
++		a.kind = kindNumber
++	}
++}
++
++//go:nosplit
++func withPointer(num, fd, command, value uintptr, u use) (r1, r2, errno uintptr) {
++	arguments[0] = argument{value: uint64(fd)}
++	arguments[1] = argument{value: uint64(command)}
++	arguments[2] = argument{value: uint64(value)}
++	describe(&arguments[2], u)
++	return host(num, 3)
++}
++
++//go:nosplit
++func fcntl(fd, command, value uintptr) (r1, r2, errno uintptr) {
++	u := use(number)
++	switch command {
++	case 5, 36:
++		u = inOut32
++	case 6, 7, 37, 38:
++		u = in32
++	}
++	return withPointer(SYS_FCNTL, fd, command, value, u)
++}
++
++//go:nosplit
++func ioctl(fd, command, value uintptr) (r1, r2, errno uintptr) {
++	u := use(number)
++	switch command {
++	case 0x5401: // TCGETS
++		u = out36
++	case 0x5402, 0x5403, 0x5404: // TCSETS, TCSETSW, TCSETSF
++		u = in36
++	case 0x5413: // TIOCGWINSZ
++		u = out8
++	case 0x5414: // TIOCSWINSZ
++		u = in8
++	case 0x540f, 0x541b, 0x80045430: // TIOCGPGRP, FIONREAD, TIOCGPTN
++		u = out4
++	case 0x5410, 0x5421, 0x40045431: // TIOCSPGRP, FIONBIO, TIOCSPTLCK
++		u = in4
++	case 0x5409, 0x540b, 0x540e: // TCSBRK, TCFLSH, TIOCSCTTY
++	default:
++		return ^uintptr(0), 0, enotty
++	}
++	return withPointer(sysIoctl, fd, command, value, u)
++}
++
++//go:nosplit
++func gather(from uintptr, count uint64) uint32 {
++	n := uint32(0)
++	left := uint64(maxTransfer)
++	for ; uint64(n) < count && n < maxVectors && left > 0; n++ {
++		v := (*vector64)(unsafe.Pointer(from + uintptr(n)*unsafe.Sizeof(vector64{})))
++		size := min(v.size, left)
++		vectors[n] = vector{base: address(v.base), size: uint32(size)}
++		left -= size
++	}
++	return n
++}
++
++//go:nosplit
++func transfer(num, fd, buffer, size, offset uintptr) int64 {
++	count := uint32(1)
++	if num == sysReadv || num == sysWritev {
++		count = gather(buffer, uint64(size))
++	} else {
++		vectors[0] = vector{base: address(buffer), size: uint32(min(size, maxTransfer))}
++	}
++	size32 = 0
++	var errno uint32
++	switch num {
++	case SYS_READ, sysReadv:
++		errno = fdRead(int32(fd), unsafe.Pointer(&vectors), count, unsafe.Pointer(&size32))
++	case sysWrite, sysWritev:
++		errno = fdWrite(int32(fd), unsafe.Pointer(&vectors), count, unsafe.Pointer(&size32))
++	case SYS_PREAD64:
++		errno = fdPread(int32(fd), unsafe.Pointer(&vectors), count, int64(offset), unsafe.Pointer(&size32))
++	case sysPwrite64:
++		errno = fdPwrite(int32(fd), unsafe.Pointer(&vectors), count, int64(offset), unsafe.Pointer(&size32))
++	}
++	if errno != 0 {
++		return wasi(errno)
++	}
++	return int64(size32)
++}
++
++//go:nosplit
++func transferMessage(num, fd, header, flags uintptr) int64 {
++	h := (*message64)(unsafe.Pointer(header))
++	msg = message{
++		name: address(h.name), nameSize: h.nameSize,
++		vectors: address(uintptr(unsafe.Pointer(&vectors))), vectorCount: gather(h.vectors, h.vectorCount),
++		control: address(h.control), controlSize: uint32(h.controlSize),
++	}
++	if num == sysSendmsg {
++		return int64(hostSendmsg(int32(fd), unsafe.Pointer(&msg), uint32(flags)))
++	}
++	result := hostRecvmsg(int32(fd), unsafe.Pointer(&msg), uint32(flags))
++	h.nameSize = msg.nameSize
++	h.controlSize = uint64(msg.controlSize)
++	h.flags = msg.flags
++	return int64(result)
++}
++
++type wasiEntry struct {
++	next     uint64
++	inode    uint64
++	nameSize uint32
++	kind     uint8
++}
++
++type linuxEntry struct {
++	inode uint64
++	next  uint64
++	size  uint16
++	kind  uint8
++}
++
++const (
++	wasiEntryBytes  = 24
++	linuxEntryBytes = 19
++)
++
++var linuxKinds = [...]uint8{0, 6, 2, 4, 8, 12, 12, 10}
++
++//go:nosplit
++func getdents(fd int32, buffer, size uintptr) int64 {
++	if fd < 0 || fd >= maxDirectories {
++		return -einval
++	}
++	size32 = 0
++	if errno := fdReaddir(fd, unsafe.Pointer(&directory), directoryBytes, cookies[fd], unsafe.Pointer(&size32)); errno != 0 {
++		return wasi(errno)
++	}
++	from := uintptr(unsafe.Pointer(&directory))
++	end := from + uintptr(size32)
++	written := uintptr(0)
++	for from+wasiEntryBytes <= end {
++		entry := (*wasiEntry)(unsafe.Pointer(from))
++		name := from + wasiEntryBytes
++		nameSize := uintptr(entry.nameSize)
++		if name+nameSize > end {
++			break
++		}
++		entrySize := (linuxEntryBytes + nameSize + 1 + 7) &^ 7
++		if written+entrySize > size {
++			if written == 0 {
++				return -einval
++			}
++			break
++		}
++		to := buffer + written
++		*(*linuxEntry)(unsafe.Pointer(to)) = linuxEntry{entry.inode, entry.next, uint16(entrySize), linuxKinds[entry.kind&7]}
++		for i := uintptr(0); i < nameSize; i++ {
++			*(*byte)(unsafe.Pointer(to + linuxEntryBytes + i)) = *(*byte)(unsafe.Pointer(name + i))
++		}
++		*(*byte)(unsafe.Pointer(to + linuxEntryBytes + nameSize)) = 0
++		cookies[fd] = entry.next
++		written += entrySize
++		from = name + nameSize
++	}
++	return int64(written)
++}
++
++//go:nosplit
++func onPath(num, a1, a2, a3, a4 uintptr) int64 {
++	switch num {
++	case sysMkdirat:
++		result := wasi(pathCreateDirectory(int32(a1), unsafe.Pointer(a2), length(a2)))
++		if result == 0 && a3&07777 != 0777 {
++			mask, _, _ := call(sysUmask, 0, 0, 0, 0, 0, 0)
++			call(sysUmask, mask, 0, 0, 0, 0, 0)
++			call(sysFchmodat, a1, a2, a3&^mask, 0, 0, 0)
++		}
++		return result
++	case sysUnlinkat:
++		if a3&atRemovedir != 0 {
++			return wasi(pathRemoveDirectory(int32(a1), unsafe.Pointer(a2), length(a2)))
++		}
++		return wasi(pathUnlinkFile(int32(a1), unsafe.Pointer(a2), length(a2)))
++	case sysReadlinkat:
++		size32 = 0
++		if errno := pathReadlink(int32(a1), unsafe.Pointer(a2), length(a2), unsafe.Pointer(a3), uint32(a4), unsafe.Pointer(&size32)); errno != 0 {
++			return wasi(errno)
++		}
++		return int64(size32)
++	}
++	const writeOnly = 1
++	directory := AT_FDCWD
++	fd, _, errno := call(SYS_OPENAT, uintptr(directory), a1, writeOnly|O_CLOEXEC, 0, 0, 0)
++	if errno != 0 {
++		return -int64(errno)
++	}
++	result := wasi(fdFilestatSetSize(int32(fd), int64(a2)))
++	call(SYS_CLOSE, fd, 0, 0, 0, 0, 0)
++	return result
++}
++
++//go:nosplit
++func onPaths(num, a1, a2, a3, a4, a5 uintptr) int64 {
++	switch {
++	case num == sysLinkat:
++		follow := uint32(0)
++		if a5&atSymlinkFollow != 0 {
++			follow = 1
++		}
++		return wasi(pathLink(int32(a1), follow, unsafe.Pointer(a2), length(a2), int32(a3), unsafe.Pointer(a4), length(a4)))
++	case num == sysRenameat2 && a5 != 0:
++		return -einval
++	}
++	return wasi(pathRename(int32(a1), unsafe.Pointer(a2), length(a2), int32(a3), unsafe.Pointer(a4), length(a4)))
++}
++
++type timespec struct {
++	seconds, nanoseconds int64
++}
++
++//go:nosplit
++func utimensat(fd, path, times, flags uintptr) int64 {
++	const (
++		timeNow  = 1<<30 - 1
++		timeOmit = 1<<30 - 2
++	)
++	set := uint32(2 | 8)
++	var values [2]uint64
++	if times != 0 {
++		set = 0
++		for i := range values {
++			t := (*timespec)(unsafe.Pointer(times + uintptr(i)*unsafe.Sizeof(timespec{})))
++			switch t.nanoseconds {
++			case timeNow:
++				set |= 2 << (2 * i)
++			case timeOmit:
++			default:
++				set |= 1 << (2 * i)
++				values[i] = uint64(t.seconds*1e9 + t.nanoseconds)
++			}
++		}
++	}
++	if path == 0 {
++		return wasi(fdFilestatSetTimes(int32(fd), values[0], values[1], set))
++	}
++	follow := uint32(1)
++	if flags&atSymlinkNofollow != 0 {
++		follow = 0
++	}
++	return wasi(pathFilestatSetTimes(int32(fd), follow, unsafe.Pointer(path), length(path), values[0], values[1], set))
++}
++
++//go:nosplit
++func other(num, a1, a2, a3 uintptr) int64 {
++	switch num {
++	case sysLseek:
++		if errno := fdSeek(int32(a1), int64(a2), uint32(a3), unsafe.Pointer(&size64)); errno != 0 {
++			return wasi(errno)
++		}
++		if a1 < maxDirectories && a2 == 0 && a3 == 0 {
++			cookies[a1] = 0
++		}
++		return int64(size64)
++	case sysFtruncate:
++		return wasi(fdFilestatSetSize(int32(a1), int64(a2)))
++	case sysFsync:
++		return wasi(fdSync(int32(a1)))
++	case sysFdatasync:
++		return wasi(fdDatasync(int32(a1)))
++	case sysExit, sysExitGroup:
++		procExit(int32(a1))
++	case sysTgkill:
++		_, _, errno := call(SYS_KILL, a1, a3, 0, 0, 0, 0)
++		return -int64(errno)
++	case sysGetrandom:
++		size := min(a2, maxTransfer)
++		if errno := randomGet(unsafe.Pointer(a1), uint32(size)); errno != 0 {
++			return wasi(errno)
++		}
++		return int64(size)
++	case sysClockGettime, sysGettimeofday:
++		return time(num, a1, a2)
++	case sysNanosleep:
++		return sleep(a1)
++	case sysSchedYield, sysMunmap, sysMadvise:
++		return 0
++	}
++	return -enosys
++}
++
++//go:nosplit
++func time(num, a1, a2 uintptr) int64 {
++	clock, to, unit := uint32(a1), a2, uint64(1)
++	if num == sysGettimeofday {
++		clock, to, unit = 0, a1, 1000
++	}
++	if errno := clockTimeGet(clock, 0, unsafe.Pointer(&size64)); errno != 0 {
++		return wasi(errno)
++	}
++	if to != 0 {
++		*(*timespec)(unsafe.Pointer(to)) = timespec{int64(size64 / 1e9), int64(size64 % 1e9 / unit)}
++	}
++	return 0
++}
++
++//go:nosplit
++func sleep(duration uintptr) int64 {
++	const monotonic = 1
++	t := (*timespec)(unsafe.Pointer(duration))
++	poll.subscription = [6]uint64{2: monotonic, 3: uint64(t.seconds*1e9 + t.nanoseconds)}
++	if errno := pollOneoff(unsafe.Pointer(&poll.subscription), unsafe.Pointer(&poll.event), 1, unsafe.Pointer(&size32)); errno != 0 {
++		return wasi(errno)
++	}
++	return -int64(linuxErrors[uint16(poll.event[1])])
++}
++
++const (
++	SIG_DFL = iota
++	SIG_IGN
++	SIG_CATCH
++)
++
++//go:nosplit
++func Sigaction(signal, how uint32) (errno uintptr) {
++	return uintptr(-hostSigaction(signal, how))
++}
++
++// Sigtake returns the caught signals of mask that came since it was called last.
++func Sigtake(mask uint64) uint64 {
++	return hostSigtake(mask)
++}
++
++type SpawnAction struct {
++	_    structs.HostLayout
++	Op   uint32
++	Fd   int32
++	Arg  int32
++	Mode uint32
++	Path uint32
++}
++
++const (
++	SPAWN_DUP2 = iota + 1
++	SPAWN_CLOSE
++	SPAWN_OPEN
++)
++
++const (
++	SPAWN_PATH    = 1
++	SPAWN_SETSID  = 2
++	SPAWN_SETPGID = 4
++	SPAWN_UID     = 16
++	SPAWN_GID     = 32
++	SPAWN_GROUPS  = 64
++)
++
++type SpawnRequest struct {
++	_           structs.HostLayout
++	Path        uint32
++	Argv        uint32
++	Envp        uint32
++	Dir         uint32
++	Actions     uint32
++	ActionCount uint32
++	Flags       uint32
++	Pgroup      int32
++	Sigmask     uint64
++	Sigdefault  uint64
++	Uid         uint32
++	Gid         uint32
++	Groups      uint32
++	GroupCount  uint32
++}
++
++func Spawn(request *SpawnRequest) (pid int, errno uintptr) {
++	result := hostSpawn(unsafe.Pointer(request))
++	if result < 0 {
++		return -1, uintptr(-result)
++	}
++	return int(result), 0
++}
+--- a/src/internal/syscall/unix/at_sysnum_fstatat_linux.go
++++ b/src/internal/syscall/unix/at_sysnum_fstatat_linux.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build arm64 || riscv64
++//go:build arm64 || riscv64 || wasm
+ 
+ package unix
+ 
+--- a/src/internal/syscall/unix/sysnum_linux_generic.go
++++ b/src/internal/syscall/unix/sysnum_linux_generic.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build linux && (arm64 || loong64 || riscv64)
++//go:build linux && (arm64 || loong64 || riscv64 || wasm)
+ 
+ package unix
+ 
+--- a/src/net/http/transport_default_other.go
++++ b/src/net/http/transport_default_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !wasm
++//go:build !((js && wasm) || wasip1)
+ 
+ package http
+ 
+--- a/src/os/exec/lp_wasm.go
++++ b/src/os/exec/lp_wasm.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm
++//go:build wasm && !linux
+ 
+ package exec
+ 
+--- a/src/os/executable_linux_wasm.go
++++ b/src/os/executable_linux_wasm.go
+@@ -0,0 +1,35 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++import (
++	"errors"
++	"internal/bytealg"
++	"internal/stringslite"
++)
++
++var startDirectory, startDirectoryErr = Getwd()
++
++// The process is the one that runs the host's programs: its first argument is
++// this one's file.
++func executable() (string, error) {
++	cmdline, err := ReadFile("/proc/self/cmdline")
++	if err != nil {
++		return "", err
++	}
++	_, rest, _ := stringslite.Cut(string(cmdline), "\x00")
++	end := bytealg.IndexByteString(rest, 0)
++	if end <= 0 {
++		return "", errors.New("os: executable not found")
++	}
++	path := rest[:end]
++	if path[0] == '/' {
++		return path, nil
++	}
++	if startDirectoryErr != nil {
++		return "", startDirectoryErr
++	}
++	return startDirectory + "/" + stringslite.TrimPrefix(path, "./"), nil
++}
+--- a/src/os/executable_procfs.go
++++ b/src/os/executable_procfs.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build linux
++//go:build linux && !wasm
+ 
+ package os
+ 
+--- a/src/os/executable_wasm.go
++++ b/src/os/executable_wasm.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm
++//go:build wasm && !linux
+ 
+ package os
+ 
+--- a/src/os/file_unix.go
++++ b/src/os/file_unix.go
+@@ -8,6 +8,7 @@
+ 
+ import (
+ 	"internal/poll"
++	"internal/stringslite"
+ 	"internal/syscall/unix"
+ 	"io/fs"
+ 	"runtime"
+@@ -152,7 +153,19 @@
+ 		stdoutOrErr: fd == 1 || fd == 2,
+ 	}}
+ 
++	if runtime.GOARCH == "wasm" && kind == kindOpenFile && !stringslite.HasPrefix(name, "/dev/") {
++		// Asking the kernel whether each file can be polled costs as much as reading it.
++		kind = kindNoPoll
++	}
+ 	pollable := kind == kindOpenFile || kind == kindPipe || kind == kindSock || nonBlocking
++	if !pollable && kind == kindNewFile && runtime.GOARCH == "wasm" && !f.stdoutOrErr {
++		// A read that waits in the kernel would hold up every goroutine.
++		if err := f.pfd.Init("file", true); err == nil {
++			f.pfd.Waits = true
++			runtime.SetFinalizer(f.file, (*file).close)
++			return f
++		}
++	}
+ 
+ 	// Things like regular files and FIFOs in kqueue on *BSD/Darwin
+ 	// may not work properly (or accurately according to its manual).
+--- a/src/os/pidfd_linux.go
++++ b/src/os/pidfd_linux.go
+@@ -13,6 +13,8 @@
+ // QEMU user mode 7.2 added pidfd_open, but CLONE_PIDFD was not added until
+ // 8.0.
+ 
++//go:build !wasm
++
+ package os
+ 
+ import (
+--- a/src/os/pidfd_other.go
++++ b/src/os/pidfd_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build (unix && !linux) || (js && wasm) || wasip1 || windows
++//go:build (unix && !linux) || (js && wasm) || wasip1 || windows || (linux && wasm)
+ 
+ package os
+ 
+--- a/src/os/pipe_wasm.go
++++ b/src/os/pipe_wasm.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm
++//go:build wasm && !linux
+ 
+ package os
+ 
+--- a/src/os/wait_linux_wasm.go
++++ b/src/os/wait_linux_wasm.go
+@@ -0,0 +1,33 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++import (
++	"internal/poll"
++	"syscall"
++)
++
++// blockUntilWaitable lets the other goroutines run until the process ends.
++func (p *Process) blockUntilWaitable() (bool, error) {
++	const pidfdOpen = 434
++	fd, _, errno := syscall.Syscall(pidfdOpen, uintptr(p.Pid), 0, 0)
++	if errno != 0 {
++		return false, nil
++	}
++	pidfd := poll.FD{Sysfd: int(fd)}
++	defer pidfd.Close()
++	if err := pidfd.Init("file", true); err != nil {
++		return false, nil
++	}
++	ended := false
++	pidfd.RawRead(func(uintptr) bool {
++		if ended {
++			return true
++		}
++		ended = true
++		return false
++	})
++	return false, nil
++}
+--- a/src/os/wait_waitid.go
++++ b/src/os/wait_waitid.go
+@@ -5,7 +5,7 @@
+ // We used to use this code for Darwin, but according to issue #19314
+ // waitid returns if the process is stopped, even when using WEXITED.
+ 
+-//go:build linux
++//go:build linux && !(linux && wasm)
+ 
+ package os
+ 
+--- a/src/runtime/cgroup_linux.go
++++ b/src/runtime/cgroup_linux.go
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
++//go:build !wasm
++
+ package runtime
+ 
+ import (
+--- a/src/runtime/cgroup_stubs.go
++++ b/src/runtime/cgroup_stubs.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !linux
++//go:build !linux || (linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/create_file_nounix.go
++++ b/src/runtime/create_file_nounix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !unix
++//go:build !unix || (linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/create_file_unix.go
++++ b/src/runtime/create_file_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/fds_nonunix.go
++++ b/src/runtime/fds_nonunix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !unix
++//go:build !unix || (linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/fds_unix.go
++++ b/src/runtime/fds_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/lock_futex.go
++++ b/src/runtime/lock_futex.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux
++//go:build (dragonfly || freebsd || linux) && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/lock_linux_wasm.go
++++ b/src/runtime/lock_linux_wasm.go
+@@ -0,0 +1,113 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++// wasm has no support for threads yet. There is no preemption.
++// See proposal: https://github.com/WebAssembly/threads
++// Waiting for a mutex or timeout is implemented as a busy loop
++// while allowing other goroutines to run.
++
++const (
++	mutex_unlocked = 0
++	mutex_locked   = 1
++
++	active_spin     = 4
++	active_spin_cnt = 30
++)
++
++type mWaitList struct{}
++
++func lockVerifyMSize() {}
++
++func mutexContended(l *mutex) bool {
++	return false
++}
++
++func lock(l *mutex) {
++	lockWithRank(l, getLockRank(l))
++}
++
++func lock2(l *mutex) {
++	if l.key == mutex_locked {
++		// wasm is single-threaded so we should never
++		// observe this.
++		throw("self deadlock")
++	}
++	gp := getg()
++	if gp.m.locks < 0 {
++		throw("lock count")
++	}
++	gp.m.locks++
++	l.key = mutex_locked
++}
++
++func unlock(l *mutex) {
++	unlockWithRank(l)
++}
++
++func unlock2(l *mutex) {
++	if l.key == mutex_unlocked {
++		throw("unlock of unlocked lock")
++	}
++	gp := getg()
++	gp.m.locks--
++	if gp.m.locks < 0 {
++		throw("lock count")
++	}
++	l.key = mutex_unlocked
++}
++
++// One-time notifications.
++func noteclear(n *note) {
++	n.key = 0
++}
++
++func notewakeup(n *note) {
++	if n.key != 0 {
++		print("notewakeup - double wakeup (", n.key, ")\n")
++		throw("notewakeup - double wakeup")
++	}
++	n.key = 1
++}
++
++func notesleep(n *note) {
++	throw("notesleep not supported by wasi")
++}
++
++func notetsleep(n *note, ns int64) bool {
++	throw("notetsleep not supported by wasi")
++	return false
++}
++
++// same as runtime·notetsleep, but called on user g (not g0)
++func notetsleepg(n *note, ns int64) bool {
++	gp := getg()
++	if gp == gp.m.g0 {
++		throw("notetsleepg on g0")
++	}
++
++	deadline := nanotime() + ns
++	for {
++		if n.key != 0 {
++			return true
++		}
++		if sched_yield() != 0 {
++			throw("sched_yield failed")
++		}
++		Gosched()
++		if ns >= 0 && nanotime() >= deadline {
++			return false
++		}
++	}
++}
++
++func beforeIdle(int64, int64) (*g, bool) {
++	return nil, false
++}
++
++func checkTimeouts() {}
++
++//go:wasmimport wasi_snapshot_preview1 sched_yield
++func sched_yield() errno
+--- a/src/runtime/mem_linux.go
++++ b/src/runtime/mem_linux.go
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
++//go:build !wasm
++
+ package runtime
+ 
+ import (
+--- a/src/runtime/mem_linux_wasm.go
++++ b/src/runtime/mem_linux_wasm.go
+@@ -0,0 +1,7 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++func resetMemoryDataView() {}
+--- a/src/runtime/mmap.go
++++ b/src/runtime/mmap.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !js && !((linux && (amd64 || arm64 || loong64)) || (freebsd && amd64)) && !openbsd && !plan9 && !solaris && !windows
++//go:build !aix && !darwin && !js && !((linux && (amd64 || arm64 || loong64)) || (freebsd && amd64)) && !openbsd && !plan9 && !solaris && !windows && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/nbpipe_pipe2.go
++++ b/src/runtime/nbpipe_pipe2.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build (dragonfly || freebsd || linux || netbsd || openbsd || solaris) && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/netpoll_epoll.go
++++ b/src/runtime/netpoll_epoll.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build linux
++//go:build linux && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/netpoll_linux_wasm.go
++++ b/src/runtime/netpoll_linux_wasm.go
+@@ -0,0 +1,195 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++import (
++	"internal/runtime/atomic"
++	"internal/runtime/syscall/linux"
++	"unsafe"
++)
++
++var (
++	epfd           int32         = -1 // epoll descriptor
++	netpollEventFd uintptr            // eventfd for netpollBreak
++	netpollWakeSig atomic.Uint32      // used to avoid duplicate calls of netpollBreak
++)
++
++// netpollPackData stores pd and its fdseq in the epoll data field of ev as
++// a taggedPointer. A nil pd marks the netpollBreak eventfd: netpollopen always
++// registers a non-nil *pollDesc, so netpollUnpackData can tell the two apart
++// by the pointer alone, on any word size or endianness.
++func netpollPackData(ev *linux.EpollEvent, pd *pollDesc, fdseq uintptr) {
++	*(*taggedPointer)(unsafe.Pointer(&ev.Data)) = taggedPointerPack(unsafe.Pointer(pd), fdseq)
++}
++
++// netpollUnpackData returns the pollDesc and fdseq stored by netpollPackData.
++// pd is nil for the netpollBreak eventfd.
++func netpollUnpackData(ev *linux.EpollEvent) (pd *pollDesc, fdseq uintptr) {
++	tp := *(*taggedPointer)(unsafe.Pointer(&ev.Data))
++	return (*pollDesc)(tp.pointer()), tp.tag()
++}
++
++func netpollinit() {
++	var errno uintptr
++	epfd, errno = linux.EpollCreate1(linux.EPOLL_CLOEXEC)
++	if errno != 0 {
++		println("runtime: epollcreate failed with", errno)
++		throw("runtime: netpollinit failed")
++	}
++	efd, errno := linux.Eventfd(0, linux.EFD_CLOEXEC|linux.EFD_NONBLOCK)
++	if errno != 0 {
++		println("runtime: eventfd failed with", errno)
++		throw("runtime: eventfd failed")
++	}
++	ev := linux.EpollEvent{
++		Events: linux.EPOLLIN,
++	}
++	netpollPackData(&ev, nil, 0)
++	errno = linux.EpollCtl(epfd, linux.EPOLL_CTL_ADD, efd, &ev)
++	if errno != 0 {
++		println("runtime: epollctl failed with", errno)
++		throw("runtime: epollctl failed")
++	}
++	netpollEventFd = uintptr(efd)
++}
++
++func netpollIsPollDescriptor(fd uintptr) bool {
++	return fd == uintptr(epfd) || fd == netpollEventFd
++}
++
++func netpollopen(fd uintptr, pd *pollDesc) uintptr {
++	var ev linux.EpollEvent
++	ev.Events = linux.EPOLLIN | linux.EPOLLOUT | linux.EPOLLRDHUP | linux.EPOLLET
++	netpollPackData(&ev, pd, pd.fdseq.Load())
++	return linux.EpollCtl(epfd, linux.EPOLL_CTL_ADD, int32(fd), &ev)
++}
++
++func netpollclose(fd uintptr) uintptr {
++	var ev linux.EpollEvent
++	return linux.EpollCtl(epfd, linux.EPOLL_CTL_DEL, int32(fd), &ev)
++}
++
++func netpollarm(pd *pollDesc, mode int) {
++	throw("runtime: unused")
++}
++
++// netpollBreak interrupts an epollwait.
++func netpollBreak() {
++	// Failing to cas indicates there is an in-flight wakeup, so we're done here.
++	if !netpollWakeSig.CompareAndSwap(0, 1) {
++		return
++	}
++
++	var one uint64 = 1
++	oneSize := int32(unsafe.Sizeof(one))
++	for {
++		n := write(netpollEventFd, noescape(unsafe.Pointer(&one)), oneSize)
++		if n == oneSize {
++			break
++		}
++		if n == -_EINTR {
++			continue
++		}
++		if n == -_EAGAIN {
++			return
++		}
++		println("runtime: netpollBreak write failed with", -n)
++		throw("runtime: netpollBreak write failed")
++	}
++}
++
++// netpoll checks for ready network connections.
++// Returns a list of goroutines that become runnable,
++// and a delta to add to netpollWaiters.
++// This must never return an empty list with a non-zero delta.
++//
++// delay < 0: blocks indefinitely
++// delay == 0: does not block, just polls
++// delay > 0: block for up to that many nanoseconds
++func netpoll(delay int64) (gList, int32) {
++	var toRun gList
++	if gp := signalReceiver(); gp != nil {
++		toRun.push(gp)
++		return toRun, -1
++	}
++	if epfd == -1 {
++		return toRun, 0
++	}
++	var waitms int32
++	if delay < 0 {
++		waitms = -1
++	} else if delay == 0 {
++		waitms = 0
++	} else if delay < 1e6 {
++		waitms = 1
++	} else if delay < 1e15 {
++		waitms = int32(delay / 1e6)
++	} else {
++		// An arbitrary cap on how long to wait for a timer.
++		// 1e9 ms == ~11.5 days.
++		waitms = 1e9
++	}
++	var events [128]linux.EpollEvent
++retry:
++	n, errno := linux.EpollWait(epfd, events[:], int32(len(events)), waitms)
++	if errno != 0 {
++		if errno != _EINTR {
++			println("runtime: epollwait on fd", epfd, "failed with", errno)
++			throw("runtime: netpoll failed")
++		}
++		if gp := signalReceiver(); gp != nil {
++			toRun.push(gp)
++			return toRun, -1
++		}
++		// If a timed sleep was interrupted, just return to
++		// recalculate how long we should sleep now.
++		if waitms > 0 {
++			return gList{}, 0
++		}
++		goto retry
++	}
++	delta := int32(0)
++	for i := int32(0); i < n; i++ {
++		ev := events[i]
++		if ev.Events == 0 {
++			continue
++		}
++
++		pd, tag := netpollUnpackData(&ev)
++		// pd == nil denotes a netpollBreak eventfd.
++		if pd == nil {
++			if ev.Events != linux.EPOLLIN {
++				println("runtime: netpoll: eventfd ready for", ev.Events)
++				throw("runtime: netpoll: eventfd ready for something unexpected")
++			}
++			if delay != 0 {
++				// netpollBreak could be picked up by a
++				// nonblocking poll. Only read the 8-byte
++				// integer if blocking.
++				// Since EFD_SEMAPHORE was not specified,
++				// the eventfd counter will be reset to 0.
++				var one uint64
++				read(int32(netpollEventFd), noescape(unsafe.Pointer(&one)), int32(unsafe.Sizeof(one)))
++				netpollWakeSig.Store(0)
++			}
++			continue
++		}
++
++		var mode int32
++		if ev.Events&(linux.EPOLLIN|linux.EPOLLRDHUP|linux.EPOLLHUP|linux.EPOLLERR) != 0 {
++			mode += 'r'
++		}
++		if ev.Events&(linux.EPOLLOUT|linux.EPOLLHUP|linux.EPOLLERR) != 0 {
++			mode += 'w'
++		}
++		if mode != 0 {
++			if pd.fdseq.Load() == tag {
++				pd.setEventErr(ev.Events == linux.EPOLLERR, tag)
++				delta += netpollready(&toRun, pd, mode)
++			}
++		}
++	}
++	return toRun, delta
++}
+--- a/src/runtime/os_linux64.go
++++ b/src/runtime/os_linux64.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build linux && !(386 || arm || mips || mipsle || (gccgo && (ppc || s390)))
++//go:build linux && !(386 || arm || mips || mipsle || (gccgo && (ppc || s390))) && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/os_linux_generic.go
++++ b/src/runtime/os_linux_generic.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !mips && !mipsle && !mips64 && !mips64le && !s390x && !ppc64 && linux
++//go:build !mips && !mipsle && !mips64 && !mips64le && !s390x && !ppc64 && linux && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/os_linux.go
++++ b/src/runtime/os_linux.go
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
++//go:build !wasm
++
+ package runtime
+ 
+ import (
+--- a/src/runtime/os_linux_noauxv.go
++++ b/src/runtime/os_linux_noauxv.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build linux && !arm && !arm64 && !loong64 && !mips && !mipsle && !mips64 && !mips64le && !s390x && !ppc64 && !ppc64le
++//go:build linux && !arm && !arm64 && !loong64 && !mips && !mipsle && !mips64 && !mips64le && !s390x && !ppc64 && !ppc64le && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/os_linux_novdso.go
++++ b/src/runtime/os_linux_novdso.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build linux && !386 && !amd64 && !arm && !arm64 && !loong64 && !mips64 && !mips64le && !ppc64 && !ppc64le && !riscv64 && !s390x
++//go:build linux && !386 && !amd64 && !arm && !arm64 && !loong64 && !mips64 && !mips64le && !ppc64 && !ppc64le && !riscv64 && !s390x && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/os_linux_wasm.go
++++ b/src/runtime/os_linux_wasm.go
+@@ -0,0 +1,471 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++import (
++	"internal/runtime/atomic"
++	"internal/runtime/syscall/linux"
++	"structs"
++	"unsafe"
++)
++
++func osinit() {
++	// https://webassembly.github.io/spec/core/exec/runtime.html#memory-instances
++	physPageSize = 64 * 1024
++	initBloc()
++	blocMax = uintptr(currentMemory()) * physPageSize // record the initial linear memory size
++	numCPUStartup = getCPUCount()
++	getg().m.procid = 2
++}
++
++func getCPUCount() int32 {
++	return 1
++}
++
++const (
++	_SIGSEGV = 0xb
++	_SIGPIPE = 0xd
++)
++
++const (
++	_EINTR  = 0x4
++	_EAGAIN = 0xb
++)
++
++func sigpanic() {
++	gp := getg()
++	if !canpanic() {
++		throw("unexpected signal during runtime execution")
++	}
++
++	// js only invokes the exception handler for memory faults.
++	gp.sig = _SIGSEGV
++	panicmem()
++}
++
++// func exitThread(wait *uint32)
++// FIXME: wasm doesn't have atomic yet
++func exitThread(wait *atomic.Uint32)
++
++type mOS struct{}
++
++func osyield()
++
++//go:nosplit
++func osyield_no_g() {
++	osyield()
++}
++
++type sigset struct{}
++
++// Called to initialize a new m (including the bootstrap m).
++// Called on the parent thread (main thread in case of bootstrap), can allocate memory.
++func mpreinit(mp *m) {
++	mp.gsignal = malg(32 * 1024)
++	mp.gsignal.m = mp
++}
++
++//go:nosplit
++func usleep_no_g(usec uint32) {
++	usleep(usec)
++}
++
++//go:nosplit
++func sigsave(p *sigset) {
++}
++
++//go:nosplit
++func msigrestore(sigmask sigset) {
++}
++
++//go:nosplit
++//go:nowritebarrierrec
++func clearSignalHandlers() {
++}
++
++//go:nosplit
++func sigblock(exiting bool) {
++}
++
++// Called to initialize a new m (including the bootstrap m).
++// Called on the new thread, cannot allocate memory.
++func minit() {
++}
++
++// Called from dropm to undo the effect of an minit.
++func unminit() {
++}
++
++// Called from exitm, but not from drop, to undo the effect of thread-owned
++// resources in minit, semacreate, or elsewhere. Do not take locks after calling this.
++func mdestroy(mp *m) {
++}
++
++const _NSIG = 65
++
++func signame(sig uint32) string {
++	return ""
++}
++
++func crash() {
++	abort()
++}
++
++// A write to a closed pipe gives EPIPE. os_sigpipe raises the signal where Go programs are killed by it.
++func initsig(preinit bool) {
++	linux.Sigaction(_SIGPIPE, linux.SIG_IGN)
++}
++
++// May run with m.p==nil, so write barriers are not allowed.
++//
++//go:nowritebarrier
++func newosproc(mp *m) {
++	throw("newosproc: not implemented")
++}
++
++//go:linkname os_sigpipe os.sigpipe
++func os_sigpipe() {
++	linux.Sigaction(_SIGPIPE, linux.SIG_DFL)
++	linux.Syscall6(linux.SYS_KILL, uintptr(getpid()), _SIGPIPE, 0, 0, 0, 0)
++	exit(2)
++}
++
++func getpid() int32 {
++	pid, _, _ := linux.Syscall6(linux.SYS_GETPID, 0, 0, 0, 0, 0, 0)
++	return int32(pid)
++}
++
++//go:linkname syscall_now syscall.now
++func syscall_now() (sec int64, nsec int32) {
++	sec, nsec, _ = time_now()
++	return
++}
++
++//go:nosplit
++func cputicks() int64 {
++	// runtime·nanotime() is a poor approximation of CPU ticks that is enough for the profiler.
++	return nanotime()
++}
++
++// gsignalStack is unused on js.
++type gsignalStack struct{}
++
++const preemptMSupported = false
++
++func preemptM(mp *m) {
++	// No threads, so nothing to do.
++}
++
++// getfp returns the frame pointer register of its caller or 0 if not implemented.
++// TODO: Make this a compiler intrinsic
++//
++//go:nosplit
++func getfp() uintptr { return 0 }
++
++func setProcessCPUProfiler(hz int32) {}
++func setThreadCPUProfiler(hz int32)  {}
++
++func sigenable(sig uint32) { linux.Sigaction(sig, linux.SIG_CATCH) }
++func sigignore(sig uint32) { linux.Sigaction(sig, linux.SIG_IGN) }
++func sigdisable(sig uint32) {
++	if sig == _SIGPIPE {
++		sigignore(sig)
++	} else {
++		linux.Sigaction(sig, linux.SIG_DFL)
++	}
++}
++
++func open(name *byte, mode, perm int32) int32 {
++	fd, errno := linux.Open(name, int(mode), uint32(perm))
++	if errno != 0 {
++		return -1
++	}
++	return int32(fd)
++}
++
++func closefd(fd int32) int32 {
++	return int32(linux.Close(int(fd)))
++}
++
++func read(fd int32, p unsafe.Pointer, n int32) int32 {
++	r, _, errno := linux.Syscall6(linux.SYS_READ, uintptr(fd), uintptr(p), uintptr(n), 0, 0, 0)
++	if errno != 0 {
++		return -int32(errno)
++	}
++	return int32(r)
++}
++
++//go:nosplit
++func fcntl(fd, cmd, arg int32) (ret int32, errno int32) {
++	r, _, err := linux.Syscall6(linux.SYS_FCNTL, uintptr(fd), uintptr(cmd), uintptr(arg), 0, 0, 0)
++	if err != 0 {
++		return -1, int32(err)
++	}
++	return int32(r), 0
++}
++
++//go:linkname syscall_runtime_doAllThreadsSyscall syscall.runtime_doAllThreadsSyscall
++//go:uintptrescapes
++func syscall_runtime_doAllThreadsSyscall(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
++	return linux.Syscall6(trap, a1, a2, a3, a4, a5, a6)
++}
++
++// GOARCH=wasm currently has 64 bits pointers, but the WebAssembly host expects
++// pointers to be 32 bits so we use this type alias to represent pointers in
++// structs and arrays passed as arguments to WASI functions.
++//
++// Note that the use of an integer type prevents the compiler from tracking
++// pointers passed to WASI functions, so we must use KeepAlive to explicitly
++// retain the objects that could otherwise be reclaimed by the GC.
++type uintptr32 = uint32
++
++// https://github.com/WebAssembly/WASI/blob/a2b96e81c0586125cc4dc79a5be0b78d9a059925/legacy/preview1/docs.md#-size-u32
++type size = uint32
++
++// https://github.com/WebAssembly/WASI/blob/a2b96e81c0586125cc4dc79a5be0b78d9a059925/legacy/preview1/docs.md#-errno-variant
++type errno = uint32
++
++// https://github.com/WebAssembly/WASI/blob/a2b96e81c0586125cc4dc79a5be0b78d9a059925/legacy/preview1/docs.md#-filesize-u64
++type filesize = uint64
++
++// https://github.com/WebAssembly/WASI/blob/a2b96e81c0586125cc4dc79a5be0b78d9a059925/legacy/preview1/docs.md#-timestamp-u64
++type timestamp = uint64
++
++// https://github.com/WebAssembly/WASI/blob/a2b96e81c0586125cc4dc79a5be0b78d9a059925/legacy/preview1/docs.md#-clockid-variant
++type clockid = uint32
++
++const (
++	clockRealtime  clockid = 0
++	clockMonotonic clockid = 1
++)
++
++// https://github.com/WebAssembly/WASI/blob/a2b96e81c0586125cc4dc79a5be0b78d9a059925/legacy/preview1/docs.md#-iovec-record
++type iovec struct {
++	buf    uintptr32
++	bufLen size
++}
++
++//go:wasmimport wasi_snapshot_preview1 proc_exit
++func exit(code int32)
++
++//go:wasmimport wasi_snapshot_preview1 args_get
++//go:noescape
++func args_get(argv *uintptr32, argvBuf *byte) errno
++
++//go:wasmimport wasi_snapshot_preview1 args_sizes_get
++//go:noescape
++func args_sizes_get(argc, argvBufLen *size) errno
++
++//go:wasmimport wasi_snapshot_preview1 clock_time_get
++//go:noescape
++func clock_time_get(clock_id clockid, precision timestamp, time *timestamp) errno
++
++//go:wasmimport wasi_snapshot_preview1 environ_get
++//go:noescape
++func environ_get(environ *uintptr32, environBuf *byte) errno
++
++//go:wasmimport wasi_snapshot_preview1 environ_sizes_get
++//go:noescape
++func environ_sizes_get(environCount, environBufLen *size) errno
++
++//go:wasmimport wasi_snapshot_preview1 fd_write
++//go:noescape
++func fd_write(fd int32, iovs unsafe.Pointer, iovsLen size, nwritten *size) errno
++
++//go:wasmimport wasi_snapshot_preview1 random_get
++//go:noescape
++func random_get(buf *byte, bufLen size) errno
++
++type eventtype = uint8
++
++const (
++	eventtypeClock eventtype = iota
++	eventtypeFdRead
++	eventtypeFdWrite
++)
++
++type eventrwflags = uint16
++
++const (
++	fdReadwriteHangup eventrwflags = 1 << iota
++)
++
++type userdata = uint64
++
++// The go:wasmimport directive currently does not accept values of type uint16
++// in arguments or returns of the function signature. Most WASI imports return
++// an errno value, which we have to define as uint32 because of that limitation.
++// However, the WASI errno type is intended to be a 16 bits integer, and in the
++// event struct the error field should be of type errno. If we used the errno
++// type for the error field it would result in a mismatching field alignment and
++// struct size because errno is declared as a 32 bits type, so we declare the
++// error field as a plain uint16.
++type event struct {
++	_           structs.HostLayout
++	userdata    userdata
++	error       uint16
++	typ         eventtype
++	fdReadwrite eventFdReadwrite
++}
++
++type eventFdReadwrite struct {
++	_      structs.HostLayout
++	nbytes filesize
++	flags  eventrwflags
++}
++
++type subclockflags = uint16
++
++const (
++	subscriptionClockAbstime subclockflags = 1 << iota
++)
++
++type subscriptionClock struct {
++	_         structs.HostLayout
++	id        clockid
++	timeout   timestamp
++	precision timestamp
++	flags     subclockflags
++}
++
++type subscriptionFdReadwrite struct {
++	_  structs.HostLayout
++	fd int32
++}
++
++type subscription struct {
++	_        structs.HostLayout
++	userdata userdata
++	u        subscriptionUnion
++}
++
++type subscriptionUnion [5]uint64
++
++func (u *subscriptionUnion) eventtype() *eventtype {
++	return (*eventtype)(unsafe.Pointer(&u[0]))
++}
++
++func (u *subscriptionUnion) subscriptionClock() *subscriptionClock {
++	return (*subscriptionClock)(unsafe.Pointer(&u[1]))
++}
++
++func (u *subscriptionUnion) subscriptionFdReadwrite() *subscriptionFdReadwrite {
++	return (*subscriptionFdReadwrite)(unsafe.Pointer(&u[1]))
++}
++
++//go:wasmimport wasi_snapshot_preview1 poll_oneoff
++//go:noescape
++func poll_oneoff(in *subscription, out *event, nsubscriptions size, nevents *size) errno
++
++func write1(fd uintptr, p unsafe.Pointer, n int32) int32 {
++	iov := iovec{
++		buf:    uintptr32(uintptr(p)),
++		bufLen: size(n),
++	}
++	var nwritten size
++	if fd_write(int32(fd), unsafe.Pointer(&iov), 1, &nwritten) != 0 {
++		throw("fd_write failed")
++	}
++	return int32(nwritten)
++}
++
++func usleep(usec uint32) {
++	var in subscription
++	var out event
++	var nevents size
++
++	eventtype := in.u.eventtype()
++	*eventtype = eventtypeClock
++
++	subscription := in.u.subscriptionClock()
++	subscription.id = clockMonotonic
++	subscription.timeout = timestamp(usec) * 1e3
++	subscription.precision = 1e3
++
++	if poll_oneoff(&in, &out, 1, &nevents) != 0 {
++		throw("wasi_snapshot_preview1.poll_oneoff")
++	}
++}
++
++func readRandom(r []byte) int {
++	if random_get(&r[0], size(len(r))) != 0 {
++		return 0
++	}
++	return len(r)
++}
++
++func goenvs() {
++	// arguments
++	var argc size
++	var argvBufLen size
++	if args_sizes_get(&argc, &argvBufLen) != 0 {
++		throw("args_sizes_get failed")
++	}
++
++	argslice = make([]string, argc)
++	if argc > 0 {
++		argv := make([]uintptr32, argc)
++		argvBuf := make([]byte, argvBufLen)
++		if args_get(&argv[0], &argvBuf[0]) != 0 {
++			throw("args_get failed")
++		}
++
++		for i := range argslice {
++			start := argv[i] - uintptr32(uintptr(unsafe.Pointer(&argvBuf[0])))
++			end := start
++			for argvBuf[end] != 0 {
++				end++
++			}
++			argslice[i] = string(argvBuf[start:end])
++		}
++	}
++
++	// environment
++	var environCount size
++	var environBufLen size
++	if environ_sizes_get(&environCount, &environBufLen) != 0 {
++		throw("environ_sizes_get failed")
++	}
++
++	envs = make([]string, environCount)
++	if environCount > 0 {
++		environ := make([]uintptr32, environCount)
++		environBuf := make([]byte, environBufLen)
++		if environ_get(&environ[0], &environBuf[0]) != 0 {
++			throw("environ_get failed")
++		}
++
++		for i := range envs {
++			start := environ[i] - uintptr32(uintptr(unsafe.Pointer(&environBuf[0])))
++			end := start
++			for environBuf[end] != 0 {
++				end++
++			}
++			envs[i] = string(environBuf[start:end])
++		}
++	}
++}
++
++func walltime() (sec int64, nsec int32) {
++	return walltime1()
++}
++
++func walltime1() (sec int64, nsec int32) {
++	var time timestamp
++	if clock_time_get(clockRealtime, 0, &time) != 0 {
++		throw("clock_time_get failed")
++	}
++	return int64(time / 1000000000), int32(time % 1000000000)
++}
++
++func nanotime1() int64 {
++	var time timestamp
++	if clock_time_get(clockMonotonic, 0, &time) != 0 {
++		throw("clock_time_get failed")
++	}
++	return int64(time)
++}
++
++func sysargs(argc int32, argv **byte) {}
+--- a/src/runtime/os_unix.go
++++ b/src/runtime/os_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/os_wasm.go
++++ b/src/runtime/os_wasm.go
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
++//go:build !linux
++
+ package runtime
+ 
+ import (
+--- a/src/runtime/proc.go
++++ b/src/runtime/proc.go
+@@ -3382,6 +3382,19 @@
+ 	gogo(&gp.sched)
+ }
+ 
++var netpolled int64
++
++// netpollOverdue reports whether no poll began in the last 10 ms, and counts
++// on one now if so.
++func netpollOverdue() bool {
++	now := nanotime()
++	if now-netpolled < 10*1000*1000 {
++		return false
++	}
++	netpolled = now
++	return true
++}
++
+ // Finds a runnable goroutine to execute.
+ // Tries to steal from other P's, get g from local or global queue, poll network.
+ // tryWakeP indicates that the returned goroutine is not normal (GC worker, trace
+@@ -3414,6 +3427,14 @@
+ 	// relevant.
+ 	now, pollUntil, _ := pp.timers.check(0, nil)
+ 
++	// Without sysmon, goroutines that are always ready would keep the
++	// network from being polled.
++	if GOARCH == "wasm" && GOOS == "linux" && pp.schedtick%64 == 0 && netpollinited() && netpollOverdue() {
++		list, delta := netpoll(0)
++		injectglist(&list)
++		netpollAdjustWaiters(delta)
++	}
++
+ 	// Try to schedule the trace reader.
+ 	if traceEnabled() || traceShuttingDown() {
+ 		gp := traceReader()
+--- a/src/runtime/retry.go
++++ b/src/runtime/retry.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/rt0_linux_wasm.s
++++ b/src/runtime/rt0_linux_wasm.s
+@@ -0,0 +1,20 @@
++// Copyright 2023 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#include "go_asm.h"
++#include "textflag.h"
++
++TEXT _rt0_wasm_linux(SB),NOSPLIT,$0
++	MOVD $runtime·wasmStack+(m0Stack__size-16)(SB), SP
++
++	I32Const $0 // entry PC_B
++	Call runtime·rt0_go(SB)
++	Drop
++	Call wasm_pc_f_loop(SB)
++
++	Return
++
++TEXT _rt0_wasm_linux_lib(SB),NOSPLIT,$0
++	Call _rt0_wasm_linux(SB)
++	Return
+--- a/src/runtime/security_linux.go
++++ b/src/runtime/security_linux.go
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
++//go:build !wasm
++
+ package runtime
+ 
+ import _ "unsafe"
+--- a/src/runtime/security_nonunix.go
++++ b/src/runtime/security_nonunix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !unix
++//go:build !unix || (linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/security_unix.go
++++ b/src/runtime/security_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/set_vma_name_linux.go
++++ b/src/runtime/set_vma_name_linux.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build linux
++//go:build linux && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/set_vma_name_stub.go
++++ b/src/runtime/set_vma_name_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !linux
++//go:build !linux || (linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/sigaction.go
++++ b/src/runtime/sigaction.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build (linux && !386 && !amd64 && !arm64 && !loong64 && !ppc64le) || (freebsd && !amd64)
++//go:build ((linux && !386 && !amd64 && !arm64 && !loong64 && !ppc64le) || (freebsd && !amd64)) && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/signal_unix.go
++++ b/src/runtime/signal_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/sigqueue.go
++++ b/src/runtime/sigqueue.go
+@@ -28,7 +28,7 @@
+ // unnecessary rechecks of sig.mask, but it cannot lead to missed signals
+ // nor deadlocks.
+ 
+-//go:build !plan9
++//go:build !plan9 && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/sigqueue_linux_wasm.go
++++ b/src/runtime/sigqueue_linux_wasm.go
+@@ -0,0 +1,109 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++import (
++	"internal/runtime/syscall/linux"
++	_ "unsafe" // for go:linkname
++)
++
++// The guest's kernel keeps the signals that the program catches until
++// signalReceiver, called by netpoll, takes them for signal_recv's goroutine.
++var sig struct {
++	pending  uint64
++	caught   uint64
++	ignored  uint64
++	receiver guintptr
++}
++
++func signalBit(s uint32) uint64 {
++	return 1 << (s - 1)
++}
++
++func takeSignals() {
++	if sig.caught != 0 {
++		sig.pending |= linux.Sigtake(sig.caught)
++	}
++}
++
++// signalReceiver returns the goroutine that waits for signals if one has come.
++func signalReceiver() *g {
++	if sig.receiver == 0 {
++		return nil
++	}
++	takeSignals()
++	if sig.pending == 0 {
++		return nil
++	}
++	gp := sig.receiver.ptr()
++	sig.receiver = 0
++	return gp
++}
++
++//go:linkname signal_recv os/signal.signal_recv
++func signal_recv() uint32 {
++	for {
++		takeSignals()
++		for s := uint32(1); s < _NSIG; s++ {
++			if sig.pending&signalBit(s) != 0 {
++				sig.pending &^= signalBit(s)
++				return s
++			}
++		}
++		netpollGenericInit()
++		netpollAdjustWaiters(1)
++		sig.receiver.set(getg())
++		gopark(nil, nil, waitReasonIOWait, traceBlockNet, 1)
++	}
++}
++
++//go:linkname signalWaitUntilIdle os/signal.signalWaitUntilIdle
++func signalWaitUntilIdle() {
++	for {
++		if gp := signalReceiver(); gp != nil {
++			netpollAdjustWaiters(-1)
++			goready(gp, 1)
++		}
++		if sig.receiver != 0 {
++			return
++		}
++		Gosched()
++	}
++}
++
++//go:linkname signal_enable os/signal.signal_enable
++func signal_enable(s uint32) {
++	if s == 0 || s >= _NSIG {
++		return
++	}
++	sig.caught |= signalBit(s)
++	sig.ignored &^= signalBit(s)
++	sigenable(s)
++}
++
++//go:linkname signal_disable os/signal.signal_disable
++func signal_disable(s uint32) {
++	if s == 0 || s >= _NSIG {
++		return
++	}
++	takeSignals()
++	sigdisable(s)
++	sig.caught &^= signalBit(s)
++}
++
++//go:linkname signal_ignore os/signal.signal_ignore
++func signal_ignore(s uint32) {
++	if s == 0 || s >= _NSIG {
++		return
++	}
++	sigignore(s)
++	sig.caught &^= signalBit(s)
++	sig.ignored |= signalBit(s)
++}
++
++//go:linkname signal_ignored os/signal.signal_ignored
++func signal_ignored(s uint32) bool {
++	return s != 0 && s < _NSIG && sig.ignored&signalBit(s) != 0
++}
+--- a/src/runtime/sigtab_linux_generic.go
++++ b/src/runtime/sigtab_linux_generic.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !mips && !mipsle && !mips64 && !mips64le && linux
++//go:build !mips && !mipsle && !mips64 && !mips64le && linux && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/stubs2.go
++++ b/src/runtime/stubs2.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !js && !openbsd && !plan9 && !solaris && !wasip1 && !windows
++//go:build !aix && !darwin && !js && !openbsd && !plan9 && !solaris && !wasip1 && !windows && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/stubs3.go
++++ b/src/runtime/stubs3.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !freebsd && !openbsd && !plan9 && !solaris && !wasip1
++//go:build !aix && !darwin && !freebsd && !openbsd && !plan9 && !solaris && !wasip1 && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/stubs_linux.go
++++ b/src/runtime/stubs_linux.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build linux
++//go:build linux && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/stubs_nonlinux.go
++++ b/src/runtime/stubs_nonlinux.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !linux
++//go:build !linux || (linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/runtime/timestub2.go
++++ b/src/runtime/timestub2.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !freebsd && !openbsd && !solaris && !wasip1 && !windows && !(linux && amd64) && !plan9
++//go:build !aix && !darwin && !freebsd && !openbsd && !solaris && !wasip1 && !windows && !(linux && amd64) && !plan9 && !(linux && wasm)
+ 
+ package runtime
+ 
+--- a/src/syscall/exec_linux.go
++++ b/src/syscall/exec_linux.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build linux
++//go:build linux && !wasm
+ 
+ package syscall
+ 
+--- a/src/syscall/exec_linux_wasm.go
++++ b/src/syscall/exec_linux_wasm.go
+@@ -0,0 +1,277 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package syscall
++
++import (
++	"internal/runtime/syscall/linux"
++	"runtime"
++	"unsafe"
++)
++
++// Linux unshare/clone/clone2/clone3 flags, architecture-independent,
++// copied from linux/sched.h.
++const (
++	CLONE_VM             = 0x00000100 // set if VM shared between processes
++	CLONE_FS             = 0x00000200 // set if fs info shared between processes
++	CLONE_FILES          = 0x00000400 // set if open files shared between processes
++	CLONE_SIGHAND        = 0x00000800 // set if signal handlers and blocked signals shared
++	CLONE_PIDFD          = 0x00001000 // set if a pidfd should be placed in parent
++	CLONE_PTRACE         = 0x00002000 // set if we want to let tracing continue on the child too
++	CLONE_VFORK          = 0x00004000 // set if the parent wants the child to wake it up on mm_release
++	CLONE_PARENT         = 0x00008000 // set if we want to have the same parent as the cloner
++	CLONE_THREAD         = 0x00010000 // Same thread group?
++	CLONE_NEWNS          = 0x00020000 // New mount namespace group
++	CLONE_SYSVSEM        = 0x00040000 // share system V SEM_UNDO semantics
++	CLONE_SETTLS         = 0x00080000 // create a new TLS for the child
++	CLONE_PARENT_SETTID  = 0x00100000 // set the TID in the parent
++	CLONE_CHILD_CLEARTID = 0x00200000 // clear the TID in the child
++	CLONE_DETACHED       = 0x00400000 // Unused, ignored
++	CLONE_UNTRACED       = 0x00800000 // set if the tracing process can't force CLONE_PTRACE on this clone
++	CLONE_CHILD_SETTID   = 0x01000000 // set the TID in the child
++	CLONE_NEWCGROUP      = 0x02000000 // New cgroup namespace
++	CLONE_NEWUTS         = 0x04000000 // New utsname namespace
++	CLONE_NEWIPC         = 0x08000000 // New ipc namespace
++	CLONE_NEWUSER        = 0x10000000 // New user namespace
++	CLONE_NEWPID         = 0x20000000 // New pid namespace
++	CLONE_NEWNET         = 0x40000000 // New network namespace
++	CLONE_IO             = 0x80000000 // Clone io context
++
++	// Flags for the clone3() syscall.
++
++	CLONE_CLEAR_SIGHAND = 0x100000000 // Clear any signal handler and reset to SIG_DFL.
++	CLONE_INTO_CGROUP   = 0x200000000 // Clone into a specific cgroup given the right permissions.
++
++	// Cloning flags intersect with CSIGNAL so can be used with unshare and clone3
++	// syscalls only:
++
++	CLONE_NEWTIME = 0x00000080 // New time namespace
++)
++
++// SysProcIDMap holds Container ID to Host ID mappings used for User Namespaces in Linux.
++// See user_namespaces(7).
++//
++// Note that User Namespaces are not available on a number of popular Linux
++// versions (due to security issues), or are available but subject to AppArmor
++// restrictions like in Ubuntu 24.04.
++type SysProcIDMap struct {
++	ContainerID int // Container ID.
++	HostID      int // Host ID.
++	Size        int // Size.
++}
++
++type SysProcAttr struct {
++	Chroot     string      // Chroot.
++	Credential *Credential // Credential.
++	// Ptrace tells the child to call ptrace(PTRACE_TRACEME).
++	// Call runtime.LockOSThread before starting a process with this set,
++	// and don't call UnlockOSThread until done with PtraceSyscall calls.
++	Ptrace bool
++	Setsid bool // Create session.
++	// Setpgid sets the process group ID of the child to Pgid,
++	// or, if Pgid == 0, to the new child's process ID.
++	Setpgid bool
++	// Setctty sets the controlling terminal of the child to
++	// file descriptor Ctty. Ctty must be a descriptor number
++	// in the child process: an index into ProcAttr.Files.
++	// This is only meaningful if Setsid is true.
++	Setctty bool
++	Noctty  bool // Detach fd 0 from controlling terminal.
++	Ctty    int  // Controlling TTY fd.
++	// Foreground places the child process group in the foreground.
++	// This implies Setpgid. The Ctty field must be set to
++	// the descriptor of the controlling TTY.
++	// Unlike Setctty, in this case Ctty must be a descriptor
++	// number in the parent process.
++	Foreground bool
++	Pgid       int // Child's process group ID if Setpgid.
++	// Pdeathsig, if non-zero, is a signal that the kernel will send to
++	// the child process when the creating thread dies. Note that the signal
++	// is sent on thread termination, which may happen before process termination.
++	// There are more details at https://go.dev/issue/27505.
++	Pdeathsig    Signal
++	Cloneflags   uintptr        // Flags for clone calls.
++	Unshareflags uintptr        // Flags for unshare calls.
++	UidMappings  []SysProcIDMap // User ID mappings for user namespaces.
++	GidMappings  []SysProcIDMap // Group ID mappings for user namespaces.
++	// GidMappingsEnableSetgroups enabling setgroups syscall.
++	// If false, then setgroups syscall will be disabled for the child process.
++	// This parameter is no-op if GidMappings == nil. Otherwise for unprivileged
++	// users this should be set to false for mappings work.
++	GidMappingsEnableSetgroups bool
++	AmbientCaps                []uintptr // Ambient capabilities.
++	UseCgroupFD                bool      // Whether to make use of the CgroupFD field.
++	CgroupFD                   int       // File descriptor of a cgroup to put the new process into.
++	// PidFD, if not nil, is used to store the pidfd of a child, if the
++	// functionality is supported by the kernel, or -1. Note *PidFD is
++	// changed only if the process starts successfully.
++	PidFD *int
++}
++
++const _LINUX_CAPABILITY_VERSION_3 = 0x20080522
++
++type capHeader struct {
++	version uint32
++	pid     int32
++}
++
++type capData struct {
++	effective   uint32
++	permitted   uint32
++	inheritable uint32
++}
++type caps struct {
++	hdr  capHeader
++	data [2]capData
++}
++
++// See CAP_TO_INDEX in linux/capability.h:
++func capToIndex(cap uintptr) uintptr { return cap >> 5 }
++
++// See CAP_TO_MASK in linux/capability.h:
++func capToMask(cap uintptr) uint32 { return 1 << uint(cap&31) }
++
++// Implemented in runtime package.
++func runtime_BeforeFork()
++func runtime_AfterFork()
++func runtime_AfterForkInChild()
++
++func address[T any](p *T) uint32 {
++	return uint32(uintptr(unsafe.Pointer(p)))
++}
++
++func addresses(pointers []*byte) []uint32 {
++	converted := make([]uint32, len(pointers))
++	for i, p := range pointers {
++		converted[i] = address(p)
++	}
++	return converted
++}
++
++// A process cannot be copied: the host starts the program with the files, the
++// directory and the identity asked for, and gives the error of its exec.
++func forkAndExecInChild(argv0 *byte, argv, envv []*byte, chroot, dir *byte, attr *ProcAttr, sys *SysProcAttr, pipe int) (pid int, err Errno) {
++	if chroot != nil || sys.Ptrace || sys.Cloneflags != 0 || sys.Unshareflags != 0 || sys.UidMappings != nil || sys.GidMappings != nil || sys.AmbientCaps != nil || sys.UseCgroupFD {
++		return 0, ENOSYS
++	}
++	argvAddresses, envvAddresses := addresses(argv), addresses(envv)
++	actions := fileActions(attr.Files, pipe)
++	request := linux.SpawnRequest{
++		Path:        address(argv0),
++		Argv:        address(&argvAddresses[0]),
++		Envp:        address(&envvAddresses[0]),
++		Dir:         address(dir),
++		Actions:     address(unsafe.SliceData(actions)),
++		ActionCount: uint32(len(actions)),
++		Sigdefault:  1 << (SIGPIPE - 1),
++	}
++	if sys.Setsid {
++		request.Flags |= linux.SPAWN_SETSID
++	}
++	if sys.Setpgid || sys.Foreground {
++		request.Flags |= linux.SPAWN_SETPGID
++		request.Pgroup = int32(sys.Pgid)
++	}
++	if cred := sys.Credential; cred != nil {
++		request.Flags |= linux.SPAWN_UID | linux.SPAWN_GID
++		request.Uid, request.Gid = cred.Uid, cred.Gid
++		if !cred.NoSetGroups {
++			request.Flags |= linux.SPAWN_GROUPS
++			request.GroupCount = uint32(len(cred.Groups))
++			if len(cred.Groups) > 0 {
++				request.Groups = address(&cred.Groups[0])
++			}
++		}
++	}
++	pid, errno := linux.Spawn(&request)
++	runtime.KeepAlive(argvAddresses)
++	runtime.KeepAlive(envvAddresses)
++	runtime.KeepAlive(actions)
++	runtime.KeepAlive(argv)
++	runtime.KeepAlive(envv)
++	runtime.KeepAlive(argv0)
++	runtime.KeepAlive(dir)
++	runtime.KeepAlive(sys)
++	if errno != 0 {
++		return 0, Errno(errno)
++	}
++	if sys.Foreground {
++		group := int32(sys.Pgid)
++		if group == 0 {
++			group = int32(pid)
++		}
++		RawSyscall(SYS_IOCTL, uintptr(sys.Ctty), TIOCSPGRP, uintptr(unsafe.Pointer(&group)))
++	}
++	if sys.PidFD != nil {
++		*sys.PidFD = -1
++		if fd, _, errno := RawSyscall(_SYS_pidfd_open, uintptr(pid), 0, 0); errno == 0 {
++			*sys.PidFD = int(fd)
++		}
++	}
++	return pid, 0
++}
++
++const _SYS_pidfd_open = 434
++
++// fileActions makes files[i] descriptor i of the child. Those that another one
++// would replace first are copied above them all.
++func fileActions(files []uintptr, pipe int) []linux.SpawnAction {
++	var actions []linux.SpawnAction
++	fds := make([]int32, len(files))
++	next := max(len(files), pipe+1)
++	for i, f := range files {
++		fds[i] = int32(f)
++		next = max(next, int(fds[i])+1)
++	}
++	copies := next
++	for i, fd := range fds {
++		if fd >= 0 && int(fd) < i {
++			actions = append(actions, linux.SpawnAction{Op: linux.SPAWN_DUP2, Fd: int32(next), Arg: fd})
++			fds[i] = int32(next)
++			next++
++		}
++	}
++	for i, fd := range fds {
++		if fd < 0 {
++			actions = append(actions, linux.SpawnAction{Op: linux.SPAWN_CLOSE, Fd: int32(i)})
++		} else {
++			actions = append(actions, linux.SpawnAction{Op: linux.SPAWN_DUP2, Fd: int32(i), Arg: fd})
++		}
++	}
++	for fd := copies; fd < next; fd++ {
++		actions = append(actions, linux.SpawnAction{Op: linux.SPAWN_CLOSE, Fd: int32(fd)})
++	}
++	for fd := len(files); fd < 3; fd++ {
++		actions = append(actions, linux.SpawnAction{Op: linux.SPAWN_CLOSE, Fd: int32(fd)})
++	}
++	return actions
++}
++
++func forkAndExecFailureCleanup(attr *ProcAttr, sys *SysProcAttr) {
++	if sys.PidFD != nil && *sys.PidFD != -1 {
++		Close(*sys.PidFD)
++		*sys.PidFD = -1
++	}
++}
++
++// execve runs the program in a child, as nothing can replace this one, and
++// exits as it does.
++func execve(argv0 *byte, argv, envv []*byte) Errno {
++	pid, errno := forkAndExecInChild(argv0, argv, envv, nil, nil, &ProcAttr{Files: []uintptr{0, 1, 2}}, &zeroSysProcAttr, 0)
++	if errno != 0 {
++		return errno
++	}
++	var status WaitStatus
++	for {
++		if _, err := Wait4(pid, &status, 0, nil); err != EINTR {
++			break
++		}
++	}
++	if status.Signaled() {
++		linux.Sigaction(uint32(status.Signal()), linux.SIG_DFL)
++		Kill(Getpid(), status.Signal())
++	}
++	Exit(status.ExitStatus())
++	return 0
++}
+--- a/src/syscall/exec_unix.go
++++ b/src/syscall/exec_unix.go
+@@ -295,10 +295,7 @@
+ 		err1 = execveLibc(argv0p, &argvp[0], &envvp[0])
+ 
+ 	default:
+-		_, _, err1 = RawSyscall(SYS_EXECVE,
+-			uintptr(unsafe.Pointer(argv0p)),
+-			uintptr(unsafe.Pointer(&argvp[0])),
+-			uintptr(unsafe.Pointer(&envvp[0])))
++		err1 = execve(argv0p, argvp, envvp)
+ 	}
+ 	runtime_AfterExec()
+ 	return err1
+--- a/src/syscall/execve_unix.go
++++ b/src/syscall/execve_unix.go
+@@ -0,0 +1,17 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build unix && !(linux && wasm)
++
++package syscall
++
++import "unsafe"
++
++func execve(argv0 *byte, argv, envv []*byte) Errno {
++	_, _, err := RawSyscall(SYS_EXECVE,
++		uintptr(unsafe.Pointer(argv0)),
++		uintptr(unsafe.Pointer(&argv[0])),
++		uintptr(unsafe.Pointer(&envv[0])))
++	return err
++}
+--- a/src/syscall/mmap_linux_wasm.go
++++ b/src/syscall/mmap_linux_wasm.go
+@@ -0,0 +1,47 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package syscall
++
++import "unsafe"
++
++//go:nosplit
++func rawSyscallNoError(trap, a1, a2, a3 uintptr) (r1, r2 uintptr) {
++	r1, r2, _ = RawSyscall(trap, a1, a2, a3)
++	return
++}
++
++// newMapping keeps the bytes of the last mapping from the garbage collector
++// until the caller of mmap has a pointer to them.
++var newMapping []byte
++
++// mmap copies what a mapping would show, as no page can be mapped.
++func mmap(addr uintptr, length uintptr, prot int, flags int, fd int, offset int64) (xaddr uintptr, err error) {
++	if addr != 0 || flags&MAP_SHARED != 0 && prot&PROT_WRITE != 0 {
++		return 0, ENODEV
++	}
++	data := make([]byte, length)
++	if flags&MAP_ANON == 0 {
++		for read := 0; read < len(data); {
++			n, err := pread(fd, data[read:], offset+int64(read))
++			if err == EINTR {
++				continue
++			}
++			if err != nil {
++				return 0, err
++			}
++			if n == 0 {
++				break
++			}
++			read += n
++		}
++	}
++	newMapping = data
++	return uintptr(unsafe.Pointer(&data[0])), nil
++}
++
++func munmap(addr uintptr, length uintptr) (err error) {
++	newMapping = nil
++	return nil
++}
+--- a/src/syscall/syscall_linux_asm.go
++++ b/src/syscall/syscall_linux_asm.go
+@@ -0,0 +1,10 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build linux && !wasm
++
++package syscall
++
++func rawSyscallNoError(trap, a1, a2, a3 uintptr) (r1, r2 uintptr)
++func rawVforkSyscall(trap, a1, a2, a3 uintptr) (r1 uintptr, err Errno)
+--- a/src/syscall/syscall_linux.go
++++ b/src/syscall/syscall_linux.go
+@@ -71,7 +71,9 @@
+ //go:nosplit
+ //go:linkname Syscall
+ func Syscall(trap, a1, a2, a3 uintptr) (r1, r2 uintptr, err Errno) {
+-	runtime_entersyscall()
++	if !oneThread {
++		runtime_entersyscall()
++	}
+ 	// N.B. Calling RawSyscall here is unsafe with atomic coverage
+ 	// instrumentation and race mode.
+ 	//
+@@ -85,7 +87,9 @@
+ 	// This is typically not a problem in the runtime because cmd/go avoids
+ 	// adding coverage instrumentation to the runtime in race mode.
+ 	r1, r2, err = RawSyscall6(trap, a1, a2, a3, 0, 0, 0)
+-	runtime_exitsyscall()
++	if !oneThread {
++		runtime_exitsyscall()
++	}
+ 	return
+ }
+ 
+@@ -93,14 +97,18 @@
+ //go:nosplit
+ //go:linkname Syscall6
+ func Syscall6(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err Errno) {
+-	runtime_entersyscall()
++	if !oneThread {
++		runtime_entersyscall()
++	}
+ 	r1, r2, err = RawSyscall6(trap, a1, a2, a3, a4, a5, a6)
+-	runtime_exitsyscall()
++	if !oneThread {
++		runtime_exitsyscall()
++	}
+ 	return
+ }
+ 
+-func rawSyscallNoError(trap, a1, a2, a3 uintptr) (r1, r2 uintptr)
+-func rawVforkSyscall(trap, a1, a2, a3 uintptr) (r1 uintptr, err Errno)
++// oneThread is for wasm, where a system call holds up every goroutine.
++const oneThread = runtime.GOARCH == "wasm"
+ 
+ /*
+  * Wrapped
+--- a/src/vendor/golang.org/x/sys/cpu/cpu_linux.go
++++ b/src/vendor/golang.org/x/sys/cpu/cpu_linux.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !386 && !amd64 && !amd64p32 && !arm64
++//go:build !386 && !amd64 && !amd64p32 && !arm64 && !wasm
+ 
+ package cpu
+ 

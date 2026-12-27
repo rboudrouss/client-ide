@@ -1,0 +1,38 @@
+--- a/src/runtime/alg.go
++++ b/src/runtime/alg.go
+@@ -147,7 +147,7 @@
+ 	a := (*iface)(p)
+ 	tab := a.tab
+ 	if tab == nil {
+-		return h
++		return trimHash(h)
+ 	}
+ 	t := tab.Type
+ 	if t.Equal == nil {
+@@ -178,7 +178,7 @@
+ 	a := (*eface)(p)
+ 	t := a._type
+ 	if t == nil {
+-		return h
++		return trimHash(h)
+ 	}
+ 	if t.Equal == nil {
+ 		// See comment in interhash above.
+@@ -246,7 +246,7 @@
+ 		for i := uintptr(0); i < a.Len; i++ {
+ 			h = typehash(a.Elem, add(p, i*a.Elem.Size_), h)
+ 		}
+-		return h
++		return trimHash(h)
+ 	case abi.Struct:
+ 		s := (*structtype)(unsafe.Pointer(t))
+ 		for _, f := range s.Fields {
+@@ -255,7 +255,7 @@
+ 			}
+ 			h = typehash(f.Typ, add(p, f.Offset), h)
+ 		}
+-		return h
++		return trimHash(h)
+ 	default:
+ 		// Should never happen, as typehash should only be called
+ 		// with comparable types.

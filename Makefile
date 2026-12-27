@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python image site dev preview test bench bench-browser
+.PHONY: all unkernel llvm ocaml python go image site dev preview test bench bench-browser
 
-all: unkernel llvm ocaml python image site
+all: unkernel llvm ocaml python go image site
 
 -include config.mk
 
@@ -51,6 +51,9 @@ dune_SHA := c2ccf8bc6b17afa47c450297357496303aa7c8680e329b79d98c68e35013a118
 
 ocamlformat_URL := https://github.com/ocaml-ppx/ocamlformat/releases/download/0.30.0/ocamlformat-0.30.0.tbz
 ocamlformat_SHA := 586a5cc2f4aa5949d2059189eb2dd25d3505fc9224f4b07b994ca819ec640de4
+
+go_URL := https://go.dev/dl/go1.26.12.linux-amd64.tar.gz
+go_SHA := 625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
 
 python_URL := https://www.python.org/ftp/python/3.14.11/Python-3.14.11.tar.xz
 python_SHA := 700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335
@@ -287,9 +290,49 @@ $(OUT)/bin/ocamlformat: $(SRC)/ocamlformat/.fetched $(BUILD)/ocaml/emscripten.o
 	  -l $(BUILD)/ocaml/emscripten.o -- $(OCAML_LINK_FLAGS)
 	cp $(BUILD)/ocaml/ocamlformat.wasm $@
 
+GO_ROOT := $(OUT)/go
+GO_TOOLS := asm cgo compile cover fix link preprofile vet
+GO_HOST_TOOLS := asm compile link
+GO_ENV = PATH="$(SRC)/go/bin:$$PATH" GOROOT=$(SRC)/go GOTOOLCHAIN=local GOFLAGS=-p=$(JOBS) GOPATH=$(BUILD)/go/path
+
+go: $(GO_ROOT)/.built $(OUT)/bin/gopls
+
+$(SRC)/go/.ported: $(SRC)/go/.fetched deps/go/copy-arm64.sh deps/go/x-sys.sh $(wildcard deps/go/x-sys/*)
+	deps/go/copy-arm64.sh $(SRC)/go
+	deps/go/x-sys.sh $(SRC)/go/src/cmd/vendor/golang.org/x/sys
+	cd $(SRC)/go/src
+	export GOCACHE=$(BUILD)/go/host-cache
+	$(GO_ENV) $(NICE) go build -o $(BUILD)/go/go cmd/go
+	for tool in $(GO_HOST_TOOLS); do $(GO_ENV) $(NICE) go build -o $(BUILD)/go/$$tool cmd/$$tool; done
+	cd $(BUILD)/go
+	cp go $(SRC)/go/bin
+	cp $(GO_HOST_TOOLS) $(SRC)/go/pkg/tool/linux_amd64
+	touch $@
+
+$(GO_ROOT)/.built: $(SRC)/go/.ported
+	mkdir -p $(GO_ROOT)/bin $(GO_ROOT)/pkg/tool/linux_wasm
+	cd $(SRC)/go
+	export GOCACHE=$(BUILD)/go/cache GOOS=linux GOARCH=wasm
+	for tool in go gofmt; do $(GO_ENV) $(NICE) go build -trimpath -ldflags='-s -w' -o $(GO_ROOT)/bin/$$tool cmd/$$tool; done
+	for tool in $(GO_TOOLS); do $(GO_ENV) $(NICE) go build -trimpath -ldflags='-s -w' -o $(GO_ROOT)/pkg/tool/linux_wasm/$$tool cmd/$$tool; done
+	rsync -a --delete --exclude='*_test.go' --exclude=testdata --exclude=/src/cmd src lib VERSION $(GO_ROOT)
+	rsync -a pkg/include $(GO_ROOT)/pkg
+	sed 's/^GOTOOLCHAIN=.*/GOTOOLCHAIN=local/' go.env > $(GO_ROOT)/go.env
+	ln -sf ../go/bin/{go,gofmt} $(OUT)/bin
+	touch $@
+
+$(OUT)/bin/gopls: $(SRC)/go/.ported $(wildcard deps/gopls/*)
+	mkdir -p $(SRC)/gopls
+	cp deps/gopls/* $(SRC)/gopls
+	export GOCACHE=$(BUILD)/go/cache
+	cd $(SRC)/gopls
+	$(GO_ENV) go mod vendor
+	$(CURDIR)/deps/go/x-sys.sh vendor/golang.org/x/sys
+	$(GO_ENV) GOOS=linux GOARCH=wasm $(NICE) go build -trimpath -ldflags='-s -w' -o $@ golang.org/x/tools/gopls
+
 image: $(OUT)/image.erofs
 
-$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3
+$(OUT)/image.erofs: vm/image.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/clang $(OUT)/bin/lld $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
 	$(NICE) node vm/image.mjs $(OUT)
 
 VITE := env OUT=$(OUT) SRC=$(SRC) node_modules/.bin/vite
@@ -313,6 +356,8 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/ocaml.mjs $(OUT)
 	node tests/ocamllsp.mjs $(OUT)
 	node tests/python.mjs $(OUT)
+	node tests/go.mjs $(OUT)
+	node tests/gopls.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 
 bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
