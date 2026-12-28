@@ -5,6 +5,7 @@ import { announcePorts } from './ports/ports.js';
 import { PROJECT } from './projects/current.js';
 
 const SHELL = '/bin/bash';
+const SHELLS = ['bash', SHELL];
 const withoutMissing = (env) => Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === 'string'));
 
 class GuestProcess extends SimpleTerminalProcess {
@@ -25,9 +26,10 @@ class GuestProcess extends SimpleTerminalProcess {
   }
 
   async start() {
-    const { executable = SHELL, args = ['-l'], cwd, env } = this.#config;
+    const { executable = SHELL, args = [], cwd, env } = this.#config;
+    const isPlainShell = SHELLS.includes(executable) && !args.length;
     const vm = await this.#guest;
-    const process = await vm.spawn(executable, [args].flat(), {
+    const process = await vm.spawn(isPlainShell ? SHELL : executable, isPlainShell ? ['-l'] : [args].flat(), {
       ...this.#size,
       cwd: (cwd?.path ?? cwd) || PROJECT,
       env: withoutMissing({ ...ENVIRONMENT, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...env }),

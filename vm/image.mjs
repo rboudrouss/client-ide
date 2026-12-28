@@ -32,7 +32,7 @@ await check(`
   cp -a /opt/wasm/stubs/. /tmp/root/opt/wasm
   install -D /opt/wasm/guest/files /tmp/root/usr/lib/client-ide/files
   install -D -m 755 /mnt/guest/apk /tmp/root/usr/local/bin/apk
-  install -D -m 644 /mnt/guest/profile.sh /tmp/root/etc/profile.d/client-ide.sh
+  install -D -m 644 /mnt/guest/profile.sh /tmp/root/etc/profile.d/zz-client-ide.sh
   cp /etc/apk/world /tmp/root/usr/lib/client-ide/world
   date -u +%Y%m%d%H%M%S > /tmp/root/usr/lib/kw-image
   install -D /opt/wasm/unkernel/kwwasi /tmp/root/opt/wasm/unkernel/kwwasi
