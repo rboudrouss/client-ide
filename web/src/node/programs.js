@@ -1,4 +1,3 @@
-import { resolve } from '@jspm/core/nodelibs/path';
 import { errorNamed } from '../machine-files.js';
 import { concatenate } from '../network/bytes.js';
 import { NodeHost, newVsockPort } from './host.js';
@@ -197,7 +196,7 @@ class Program extends NodeHost {
     };
     const host = this.openPort();
     this.#worker.postMessage({
-      script: readsScript ? undefined : options.source ?? resolve(cwd, options.script),
+      script: readsScript ? undefined : options.source ?? options.script,
       evaluated: options.source !== undefined || readsScript, readsScript, isPrinted: options.isPrinted, isModule: options.type === 'module',
       args: options.args, execArgv: options.execArgv, required: options.required, imported: options.imported,
       env, cwd, pid, program: { tty, rows, columns, ppid, execPath: EXEC_PATH }, host, port: port2,

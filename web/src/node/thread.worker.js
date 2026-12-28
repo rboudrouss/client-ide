@@ -1,3 +1,4 @@
+import { resolve } from '@jspm/core/nodelibs/path';
 import { createRuntime } from './runtime.js';
 import { readableFrom } from './streams.js';
 
@@ -27,7 +28,7 @@ self.onmessage = async ({ data: settings }) => {
     },
   };
   const runtime = createRuntime({
-    port: host, env, cwd, pid, argv: [...evaluated ? [] : [script], ...args], execArgv, stdin: stdin && readableFrom(stdin), parent, hasChannel: isProcess, thread: isProcess || isMain ? undefined : { workerData, threadId }, program,
+    port: host, env, cwd, pid, argv: [...evaluated ? [] : [resolve(cwd, script)], ...args], execArgv, stdin: stdin && readableFrom(stdin), parent, hasChannel: isProcess, thread: isProcess || isMain ? undefined : { workerData, threadId }, program,
   });
   const { activity, bridge, process, modules, loader } = runtime;
   const fail = (error) => {
@@ -59,7 +60,7 @@ self.onmessage = async ({ data: settings }) => {
   const run = async () => {
     for (const name of required) loader.requireFrom(`${cwd}/noop.js`)(name);
     for (const name of imported) await loader.import(name, cwd);
-    if (!evaluated) return loader.runMain(script);
+    if (!evaluated) return loader.runMain(resolve(cwd, script));
     const source = readsScript ? new TextDecoder().decode(bridge.callSync('readInput')) : script;
     if (!isMain || isModule) return loader.evaluate(source, { directory: cwd, isModule });
     const result = await loader.evaluateScript(source, cwd);

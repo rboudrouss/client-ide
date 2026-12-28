@@ -1,5 +1,6 @@
 import { Buffer } from '@jspm/core/nodelibs/buffer';
 import EventEmitter from '@jspm/core/nodelibs/events';
+import { parseOptions } from './options.js';
 import { EXEC_PATH, newPid } from './process.js';
 import { startThread } from './thread.js';
 import { readableFrom, writableTo } from './streams.js';
@@ -121,14 +122,16 @@ export function createChildProcess(runtime) {
   class NodeProcess extends ChildProcess {
     #thread;
 
-    constructor(script, args, options) {
+    constructor(given, options) {
       super();
+      const firstArgument = given.findIndex((arg) => !arg.startsWith('-'));
+      const { script, source, args, execArgv, required, imported } = parseOptions(given) ?? { script: given[firstArgument], args: given.slice(firstArgument + 1) };
       this.connected = true;
       this.pid = newPid();
       this.spawnfile = process.execPath;
-      this.spawnargs = [process.execPath, script, ...args];
+      this.spawnargs = [process.execPath, ...given];
       this.#thread = startThread(runtime, {
-        script, args, env: environment(options.env ?? process.env), cwd: asPath(options.cwd) ?? process.cwd(), pid: this.pid, isProcess: true, program: program && { ...program, tty: descriptors(options.stdio ?? (options.silent ? 'pipe' : 'inherit')).map((fd) => program.tty[fd] ?? false) },
+        script: source ?? script, evaluated: source !== undefined, args, execArgv, required, imported, env: environment(options.env ?? process.env), cwd: asPath(options.cwd) ?? process.cwd(), pid: this.pid, isProcess: true, program: program && { ...program, tty: descriptors(options.stdio ?? (options.silent ? 'pipe' : 'inherit')).map((fd) => program.tty[fd] ?? false) },
       }, {
         message: (message) => this.emit('message', message),
         error: (error) => console.error(error),
@@ -162,13 +165,12 @@ export function createChildProcess(runtime) {
     const { file, args, options } = normalize(command, commandArgs, commandOptions);
     const hasChannel = program && [process.execPath, 'node'].includes(file) && Array.isArray(options.stdio) && options.stdio.includes('ipc');
     if (file !== EXEC_PATH && !hasChannel) return new GuestProcess(file, args, options);
-    const script = args.findIndex((arg) => !arg.startsWith('-'));
-    return new NodeProcess(args[script], args.slice(script + 1), { stdio: 'pipe', ...options });
+    return new NodeProcess(args, { stdio: 'pipe', ...options });
   };
 
-  const fork = (script, args, options) => (Array.isArray(args)
-    ? new NodeProcess(asPath(script), args, options ?? {})
-    : new NodeProcess(asPath(script), [], args ?? {}));
+  const fork = (script, args, options = {}) => (Array.isArray(args)
+    ? new NodeProcess([...options.execArgv ?? [], ...script ? [asPath(script)] : [], ...args], options)
+    : fork(script, [], args ?? options));
 
   const failed = (command, { code, signal, stdout, stderr }) => Object.assign(new Error(`Command failed: ${command}\n${stderr}`), { code, signal, killed: false, cmd: command, stdout, stderr });
   const outputs = (chunks, encoding = 'utf8') => {

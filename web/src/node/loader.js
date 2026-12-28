@@ -159,6 +159,7 @@ export class Loader {
     return undefined;
   }
 
+  #notCommonJs = new WeakSet();
   #modulesLoaded = new Set();
   #unfinished = new Map();
 
@@ -272,7 +273,16 @@ export class Loader {
   }
 
   compile(module, source, filename) {
-    this.#runCommonJs(Object.assign(module, { filename: module.filename ?? filename }), this.#build(COMMONJS_PARAMETERS, withDynamicImports(source), filename));
+    let wrapper;
+    try {
+      wrapper = this.#build(COMMONJS_PARAMETERS, withDynamicImports(source), filename);
+    } catch (error) {
+      if (NOT_COMMONJS.test(error.message)) this.#notCommonJs.add(error);
+      throw error;
+    }
+    module.filename ??= filename;
+    const require = this.requireFrom(filename);
+    return wrapper.call(module.exports, module.exports, require, module, filename, dirname(filename), this.#importLater(filename));
   }
 
   #build(parameters, code, filename, isAsync) {
@@ -283,22 +293,15 @@ export class Loader {
     const { filename } = module;
     const source = TYPESCRIPT.test(extname(filename)) ? withoutTypes(original) : original;
     if (!isModule) {
-      let wrapper;
       try {
-        wrapper = this.#build(COMMONJS_PARAMETERS, withDynamicImports(source), filename);
+        module._compile(source, filename);
+        module.loaded = true;
+        return undefined;
       } catch (error) {
-        if (!NOT_COMMONJS.test(error.message)) throw error;
+        if (!this.#notCommonJs.has(error)) throw error;
       }
-      if (wrapper) return this.#runCommonJs(module, wrapper);
     }
     return this.#runModule(module, source);
-  }
-
-  #runCommonJs(module, wrapper) {
-    const { filename, path } = module;
-    const require = this.requireFrom(filename);
-    wrapper.call(module.exports, module.exports, require, module, filename, path, this.#importLater(filename));
-    module.loaded = true;
   }
 
   #runModule(module, source) {
