@@ -1,6 +1,6 @@
 import { openIde } from './browser.mjs';
 
-const { page, openPage, test, palette, inGuest, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
+const { page, openPage, test, palette, inGuest, untilFile, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 const ready = (tab) => tab.waitForFunction(() => window.vm, undefined, { timeout: 30_000 });
 const run = async (tab, command) => (await tab.evaluate((text) => window.vm.exec('sh', ['-c', text], { cwd: '/home/user/project' }), command));
 const expect = async (command, wanted, tab = page) => {
@@ -35,7 +35,7 @@ await test('programs watching the project see what the editor saves', async () =
     done
     sleep 3`);
   await type('watched.txt', 'two');
-  await page.waitForFunction(async () => (await window.vm.exec('sh', ['-c', 'cat /tmp/watch-*'])).stdout === 'watched.txt\nwatched.txt\n', undefined, { timeout: 10_000 });
+  await untilFile('/tmp/watch-*', 'watched.txt\nwatched.txt');
 });
 await test('a second tab shares the machine', async () => {
   await inGuest('echo shared > /tmp/shared; echo shared > shared.txt');

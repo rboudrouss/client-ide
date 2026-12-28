@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { openIde } from './browser.mjs';
 
-const { page, test, inGuest, palette, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
+const { page, test, inGuest, until, palette, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 const expectFile = async (path, content) => {
   const { stdout } = await inGuest(`cat ${path}`);
   if (!stdout.includes(content)) throw new Error(`${path}: ${stdout}`);
@@ -49,6 +49,6 @@ await test('a project is deleted', async () => {
   await palette('Project: Delete Project...');
   await answer('other');
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
-  await page.waitForFunction(async () => !(await indexedDB.databases()).some(({ name }) => name === 'client-ide/other'), undefined, { timeout: 10_000 });
+  await until(() => page.evaluate(async () => !(await indexedDB.databases()).some(({ name }) => name === 'client-ide/other')));
 });
 await finish();

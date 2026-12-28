@@ -1,6 +1,6 @@
 import { openIde } from './browser.mjs';
 
-const { page, test, palette, inGuest, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
+const { page, test, palette, inGuest, untilFile, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 
 const addLanguage = async (name, example) => {
   await palette('Languages: Add a Language...');
@@ -18,7 +18,7 @@ await test('its example is ready to run', async () => {
   await page.waitForTimeout(500);
   await page.locator('.terminal .xterm-screen').first().click();
   await page.keyboard.type(' > /tmp/lua-output\n');
-  await page.waitForFunction(async () => (await window.vm.exec('cat', ['/tmp/lua-output'])).stdout === 'Hello from Lua\n', undefined, { timeout: 20_000 });
+  await untilFile('/tmp/lua-output', 'Hello from Lua');
 });
 await test('its language server answers', async () => {
   await page.locator('.monaco-editor .view-lines').getByText('Hello from Lua').click();

@@ -72,10 +72,17 @@ export async function openIde({ screenshots, ignored } = {}) {
 
   const inGuest = (command, input) => page.evaluate(([command, input]) => window.vm.exec('sh', ['-c', `cd /home/user/project && ${command}`], { input }), [command, input]);
 
+  const until = async (check, timeout = 20_000) => {
+    for (const start = Date.now(); !await check(); await page.waitForTimeout(100)) {
+      if (Date.now() - start > timeout) throw new Error(`never happened: ${check}`);
+    }
+  };
+  const untilFile = (path, content) => until(async () => (await inGuest(`cat ${path}`)).stdout.trim() === content);
+
   const finish = async () => {
     await close();
     process.exit(failures ? 1 : 0);
   };
 
-  return { page, openPage, test, run, palette, installExtension, inGuest, guestReady, finish };
+  return { page, openPage, test, run, palette, installExtension, inGuest, until, untilFile, guestReady, finish };
 }

@@ -1,6 +1,6 @@
 import { openIde } from './browser.mjs';
 
-const { page, test, inGuest, palette, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
+const { page, test, inGuest, until, palette, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 const changes = page.locator('.scm-view .monaco-list-rows');
 const git = async (command) => {
   const { exitCode, stdout, stderr } = await inGuest(`git ${command}`);
@@ -52,6 +52,6 @@ await test('a push asks for a name and a password', async () => {
     await page.keyboard.press('Enter');
   }
   const expected = `Basic ${btoa('someone:secret')}`;
-  await page.waitForFunction(async (text) => (await window.vm.exec('cat', ['/tmp/requests'])).stdout.includes(text), expected, { timeout: 20_000 });
+  await until(async () => (await inGuest('cat /tmp/requests')).stdout.includes(expected));
 });
 await finish();
