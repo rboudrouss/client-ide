@@ -1,7 +1,7 @@
 import './extensions/linux.js';
 import { setAsDefaultApi } from './extension.js';
 import './workers.js';
-import { getService, ILifecycleService, initialize } from '@codingame/monaco-vscode-api';
+import { getService, ILifecycleService, initialize, ITaskService } from '@codingame/monaco-vscode-api';
 import { LifecyclePhase } from '@codingame/monaco-vscode-api/vscode/vs/workbench/services/lifecycle/common/lifecycle';
 import { initUserConfiguration } from '@codingame/monaco-vscode-configuration-service-override';
 import { createIndexedDBProviders, registerFileSystemOverlay } from '@codingame/monaco-vscode-files-service-override';
@@ -13,6 +13,7 @@ import { GALLERY, installExtensionsInMachine, restoreExtensions } from './extens
 import { NODE_PORT } from './extensions/paths.js';
 import { HOME } from './environment.js';
 import { ORIGIN } from './ports/connection.js';
+import './ports/attributes.js';
 import { startPorts } from './ports/ports.js';
 import { registerProjectCommands } from './projects/commands.js';
 import { addressOf, NAME, PROJECT } from './projects/current.js';
@@ -78,6 +79,7 @@ await initialize(services(new GuestTerminals(guest)), document.querySelector('#w
 }, { userHome: vscode.Uri.file(HOME) });
 
 await setAsDefaultApi();
+(await getService(ITaskService)).registerSupportedExecutions(true, true, true);
 await startSearch(files);
 startLanguageServers(guest, files);
 registerProjectCommands(guest, project.fs);

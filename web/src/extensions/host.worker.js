@@ -3,6 +3,7 @@ import './node-buffer.js';
 import { join } from '@jspm/core/nodelibs/path';
 import '@codingame/monaco-vscode-api/workers/extensionHost.worker';
 import { ExtHostExtensionService } from '@codingame/monaco-vscode-api/vscode/vs/workbench/api/worker/extHostExtensionService';
+import './terminals.js';
 import { ENVIRONMENT, HOME } from '../environment.js';
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
 import { inMachine, NODE_PORT } from './paths.js';
@@ -22,10 +23,12 @@ self.onmessage = (event) => {
 const isInMachine = ({ extensionLocation }) => extensionLocation.scheme === 'file';
 
 let runtime;
-async function startRuntime(external) {
+let provided = () => undefined;
+async function createSharedRuntime() {
   const [{ createRuntime }, port] = await Promise.all([import('../node/runtime.js'), nodePort.promise]);
-  return createRuntime({ port, env: { ...ENVIRONMENT }, cwd: HOME, external, Worker: NativeWorker });
+  return createRuntime({ port, env: { ...ENVIRONMENT }, cwd: HOME, external: (request, from) => provided(request, from), Worker: NativeWorker });
 }
+const startRuntime = () => (runtime ??= createSharedRuntime());
 
 const { _loadCommonJSModule: loadBrowserModule, $deltaExtensions: changeExtensions } = ExtHostExtensionService.prototype;
 Object.assign(ExtHostExtensionService.prototype, {
@@ -36,8 +39,8 @@ Object.assign(ExtHostExtensionService.prototype, {
   async _loadCommonJSModule(extension, module, times) {
     if (!extension || !isInMachine(extension)) return loadBrowserModule.call(this, extension, module, times);
     await this._extHostLocalizationService.initializeLocalizedMessages(extension);
-    runtime ??= startRuntime((request, from) => (request === 'vscode' ? this._fakeModules.getModule(request, module.with({ path: from })) : undefined));
-    const { loader } = await runtime;
+    provided = (request, from) => (request === 'vscode' ? this._fakeModules.getModule(request, module.with({ path: from })) : undefined);
+    const { loader } = await startRuntime();
     const load = async (path) => {
       await loader.import(path, '/');
       return loader.load(loader.resolve(path, '/'));
