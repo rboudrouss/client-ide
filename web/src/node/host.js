@@ -2,7 +2,7 @@ import { errorNamed } from '../machine-files.js';
 import { answerFromBrowser } from '../network/fetch.js';
 import { writeSharedAnswer } from './shared-answer.js';
 
-const RELAY = '/usr/lib/client-ide/relay';
+const RELAY = '/usr/lib/client-ide/site/programs/relay';
 const FIRST_VSOCK_PORT = 0x10000;
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
 const NEWLINE = 10;

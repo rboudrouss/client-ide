@@ -23,6 +23,7 @@ import { registerLanguageCommands } from './languages/commands.js';
 import { startLanguageServers } from './language-servers.js';
 import { MachineFiles } from './machine-files.js';
 import { NodeHost } from './node/host.js';
+import './extensions/built-in.js';
 import './ocaml.js';
 import { startSearch } from './search.js';
 import { services } from './services.js';

@@ -25,7 +25,7 @@ const files = {
 
 const serveOut = (middlewares) => {
   middlewares.use('/files', (request, response) => serveFile(OUT, new URL(request.url, 'http://localhost').pathname, request, response));
-  middlewares.use('/extensions', (request, response) => serveFile(BUILT, new URL(request.url, 'http://localhost').pathname, request, response));
+  for (const directory of DELIVERED) middlewares.use(`/${directory}`, (request, response) => serveFile(join(OUT, directory), new URL(request.url, 'http://localhost').pathname, request, response));
   middlewares.use('/proxy', (request, response) => proxy(request, response).catch((error) => response.writeHead(502).end(error.message)));
 };
 
@@ -37,23 +37,26 @@ const serviceWorker = {
   },
 };
 
-const BUILT = join(OUT, 'extensions');
-const extensionFiles = (name) => readdirSync(join(BUILT, name), { recursive: true, withFileTypes: true })
+const DELIVERED = ['extensions', 'programs'];
+const filesBelow = (directory) => readdirSync(directory, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())
-  .map((entry) => relative(join(BUILT, name), join(entry.parentPath, entry.name)));
+  .map((entry) => relative(directory, join(entry.parentPath, entry.name)));
 
-const MODULE = 'virtual:machine-extensions';
-const machineExtensions = {
-  name: 'machine-extensions',
+const MODULE = 'virtual:machine-files';
+const machineFiles = {
+  name: 'machine-files',
   resolveId: (id) => (id === MODULE ? `\0${MODULE}` : undefined),
   load(id) {
     if (id !== `\0${MODULE}`) return undefined;
-    const extensions = readdirSync(BUILT).map((name) => ({ name, manifest: JSON.parse(readFileSync(join(BUILT, name, 'package.json'))), files: extensionFiles(name) }));
-    return `export default ${JSON.stringify(extensions)};`;
+    const extensions = readdirSync(join(OUT, 'extensions')).map((name) => {
+      const directory = join(OUT, 'extensions', name);
+      return { name, manifest: JSON.parse(readFileSync(join(directory, 'package.json'))), files: filesBelow(directory) };
+    });
+    return `export const extensions = ${JSON.stringify(extensions)};\nexport const programs = ${JSON.stringify(readdirSync(join(OUT, 'programs')))};`;
   },
   generateBundle() {
-    for (const name of readdirSync(BUILT)) {
-      for (const file of extensionFiles(name)) this.emitFile({ type: 'asset', fileName: `extensions/${name}/${file}`, source: readFileSync(join(BUILT, name, file)) });
+    for (const directory of DELIVERED) {
+      for (const file of filesBelow(join(OUT, directory))) this.emitFile({ type: 'asset', fileName: `${directory}/${file}`, source: readFileSync(join(OUT, directory, file)) });
     }
   },
 };
@@ -78,7 +81,7 @@ const machinePlatform = {
 
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [vscodeStyles, files, serviceWorker, machineExtensions, machinePlatform],
+  plugins: [vscodeStyles, files, serviceWorker, machineFiles, machinePlatform],
   resolve: { alias: { 'client-ide-wasi': join(OUT, 'unkernel/web/wasi.mjs'), 'ocaml-platform': join(SRC, 'ocaml-platform') }, dedupe: ['vscode'] },
   worker: { format: 'es' },
   build: { target: 'esnext', outDir: process.env.SITE_OUT ?? join(OUT, 'site'), emptyOutDir: true },

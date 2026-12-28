@@ -29,7 +29,7 @@ await check(`
   mkdir -p /tmp/root/opt/wasm
   rm -f /tmp/root/etc/profile.d/wasm.sh
   cp -a /opt/wasm/bin /opt/wasm/lib /opt/wasm/go /tmp/root/opt/wasm
-  install -D -t /tmp/root/usr/lib/client-ide /opt/wasm/guest/files /opt/wasm/guest/relay
+  install -D /opt/wasm/guest/files /tmp/root/usr/lib/client-ide/files
   install -D -m 755 /mnt/guest/apk /tmp/root/usr/local/bin/apk
   install -D -m 644 /mnt/guest/profile.sh /tmp/root/etc/profile.d/client-ide.sh
   cp /etc/apk/world /tmp/root/usr/lib/client-ide/world

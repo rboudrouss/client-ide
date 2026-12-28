@@ -344,11 +344,17 @@ $(EROFS_TOOLS)/mkfs.erofs: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
 	PATH="$(SRC)/zig:$$PATH" $(NICE) $(UNKERNEL)/guest/tools/erofs-utils.sh
 	touch $@
 
-$(OUT)/guest/%: guest/%.c $(SRC)/zig/.fetched
-	mkdir -p $(@D)
-	$(SRC)/zig/zig cc -target aarch64-linux-musl -mcpu=generic -static -O2 -s -Wall -Wextra -o $@ $<
+GUEST_CC = $(SRC)/zig/zig cc -target aarch64-linux-musl -mcpu=generic -static -O2 -s -Wall -Wextra
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk $(OUT)/guest/files $(OUT)/guest/relay $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
+$(OUT)/guest/files: guest/files.c $(SRC)/zig/.fetched
+	mkdir -p $(@D)
+	$(GUEST_CC) -o $@ $<
+
+$(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
+	mkdir -p $(@D)
+	$(GUEST_CC) -o $@ $<
+
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk $(OUT)/guest/files $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
@@ -358,14 +364,15 @@ VITE := env OUT=$(OUT) SRC=$(SRC) node_modules/.bin/vite
 
 site: $(OUT)/site/index.html
 
+PROGRAMS := $(patsubst guest/programs/%.c,$(OUT)/programs/%,$(wildcard guest/programs/*.c))
 GIT_EXTENSION := $(OUT)/extensions/git/package.json
 $(GIT_EXTENSION): $(SRC)/vscode/.fetched deps/vscode/git.mjs
 	node deps/vscode/git.mjs $(SRC)/vscode $(@D)
 
-$(OUT)/site/index.html: web/index.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) pnpm-lock.yaml $(GIT_EXTENSION) $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
+$(OUT)/site/index.html: web/index.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) pnpm-lock.yaml $(GIT_EXTENSION) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
 	$(NICE) $(VITE) build -c web/vite.config.mjs
 
-dev: image $(SRC)/ocaml-platform/.fetched $(GIT_EXTENSION)
+dev: image $(SRC)/ocaml-platform/.fetched $(GIT_EXTENSION) $(PROGRAMS)
 	$(VITE) -c web/vite.config.mjs
 
 preview: image site

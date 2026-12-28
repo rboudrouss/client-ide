@@ -42,6 +42,8 @@ await test('a push asks for a name and a password', async () => {
     response.writeHead(401, { 'www-authenticate': 'Basic realm="test"' }).end();
   }).listen(9999);`);
   await git('remote add origin http://localhost:9999/a/b.git');
+  await palette('Git: Refresh');
+  await page.waitForTimeout(3000);
   await palette('Git: Push');
   await page.getByRole('button', { name: 'OK', exact: true }).click({ timeout: 10_000 });
   for (const [question, answer] of [['Username', 'someone'], ['Password', 'secret']]) {

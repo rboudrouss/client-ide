@@ -1,5 +1,5 @@
 export const EXTENSIONS = '/home/user/.vscode/extensions';
-export const BUILT_IN_EXTENSIONS = '/usr/lib/client-ide/extensions';
+export const BUILT_IN_EXTENSIONS = '/usr/lib/client-ide/site/extensions';
 export const EXTENSIONS_CACHE = 'client-ide-extensions';
 export const archivePath = (directory) => `${EXTENSIONS}/${directory}.vsix`;
 export const NODE_PORT = 'client-ide.node';
