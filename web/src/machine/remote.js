@@ -77,6 +77,16 @@ export class RemoteMachine {
   prepareFor = (path) => this.#call('prepareFor', [path]);
   deleteProject = (name) => this.#call('deleteProject', [name]);
   projectFiles = (excluded = []) => this.#call('projectFiles', [excluded]);
+  buffers = {
+    open: async ({ id, size }) => {
+      await this.#call('openBuffer', [{ id, size }]);
+      return id;
+    },
+    read: (id, spans) => this.#call('readBuffer', [id, spans]),
+    close: (id) => this.#call('closeBuffer', [id]),
+  };
+
+  picture = ({ resource, width, height, format, flags, offset }) => this.#call('picture', [{ resource, width, height, format, flags, offset }]);
 
   serveNode = (port) => this.#call('serveNode', [port], [port]);
 }

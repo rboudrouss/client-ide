@@ -15,6 +15,9 @@ const MUCH_MEMORY = 8;
 const pages = new Set();
 const announce = (...event) => pages.forEach((page) => page.announce(...event));
 
+let player;
+const sound = Object.fromEntries(['onChunk', 'onState'].map((name) => [name, (...args) => { player?.announce('sound', { name, args }); }]));
+
 const { promise: machine, resolve: boot } = Promise.withResolvers();
 const opening = new Map();
 const projects = new Set();
@@ -49,12 +52,13 @@ async function deleteProject(name, page) {
 }
 
 addEventListener('message', ({ data: { start, port, name, lock, guest } }) => {
-  if (start) return boot(bootMachine({ ...start, announce }));
+  if (start) return boot(bootMachine({ ...start, announce, sound }));
   const project = projectNamed(name);
-  const page = new PageService({ port, name, project, ...rightsOf(guest, project) });
+  const page = new PageService({ port, name, project, isFar: Boolean(guest), onTerminal: (user) => { player = user; }, ...rightsOf(guest, project) });
   pages.add(page);
   return navigator.locks.request(lock, { mode: 'shared' }, () => {
     pages.delete(page);
+    if (player === page) player = undefined;
     return page.close();
   });
 });

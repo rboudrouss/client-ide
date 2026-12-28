@@ -1,2 +1,4 @@
 allowBuilds:
   esbuild: true
+patchedDependencies:
+  wland@0.1.0-261208-e72f4c9: deps/npm/wland@0.1.0-261208-e72f4c9.patch

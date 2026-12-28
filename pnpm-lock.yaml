@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  wland@0.1.0-261208-e72f4c9: aac16e99fd5666102742835b44943a78dfcf37275503989c91875f3b3aec1cee
+
 importers:
 
   .:
@@ -254,6 +257,9 @@ importers:
       vscode-languageclient:
         specifier: ^12.0.0
         version: 12.0.0
+      wland:
+        specifier: 0.1.0-261208-e72f4c9
+        version: 0.1.0-261208-e72f4c9(patch_hash=aac16e99fd5666102742835b44943a78dfcf37275503989c91875f3b3aec1cee)
       ws:
         specifier: 8.23.4
         version: 8.23.4
@@ -1722,6 +1728,11 @@ packages:
   which@4.0.0:
     resolution: {integrity: sha512-GlaYyEb07DPxYCKhKzplCWBJtvxZcZMrL+4UkrTSJHHPyZU4mYYTv3qaOe77H7EODLSSopAUFAc6W8U4yqvscg==}
     engines: {node: ^16.13.0 || >=18.0.0}
+    hasBin: true
+
+  wland@0.1.0-261208-e72f4c9:
+    resolution: {integrity: sha512-39fQYg5H8MpqIjk5wNiKUWgLmUt7lDdP6awqsVP3YmWY7tATM5pJkilF0efVVWQyQfmyuisKUgXj7+eVpdcvzw==}
+    engines: {node: '>=18'}
     hasBin: true
 
   ws@8.23.4:
@@ -3314,6 +3325,8 @@ snapshots:
   which@4.0.0:
     dependencies:
       isexe: 3.1.5
+
+  wland@0.1.0-261208-e72f4c9(patch_hash=aac16e99fd5666102742835b44943a78dfcf37275503989c91875f3b3aec1cee): {}
 
   ws@8.23.4: {}
 

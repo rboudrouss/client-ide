@@ -1,4 +1,5 @@
 import { prepareFor } from './programs.js';
+import { Screen } from './screen.js';
 
 const FILE_OPERATIONS = new Set(['stat', 'lstat', 'readdir', 'read', 'write', 'mkdir', 'unlink', 'rmdir', 'rename', 'readlink', 'symlink', 'chmod', 'realpath', 'access', 'utimes', 'truncate']);
 const NOTHING = { result: undefined };
@@ -14,6 +15,8 @@ export class PageService {
   #deleteProject;
   #ready;
   #canWrite;
+  #screen;
+  #onTerminal;
   #processes = new Set();
   #watched = new Map();
   #listener = {
@@ -21,7 +24,7 @@ export class PageService {
     onFailure: (error) => this.announce('projectNotSaved', error?.message),
   };
 
-  constructor({ port, name, machine, files, node, project, deleteProject, canWrite, ready = machine }) {
+  constructor({ port, name, machine, files, node, project, deleteProject, canWrite, isFar, onTerminal, ready = machine }) {
     this.#port = port;
     this.#machine = machine;
     this.#files = files;
@@ -31,11 +34,18 @@ export class PageService {
     this.#deleteProject = deleteProject;
     this.#ready = ready;
     this.#canWrite = canWrite;
+    this.#onTerminal = onTerminal;
+    if (canWrite) this.#screen = this.#openScreen(isFar);
     port.onmessage = ({ data: { id, method, args } }) => this.#serve(id, method, args);
   }
 
-  announce(event, detail) {
-    this.#port.postMessage({ event, detail });
+  announce(event, detail, transfer = []) {
+    this.#port.postMessage({ event, detail }, transfer);
+  }
+
+  async #openScreen(isFar) {
+    const onConnection = ({ readable, writable }) => this.announce('screen', { readable, writable }, [readable, writable]);
+    return new Screen(await this.#machine, { isFar, onConnection });
   }
 
   async #serve(id, method, args) {
@@ -64,7 +74,9 @@ export class PageService {
   }
 
   async $spawn(file, args, options = {}) {
-    const process = await (await this.#machine).spawn(file, args, options);
+    const env = { ...(await this.#screen)?.environment, ...options.env };
+    const process = await (await this.#machine).spawn(file, args, { ...options, env });
+    if (options.pty !== false) this.#onTerminal(this);
     this.#processes.add(process);
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = ({ data: { method, args: rest } }) => process[method](...rest);
@@ -82,6 +94,26 @@ export class PageService {
   async $connect(port) {
     const { readable, writable } = await (await this.#machine).connect(port);
     return { result: { readable, writable }, transfer: [readable, writable] };
+  }
+
+  async $openBuffer(handle) {
+    await (await this.#screen).open(handle);
+    return NOTHING;
+  }
+
+  async $readBuffer(id, spans) {
+    const result = await (await this.#screen).read(id, spans);
+    return { result, transfer: result.map(({ buffer }) => buffer) };
+  }
+
+  async $closeBuffer(id) {
+    (await this.#screen).close(id);
+    return NOTHING;
+  }
+
+  async $picture(reference) {
+    const result = await (await this.#screen).picture(reference);
+    return { result, transfer: result instanceof ImageBitmap ? [result] : [] };
   }
 
   async $watch(id, path) {
@@ -124,5 +156,6 @@ export class PageService {
     (await this.#project).detach(this.#listener);
     this.#watched.forEach((stop) => stop());
     this.#processes.forEach((process) => process.close());
+    await (await this.#screen)?.stop();
   }
 }

@@ -1,0 +1,47 @@
+diff --git a/dist/input.mjs b/dist/input.mjs
+index ccee7f5a806da2be2f8092c3a02687f2b8c520fd..6ede6e83d6de627bc273c0aae5b97d5e82d3be77 100644
+--- a/dist/input.mjs
++++ b/dist/input.mjs
+@@ -707,8 +707,8 @@ export function createInput(options) {
+ 		}
+ 	}
+ 	const local = (ev) => {
+-		const r = ev.target.getBoundingClientRect();
+-		return [ev.clientX - r.left, ev.clientY - r.top];
++		const r = ev.target.getBoundingClientRect(), zoom = ev.target.currentCSSZoom ?? 1;
++		return [(ev.clientX - r.left) / zoom, (ev.clientY - r.top) / zoom];
+ 	};
+ 	const touchPath = new Map();
+ 	const points = new Map();
+@@ -738,8 +738,9 @@ export function createInput(options) {
+ 	
+ 	
+ 	const touchLocal = (p, ev) => {
+-		const r = (view.hitTarget(p.conn, p.surface) ?? p.el).getBoundingClientRect();
+-		return [ev.clientX - r.left, ev.clientY - r.top];
++		const el = view.hitTarget(p.conn, p.surface) ?? p.el;
++		const r = el.getBoundingClientRect(), zoom = el.currentCSSZoom ?? 1;
++		return [(ev.clientX - r.left) / zoom, (ev.clientY - r.top) / zoom];
+ 	};
+ 	
+ 	
+diff --git a/dist/view.mjs b/dist/view.mjs
+index ef4992bdf97111ead02d5f010512455cf723533b..f9d2777fcf0a8c9cd495f5e69b7b23c8891a0d2a 100644
+--- a/dist/view.mjs
++++ b/dist/view.mjs
+@@ -790,12 +790,12 @@ export function createView(options) {
+ 			const el = document.elementFromPoint(clientX, clientY);
+ 			const s = el ? byCanvas.get(el) : undefined;
+ 			if (!el || !s) return null;
+-			const r = el.getBoundingClientRect();
++			const r = el.getBoundingClientRect(), zoom = el.currentCSSZoom ?? 1;
+ 			return {
+ 				conn: s.conn,
+ 				surface: s.surface,
+-				x: clientX - r.left,
+-				y: clientY - r.top
++				x: (clientX - r.left) / zoom,
++				y: (clientY - r.top) / zoom
+ 			};
+ 		},
+ 		raise(conn, surface) {

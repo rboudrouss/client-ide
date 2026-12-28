@@ -32,6 +32,7 @@ import './ocaml.js';
 import { announceNewVersion, watchVersion } from './new-version.js';
 import { watchSpace } from './space.js';
 import { startSearch } from './search.js';
+import { startScreen } from './screen/screen.js';
 import { arrangeEmbedded } from './share/arrange-embedded.js';
 import { finishOpening } from './share/opened.js';
 import { registerSharePanel, showLiveStatus } from './share/panel.js';
@@ -73,6 +74,7 @@ const openNodePort = () => {
   return port1;
 };
 registerSharePanel(guest, machine);
+startScreen(machine);
 
 const openWorkspace = async (workspace) => {
   const { path } = workspace?.folderUri ?? {};

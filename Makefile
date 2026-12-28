@@ -416,6 +416,11 @@ $(OUT)/guest/files: guest/files.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
+$(OUT)/guest/wlandr: node_modules/wland/dist/wlandr-linux-arm64.br
+	mkdir -p $(@D)
+	node -e 'process.stdout.write(zlib.brotliDecompressSync(fs.readFileSync(process.argv[1])))' $< > $@
+	chmod 755 $@
+
 $(OUT)/guest/libgallium.so: vm/mesa.mjs $(SRC)/mesa/.fetched $(OUT)/bin/llvm $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
 	mkdir -p $(BUILD)/mesa $(@D)
 	$(NICE) node vm/mesa.mjs $(OUT) $(SRC)/mesa $(BUILD)/mesa $@
@@ -427,7 +432,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh $(OUT)/guest/files $(OUT)/guest/libgallium.so $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
@@ -490,6 +495,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/live.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/machine.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/screen.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/share.mjs
 	node tests/network.mjs $(OUT)
 
