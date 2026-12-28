@@ -9,7 +9,7 @@ import { basename, dirname } from '@jspm/core/nodelibs/path';
 import * as vscode from 'vscode';
 import 'vscode/localExtensionHost';
 import './default-extensions.js';
-import { GALLERY, installExtensionsInMachine } from './extensions/gallery.js';
+import { GALLERY, installExtensionsInMachine, restoreExtensions } from './extensions/gallery.js';
 import { NODE_PORT } from './extensions/paths.js';
 import { startServiceWorker } from './extensions/service-worker.js';
 import { HOME } from './environment.js';
@@ -34,7 +34,7 @@ import { GuestTerminals } from './terminal.js';
 await followLink();
 document.title = NAME;
 const [project] = await Promise.all([openCurrentProject(), startServiceWorker()]);
-const guest = startGuest(project.fs);
+const guest = startGuest(project.fs).then(restoreExtensions);
 guest.then((vm) => { window.vm = vm; });
 
 await createIndexedDBProviders();

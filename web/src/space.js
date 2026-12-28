@@ -69,7 +69,7 @@ export function watchSpace(guest, project, files) {
   });
 
   registerCommand({ id: 'machine.reset', category: 'Machine', title: 'Reset Machine...', menu: { id: MenuId.MenubarFileMenu, group: '6_machine', order: 2 } }, async () => {
-    const answer = await vscode.window.showWarningMessage('Reset the machine?', { modal: true, detail: 'Installed packages, extensions and all files outside of the projects are deleted. The projects stay.' }, 'Reset');
+    const answer = await vscode.window.showWarningMessage('Reset the machine?', { modal: true, detail: 'Installed packages and all files outside of the projects are deleted. The projects and the extensions stay.' }, 'Reset');
     if (answer !== 'Reset') return;
     resetAtNextStart();
     window.location.reload();

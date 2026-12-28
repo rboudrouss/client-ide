@@ -5,7 +5,7 @@ import { ExtensionManagementService } from '@codingame/monaco-vscode-extension-g
 import { WebExtensionManagementService } from '@codingame/monaco-vscode-extension-gallery-service-override/vscode/vs/workbench/services/extensionManagement/common/webExtensionManagementService';
 import { WebWorkerExtensionHost } from '@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensions/browser/webWorkerExtensionHost';
 import { Uri } from 'vscode';
-import { archivePath, BUILT_IN_EXTENSIONS, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA, inMachine } from './paths.js';
+import { APPLICATION, archivePath, BUILT_IN_EXTENSIONS, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA, inMachine } from './paths.js';
 
 const OPEN_VSX = 'https://open-vsx.org/vscode';
 const MACHINE_PLATFORM = 'alpine-arm64';
@@ -22,12 +22,12 @@ export const GALLERY = {
 
 const UNPACK = `
   set -e
+  [ ! -d "$1" ] || exit 0
   mkdir -p "$1.new"
   cat > "$1.vsix"
   unzip -q -o "$1.vsix" 'extension/*' -d "$1.new"
   rm "$1.vsix"
   find "$1.new" -type f ! -name '*.*' -exec chmod +x {} +
-  rm -rf "$1"
   mv "$1.new/extension" "$1"
   rmdir "$1.new"
 `;
@@ -40,12 +40,28 @@ async function download({ assets }) {
   throw new Error('the extension could not be downloaded');
 }
 
+const runIn = async (vm, script, directory, input) => {
+  const { exitCode, stderr } = await vm.exec('sh', ['-c', script, 'sh', `${EXTENSIONS}/${directory}`], { input });
+  if (exitCode !== 0) throw new Error(stderr);
+};
+
+export async function restoreExtensions(vm) {
+  const cache = await caches.open(EXTENSIONS_CACHE);
+  const archives = (await cache.keys()).filter(({ url }) => url.endsWith('.vsix'));
+  if (!archives.length) return vm;
+  const { stdout } = await vm.exec('ls', [EXTENSIONS]);
+  const present = new Set(stdout.split('\n'));
+  await Promise.all(archives.map(async (request) => {
+    const directory = decodeURIComponent(request.url).split('/').at(-1).replace(/\.vsix$/, '');
+    if (present.has(directory)) return;
+    const archive = await cache.match(request);
+    await runIn(vm, UNPACK, directory, new Uint8Array(await archive.arrayBuffer()));
+  }));
+  return vm;
+}
+
 export function installExtensionsInMachine(machine) {
-  const run = async (script, directory, input) => {
-    const vm = await machine;
-    const { exitCode, stderr } = await vm.exec('sh', ['-c', script, 'sh', `${EXTENSIONS}/${directory}`], { input });
-    if (exitCode !== 0) throw new Error(stderr);
-  };
+  const run = async (...args) => runIn(await machine, ...args);
 
   ExtensionManifestPropertiesService.prototype.getExtensionKind = () => ['web'];
   ExtensionManagementService.prototype.checkInstallingExtensionOnWeb = async () => {};
@@ -58,7 +74,7 @@ export function installExtensionsInMachine(machine) {
       ...data,
       extensions: { ...extensions, allExtensions: inMachine(extensions.allExtensions, Uri.file) },
       logsLocation: Uri.file(`${EXTENSIONS_DATA}/logs`),
-      environment: { ...environment, globalStorageHome: Uri.file(`${EXTENSIONS_DATA}/globalStorage`), workspaceStorageHome: Uri.file(`${EXTENSIONS_DATA}/workspaceStorage`) },
+      environment: { ...environment, appRoot: Uri.file(APPLICATION), globalStorageHome: Uri.file(`${EXTENSIONS_DATA}/globalStorage`), workspaceStorageHome: Uri.file(`${EXTENSIONS_DATA}/workspaceStorage`) },
     };
   };
 
@@ -77,7 +93,7 @@ export function installExtensionsInMachine(machine) {
     const location = Uri.parse(`${window.location.origin}${EXTENSIONS}/${directory}`);
     const [readme, changelog] = [extension.assets.readme, extension.assets.changelog].map((asset) => asset && Uri.parse(asset.uri));
     const installed = await this.toWebExtension(location, extension.identifier, undefined, undefined, undefined, readme, changelog, metadata);
-    if (installed.manifest.main && !installed.manifest.browser) await run(UNPACK, directory, new Uint8Array(await archive.arrayBuffer()));
+    await run(UNPACK, directory, new Uint8Array(await archive.arrayBuffer()));
     return installed;
   };
 
