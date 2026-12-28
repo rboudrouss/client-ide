@@ -46,7 +46,10 @@ await startWorker('service');
 const session = LIVE_SESSION && await joinSession().catch(({ message }) => showEnd(message));
 const machine = await (session ? Promise.race([RemoteMachine.connect(session.port), session.ended.then(showEnd)]) : RemoteMachine.connect(connectToMachine(NAME).port));
 const guest = machine.ready().then(() => (session ? machine : restoreExtensions(machine)));
-guest.then(() => { window.vm = machine; });
+guest.then(() => {
+  window.vm = machine;
+  performance.mark('machine');
+});
 machine.on('otherVersion', announceNewVersion);
 
 await createIndexedDBProviders();
@@ -89,6 +92,7 @@ await initialize(services(new GuestTerminals(guest)), document.querySelector('#w
   defaultLayout: { editors: readme ? [{ uri: vscode.Uri.file(`${PROJECT}/${readme}`), viewColumn: 1 }] : [], force: false },
 }, { userHome: vscode.Uri.file(HOME) });
 
+performance.mark('workbench');
 await setAsDefaultApi();
 (await getService(ITaskService)).registerSupportedExecutions(true, true, true);
 await startSearch(files);

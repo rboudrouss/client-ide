@@ -10,6 +10,8 @@ const EMBEDDED_RUNNING = 'run';
 export const IS_EMBEDDED = parameters.has('embed');
 export const isWaitingToRun = () => IS_EMBEDDED && parameters.get('embed') !== EMBEDDED_RUNNING;
 
+export const isLeaving = () => Boolean(window.location.hash) || parameters.has('open') || (parameters.has('language') && !parameters.has('project'));
+
 export function runningAddress() {
   const address = new URL(window.location.href);
   address.searchParams.set('embed', EMBEDDED_RUNNING);

@@ -1,3 +1,5 @@
+import { startWorker } from '../service-worker/start.js';
+
 const MACHINE_LOCK = 'client-ide-machine';
 const HOST_LOCK = `${MACHINE_LOCK}/`;
 const RESET = 'client-ide.reset';
@@ -40,16 +42,18 @@ async function joinMachine() {
 }
 
 async function findMachine() {
+  await startWorker('service');
   new BroadcastChannel(RESTART).onmessage = () => window.location.reload();
   return await hold(MACHINE_LOCK, { ifAvailable: true }) ? hostMachine() : joinMachine();
 }
 
 let found;
+export const startMachine = () => { found ??= findMachine(); };
 
 export function connectToMachine(name, guest) {
   const lock = `client-ide-page/${crypto.randomUUID()}`;
   const { port1, port2 } = new MessageChannel();
-  found ??= findMachine();
+  startMachine();
   const connected = Promise.all([found, hold(lock)]).then(([connect, release]) => {
     connect({ name, lock, guest }, port2);
     return release;
