@@ -59,6 +59,8 @@ await initUserConfiguration(JSON.stringify({
   'files.autoSave': 'afterDelay',
   'files.exclude': { '**/_build': true },
   'terminal.integrated.defaultProfile.linux': 'bash',
+  'java.server.launchMode': 'Standard',
+  'java.jdt.ls.vmargs': '-XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xmx1G -Xms200m -Xlog:disable',
 }));
 
 const openWorkspace = async (workspace) => {
