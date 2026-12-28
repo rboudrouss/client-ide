@@ -1,4 +1,5 @@
 import './linux.js';
+import './node-buffer.js';
 import { join } from '@jspm/core/nodelibs/path';
 import '@codingame/monaco-vscode-api/workers/extensionHost.worker';
 import { ExtHostExtensionService } from '@codingame/monaco-vscode-api/vscode/vs/workbench/api/worker/extHostExtensionService';
