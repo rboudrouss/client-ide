@@ -13,8 +13,11 @@ export class Bridge {
   #waiting = new Map();
   #next = 1;
   #shared;
+  #activity;
+  onCall;
 
-  constructor(port) {
+  constructor(port, activity) {
+    this.#activity = activity;
     this.#port = port;
     port.onmessage = ({ data: { id, error, result } }) => {
       const { resolve, reject } = this.#waiting.get(id);
@@ -25,14 +28,16 @@ export class Bridge {
   }
 
   call(method, args = [], transfer = []) {
+    this.onCall?.(method);
     const id = this.#next++;
-    return new Promise((resolve, reject) => {
+    return this.#activity.track(new Promise((resolve, reject) => {
       this.#waiting.set(id, { resolve, reject });
       this.#port.postMessage({ id, method, args }, transfer);
-    });
+    }));
   }
 
   callSync(method, args = []) {
+    this.onCall?.(method);
     const shared = this.#shared ??= createSharedAnswer();
     expectSharedAnswer(shared);
     this.#port.postMessage({ shared, method, args });

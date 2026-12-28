@@ -1,25 +1,23 @@
 import EventEmitter from '@jspm/core/nodelibs/events';
 import { Writable } from '@jspm/core/nodelibs/stream';
+import { createInput, createOutput } from './terminal.js';
 
 export const EXEC_PATH = '/usr/lib/client-ide/node';
-const VERSION = '24.13.0';
+export const VERSION = '24.13.0';
 const FIRST_PAGE_PID = 1_000_000;
 let nextPid = FIRST_PAGE_PID + Math.floor(Math.random() * 1_000_000);
 export const newPid = () => nextPid++;
 const started = performance.now();
 
-const outputTo = (fd, print) => Object.assign(new Writable({
-  decodeStrings: true,
-  write: (chunk, _, callback) => {
-    print(new Uint8Array(chunk));
-    callback();
-  },
-}), { fd, isTTY: false, columns: 80, _type: 'pipe' });
+export const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGBUS: 7, SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGSTOP: 19, SIGWINCH: 28 };
+const CATCHABLE = ['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGUSR1', 'SIGUSR2', 'SIGALRM', 'SIGTERM', 'SIGCONT'];
 
 export class ExitSignal extends Error {}
 
-export function createProcess({ env, cwd, pid = newPid(), argv, stdin, parent, bridge }) {
+export function createProcess({ env, cwd, pid = newPid(), argv, execArgv = [], stdin, parent, bridge, activity, program }) {
+  const execPath = program?.execPath ?? EXEC_PATH;
   let directory = cwd;
+  let isExiting = false;
   const print = (output) => (bytes) => (parent ? parent.print(output, bytes) : console[output === 'stdout' ? 'log' : 'error'](new TextDecoder().decode(bytes).replace(/\n$/, '')));
   const process = Object.defineProperty(new EventEmitter(), Symbol.toStringTag, { value: 'process' });
   const hrtime = (previous = [0, 0]) => {
@@ -36,23 +34,23 @@ export function createProcess({ env, cwd, pid = newPid(), argv, stdin, parent, b
     platform: 'linux',
     arch: 'arm64',
     pid,
-    ppid: 0,
+    ppid: program?.ppid ?? 0,
     env,
-    argv: [EXEC_PATH, ...argv ?? []],
+    argv: [execPath, ...argv ?? []],
     argv0: 'node',
-    execArgv: [],
-    execPath: EXEC_PATH,
+    execArgv,
+    execPath,
     exitCode: undefined,
     version: `v${VERSION}`,
     versions: { node: VERSION, v8: '13.6', uv: '1.51.0', modules: '137' },
     release: { name: 'node', lts: 'Krypton' },
     config: { variables: {}, target_defaults: {} },
     features: {},
-    report: {},
+    report: { getReport: () => ({ header: { nodejsVersion: `v${VERSION}`, arch: 'arm64', platform: 'linux' }, sharedObjects: ['/lib/ld-musl-aarch64.so.1'] }) },
     allowedNodeEnvironmentFlags: new Set(),
-    stdin: stdin ?? Object.assign(new Writable(), { isTTY: false }),
-    stdout: outputTo(1, print('stdout')),
-    stderr: outputTo(2, print('stderr')),
+    stdin: !stdin && program ? createInput(parent, activity, program) : stdin ?? Object.assign(new Writable(), { isTTY: false }),
+    stdout: createOutput(1, print('stdout'), program),
+    stderr: createOutput(2, print('stderr'), program),
     cwd: () => directory,
     chdir: (path) => { directory = path; },
     nextTick: (callback, ...args) => queueMicrotask(() => callback(...args)),
@@ -67,10 +65,16 @@ export function createProcess({ env, cwd, pid = newPid(), argv, stdin, parent, b
     getgid: () => 1000,
     getegid: () => 1000,
     getgroups: () => [1000],
-    emitWarning: (warning) => console.warn(String(warning)),
+    emitWarning: (warning, type) => process.stderr.write(`(node:${pid}) ${typeof warning === 'string' ? `${type?.type ?? type ?? 'Warning'}: ${warning}` : warning}\n`),
     binding: () => ({}),
     abort: () => process.exit(134),
     kill: (target, signal = 'SIGTERM') => {
+      if (parent?.kill && target === pid && signal !== 0) {
+        const name = typeof signal === 'number' ? Object.keys(SIGNALS).find((known) => SIGNALS[known] === signal) : signal;
+        if (process.emit(name, name, SIGNALS[name])) return true;
+        parent.kill(pid, SIGNALS[name]);
+        for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+      }
       if (target >= FIRST_PAGE_PID) {
         if (target === pid && signal !== 0) process.exit(143);
         return true;
@@ -80,7 +84,11 @@ export function createProcess({ env, cwd, pid = newPid(), argv, stdin, parent, b
       return true;
     },
     exit: (code = process.exitCode ?? 0) => {
-      process.emit('exit', code);
+      process.exitCode = code;
+      if (!isExiting) {
+        isExiting = true;
+        process.emit('exit', code);
+      }
       if (!parent) throw new ExitSignal('process.exit() was called');
       parent.exit(code);
       for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
@@ -89,5 +97,9 @@ export function createProcess({ env, cwd, pid = newPid(), argv, stdin, parent, b
     setUncaughtExceptionCaptureCallback() {},
     getBuiltinModule: undefined,
   });
+  if (parent?.catchSignal) {
+    process.on('newListener', (name) => CATCHABLE.includes(name) && !process.listenerCount(name) && parent.catchSignal(SIGNALS[name], true));
+    process.on('removeListener', (name) => CATCHABLE.includes(name) && !process.listenerCount(name) && parent.catchSignal(SIGNALS[name], false));
+  }
   return process;
 }

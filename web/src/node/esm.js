@@ -1,16 +1,50 @@
+import { parse as findImports } from 'es-module-lexer/js';
 import { transform } from 'sucrase';
+import { parse } from 'sucrase/dist/esm/parser/index.js';
+import { IdentifierRole } from 'sucrase/dist/esm/parser/tokenizer/index.js';
 
-const OWN_REQUIRE = /(?<![.\w$'"`-])require(?=\s*[(=.,;)?&|!:])/g;
-const DYNAMIC_IMPORT = /\b(await|return|=>|=|\(|,)(\s*)import\(/g;
+const OPTIONS = { production: true, disableESTransforms: true };
+const KEYWORD_LENGTH = 'import'.length;
 export const NOT_COMMONJS = /import statement outside a module|Unexpected token 'export'|import\.meta/;
 
-export function moduleToCommonJs(source) {
-  const renamed = source.replace(OWN_REQUIRE, '__require').replace(/\bimport\.meta\b/g, '__importMeta');
-  const { code } = transform(renamed, { transforms: ['imports'], production: true, disableESTransforms: true });
-  return code;
+const withoutHashbang = (source) => source.replace(/^#!.*/, '');
+
+function withReplacements(source, replacements) {
+  const parts = [];
+  let last = 0;
+  for (const [start, end, text] of replacements) {
+    parts.push(source.slice(last, start), text);
+    last = end;
+  }
+  return parts.join('') + source.slice(last);
 }
 
-export const withDynamicImports = (source) => source.replace(DYNAMIC_IMPORT, '$1$2__import(');
+const ownImports = (imports) => imports.flatMap(({ type, importStart, importEnd }) => {
+  if (type === 'dynamic') return [[importStart, importStart + KEYWORD_LENGTH, '$$import']];
+  return type === 'import-meta' ? [[importStart, importEnd, '$$importMeta']] : [];
+});
+
+function withOwnRequire(source) {
+  if (!/\brequire\b/.test(source)) return source;
+  const { tokens } = parse(source, false, false, false);
+  return withReplacements(source, tokens
+    .filter(({ start, end, identifierRole: role }) => role !== null && role !== IdentifierRole.ObjectKey && source.slice(start, end) === 'require')
+    .map(({ start, end, identifierRole: role }) => [start, end, IdentifierRole[role].startsWith('ObjectShorthand') ? 'require: $$require' : '$$require']));
+}
+
+export function moduleToCommonJs(original) {
+  const source = withoutHashbang(original);
+  const [imports] = findImports(source);
+  const { code } = transform(withOwnRequire(withReplacements(source, ownImports(imports))), { ...OPTIONS, transforms: ['imports'] });
+  return { code, imports: [...new Set(imports.filter(({ type }) => type !== 'dynamic').map(({ specifier }) => specifier).filter(Boolean))] };
+}
+
+export const withoutTypes = (source) => transform(withoutHashbang(source), { ...OPTIONS, transforms: ['typescript'] }).code;
+
+export function withDynamicImports(original) {
+  const source = withoutHashbang(original);
+  return /\bimport\s*\(/.test(source) ? withReplacements(source, ownImports(findImports(source)[0])) : source;
+}
 
 const namespaces = new WeakMap();
 export function asNamespace(loaded, isModule) {

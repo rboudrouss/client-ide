@@ -1,14 +1,15 @@
 import { Buffer } from '@jspm/core/nodelibs/buffer';
 import { Readable, Writable } from '@jspm/core/nodelibs/stream';
 
-export function readFrom(stream) {
+export function readFrom(stream, activity) {
   const reader = stream.getReader();
   let started = false;
   return {
     read() {
       if (started) return;
       started = true;
-      const next = () => reader.read().then(({ done, value }) => {
+      const receive = () => (activity ? activity.track(reader.read()) : reader.read());
+      const next = () => receive().then(({ done, value }) => {
         if (done) return this.push(null);
         started = this.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
         return started && next();
@@ -27,8 +28,8 @@ export function writeTo(stream) {
   };
 }
 
-export function readableFrom(stream) {
-  const { read, cancel } = readFrom(stream);
+export function readableFrom(stream, activity) {
+  const { read, cancel } = readFrom(stream, activity);
   return new Readable({ read, destroy: (error, callback) => { cancel(); callback(error); } });
 }
 

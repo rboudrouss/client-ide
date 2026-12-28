@@ -1,3 +1,4 @@
+import { win32 } from '@codingame/monaco-vscode-api/vscode/vs/base/common/path';
 import assert from '@jspm/core/nodelibs/assert';
 import buffer, { Buffer } from '@jspm/core/nodelibs/buffer';
 import constants from '@jspm/core/nodelibs/constants';
@@ -11,23 +12,24 @@ import stringDecoder from '@jspm/core/nodelibs/string_decoder';
 import url from '@jspm/core/nodelibs/url';
 import zlib from '@jspm/core/nodelibs/zlib';
 import { createChildProcess } from './child-process.js';
+import { withoutTypes } from './esm.js';
 import { createFs } from './fs.js';
 import { createHttp } from './http.js';
 import { createNet } from './net.js';
+import { createConsole } from './console.js';
+import { SIGNALS } from './process.js';
 import { readableFrom, writableTo } from './streams.js';
+import { ReadStream, WriteStream } from './terminal.js';
 import { startThread } from './thread.js';
-import { timers } from './timers.js';
-import util from './util.js';
+import util, { styleText } from './util.js';
 
 const HOME = '/home/user';
 const extend = (target, additions) => Object.defineProperties(target, Object.getOwnPropertyDescriptors(additions));
-const unavailable = (name) => () => { throw new Error(`${name} is not available in a browser`); };
-const signals = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGBUS: 7, SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGSTOP: 19 };
 
 const os = {
   EOL: '\n',
   devNull: '/dev/null',
-  constants: { signals, errno: {}, priority: {} },
+  constants: { signals: SIGNALS, errno: {}, priority: {} },
   arch: () => 'arm64',
   availableParallelism: () => navigator.hardwareConcurrency,
   cpus: () => Array.from({ length: navigator.hardwareConcurrency }, () => ({ model: 'wasm', speed: 1000, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } })),
@@ -109,7 +111,7 @@ const consumers = {
 };
 
 const missingCrypto = ['sign', 'verify', 'scrypt', 'scryptSync', 'hkdf', 'hkdfSync', 'createPrivateKey', 'createPublicKey', 'createSecretKey', 'generateKeyPair', 'generateKeyPairSync', 'generateKey', 'diffieHellman'];
-const cryptoModule = Object.assign(Object.create(cryptoLibrary), cryptoLibrary, Object.fromEntries(missingCrypto.map((name) => [name, unavailable(`crypto.${name}`)])), {
+const cryptoModule = Object.assign(Object.create(cryptoLibrary), cryptoLibrary, {
   createHash: (name) => {
     const hash = cryptoLibrary.createHash(name.toLowerCase().replace(/^(sha)-(\d)/, '$1$2'));
     const { digest } = hash;
@@ -242,6 +244,7 @@ function createWorkerThreads(runtime, thread, parent) {
 
   class Worker extends EventEmitter {
     #thread;
+    #release = runtime.activity.hold();
 
     constructor(script, { workerData, eval: evaluated = false, env, argv = [], transferList = [], stdout, stderr } = {}) {
       super();
@@ -249,11 +252,14 @@ function createWorkerThreads(runtime, thread, parent) {
       const { process } = runtime;
       this.#thread = startThread(runtime, {
         script: script instanceof URL ? decodeURIComponent(script.pathname) : String(script).replace(/^file:\/\//, ''),
-        args: argv, env: typeof env === 'object' ? env : process.env, cwd: process.cwd(), evaluated, workerData, threadId: this.threadId, transfer: transferList,
+        args: argv, env: typeof env === 'object' ? env : process.env, cwd: process.cwd(), evaluated, workerData, threadId: this.threadId, transfer: transferList, program: runtime.program,
       }, {
         message: (message) => this.emit('message', message),
         error: (error) => this.emit('error', error),
-        exit: (code) => this.emit('exit', code ?? 1),
+        exit: (code) => {
+          this.#release();
+          this.emit('exit', code ?? 1);
+        },
       });
       Object.assign(this, { stdin: this.#thread.stdin, stdout: this.#thread.stdout, stderr: this.#thread.stderr });
       if (!stdout) this.stdout.pipe(process.stdout, { end: false });
@@ -267,15 +273,22 @@ function createWorkerThreads(runtime, thread, parent) {
       return 1;
     };
     ref() {}
-    unref() {}
+    unref() {
+      this.#release();
+    }
   }
 
   const parentPort = thread && Object.assign(new EventEmitter(), {
     postMessage: (message, transfer) => parent.send(message, transfer),
-    close() {},
+    close: () => release(),
     start() {},
     ref() {},
-    unref() {},
+    unref: () => release(),
+  });
+  let release = () => {};
+  parentPort?.on('newListener', (name) => {
+    release();
+    if (name === 'message') release = runtime.activity.hold();
   });
   return {
     Worker, parentPort, isMainThread: !thread, threadId: thread?.threadId ?? 0, workerData: thread?.workerData ?? null, resourceLimits: {}, SHARE_ENV: Symbol.for('nodejs.worker_threads.SHARE_ENV'),
@@ -283,23 +296,36 @@ function createWorkerThreads(runtime, thread, parent) {
   };
 }
 
-export function createModules(runtime, { thread, parent }) {
-  const { bridge, process } = runtime;
-  const fs = createFs(bridge, process);
-  const net = createNet(bridge);
-  const http = createHttp(bridge, 'http:', net);
-  const https = createHttp(bridge, 'https:', net);
+function createPath(process) {
+  const resolve = (...parts) => path.resolve(process.cwd(), ...parts);
+  const own = { ...path, resolve, relative: (from, to) => path.relative(resolve(from), resolve(to)) };
+  return Object.assign(own, { posix: own, win32: { ...win32, posix: own } });
+}
 
-  const module = function Module() {};
+export function createModules(runtime, { thread, parent }) {
+  const { activity, bridge, process, timers } = runtime;
+  const unavailable = (name) => () => {
+    runtime.useLinux();
+    throw new Error(`${name} is not available in a browser`);
+  };
+  const fs = createFs(runtime);
+  const ownPath = createPath(process);
+  const ownUtil = Object.assign(Object.create(util), util, {
+    styleText: (styles, text, { validateStream = true, stream = process.stdout } = {}) => (validateStream && !(stream.isTTY && !process.env.NO_COLOR) && !process.env.FORCE_COLOR ? text : styleText(styles, text)),
+  });
+  const net = createNet(bridge, activity);
+  const http = createHttp(bridge, 'http:', { net, activity });
+  const https = createHttp(bridge, 'https:', { net, activity });
+
   const modules = {
     assert,
     async_hooks: asyncHooks,
     buffer: Object.assign(Object.create(buffer), buffer, { Blob, File, atob: globalThis.atob.bind(globalThis), btoa: globalThis.btoa.bind(globalThis), constants: { MAX_LENGTH: 2 ** 32, MAX_STRING_LENGTH: 2 ** 29 - 24 } }),
     child_process: createChildProcess(runtime),
     cluster: { isMaster: true, isPrimary: true, isWorker: false },
-    console: Object.assign(Object.create(console), { Console: function Console() { return console; } }),
+    console: Object.assign(runtime.program ? createConsole(process.stdout, process.stderr) : Object.create(console), { Console: function Console(stdout, stderr) { return createConsole(stdout.stdout ?? stdout, stdout.stderr ?? stderr); } }),
     constants,
-    crypto: cryptoModule,
+    crypto: Object.assign(Object.create(cryptoModule), cryptoModule, Object.fromEntries(missingCrypto.map((name) => [name, unavailable(`crypto.${name}`)]))),
     dgram: { createSocket: unavailable('dgram') },
     diagnostics_channel: diagnosticsChannel,
     dns: createDns(),
@@ -310,10 +336,10 @@ export function createModules(runtime, { thread, parent }) {
     http2: { connect: unavailable('http2'), constants: {}, createServer: unavailable('http2'), createSecureServer: unavailable('http2') },
     https,
     inspector: { url: () => undefined, open() {}, close() {}, Session: class extends EventEmitter { connect() {} post() {} disconnect() {} } },
-    module,
+    module: undefined,
     net,
-    os,
-    path: extend(path, { posix: path }),
+    os: { ...os, homedir: () => process.env.HOME ?? HOME, tmpdir: () => process.env.TMPDIR ?? '/tmp' },
+    path: ownPath,
     perf_hooks: { performance, PerformanceObserver, monitorEventLoopDelay: () => ({ enable() {}, disable() {}, reset() {}, min: 0, max: 0, mean: 0, percentile: () => 0 }), constants: {} },
     process,
     punycode,
@@ -322,36 +348,37 @@ export function createModules(runtime, { thread, parent }) {
     repl: { start: unavailable('repl') },
     stream,
     string_decoder: stringDecoder,
-    sys: util,
+    sys: ownUtil,
     timers,
     tls: { connect: unavailable('tls'), createServer: unavailable('tls'), createSecureContext: () => ({}), rootCertificates: [], TLSSocket: net.Socket, DEFAULT_MIN_VERSION: 'TLSv1.2' },
     trace_events: { createTracing: () => ({ enable() {}, disable() {} }), getEnabledCategories: () => undefined },
-    tty: { isatty: () => false, ReadStream: class {}, WriteStream: class {} },
+    tty: { isatty: (fd) => Boolean(process[['stdin', 'stdout', 'stderr'][fd]]?.isTTY), ReadStream, WriteStream },
     url: Object.assign(Object.create(url), url, { URL, URLSearchParams, domainToASCII: (domain) => new URL(`http://${domain}`).hostname, domainToUnicode: (domain) => domain, urlToHttpOptions: ({ protocol, hostname, port, pathname, search, href }) => ({ protocol, hostname, port, path: `${pathname}${search}`, pathname, search, href }) }),
-    util,
+    util: ownUtil,
     v8: { getHeapStatistics: () => ({ total_heap_size: 2 ** 27, used_heap_size: 2 ** 26, heap_size_limit: 2 ** 31 }), setFlagsFromString() {}, serialize: unavailable('v8.serialize'), deserialize: unavailable('v8.deserialize'), cachedDataVersionTag: () => 0 },
     vm,
     worker_threads: createWorkerThreads(runtime, thread, parent),
     zlib,
   };
   Object.assign(modules, {
-    'assert/strict': assert.strict ?? assert, 'dns/promises': modules.dns.promises, 'fs/promises': fs.promises, 'path/posix': path, 'readline/promises': readline, 'stream/consumers': consumers, 'stream/promises': stream.promises,
+    'assert/strict': assert.strict ?? assert, 'dns/promises': modules.dns.promises, 'fs/promises': fs.promises, 'path/posix': ownPath, 'path/win32': ownPath.win32, 'readline/promises': readline, 'stream/consumers': consumers, 'stream/promises': stream.promises,
     'stream/web': { ReadableStream, WritableStream, TransformStream, ReadableStreamDefaultReader, WritableStreamDefaultWriter, ByteLengthQueuingStrategy, CountQueuingStrategy, TextEncoderStream, TextDecoderStream, CompressionStream, DecompressionStream },
     'timers/promises': timers.promises, 'util/types': util.types,
   });
   return modules;
 }
 
-export const completeModule = (module, { loader, modules }) => Object.assign(module, {
+export const createModuleModule = ({ loader, modules }) => Object.assign(loader.Module, {
   builtinModules: Object.keys(modules),
   createRequire: (from) => loader.requireFrom(String(from).startsWith('file:') ? decodeURIComponent(new URL(from).pathname) : String(from)),
   isBuiltin: (name) => Object.hasOwn(modules, name.replace(/^node:/, '')),
-  Module: module,
+  Module: loader.Module,
   _cache: loader.cache,
-  _extensions: {},
+  _extensions: loader.extensions,
   _load: (request, parent) => loader.requireFrom(parent?.filename ?? '/noop.js')(request),
   _resolveFilename: (request, parent) => loader.resolve(request, parent?.filename ?? '/noop.js'),
-  _nodeModulePaths: () => [],
+  _nodeModulePaths: loader.modulePaths,
+  stripTypeScriptTypes: withoutTypes,
   enableCompileCache() {},
   findSourceMap: () => undefined,
   register() {},

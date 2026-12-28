@@ -1,38 +1,92 @@
 import { createRuntime } from './runtime.js';
 import { readableFrom } from './streams.js';
 
+const UNSETTLED = 13;
+const GRACE = 1000;
 const failure = ({ name, message, stack } = {}) => ({ name, message, stack });
+const describe = (error) => {
+  if (!(error instanceof Error)) return `Uncaught ${error}`;
+  const stack = (error.stack ?? '').split('\n').filter((line) => !line.includes(import.meta.url)).join('\n');
+  return stack.includes(error.message) ? stack : `${error}\n${stack}`;
+};
 
-self.onmessage = async ({ data: { script, args, env, cwd, pid, isProcess, evaluated, workerData, threadId, host, port, stdin } }) => {
+self.onmessage = async ({ data: settings }) => {
   self.onmessage = null;
+  const { script, args, execArgv, env, cwd, pid, isProcess, evaluated, readsScript, isPrinted, isModule, required = [], imported = [], workerData, threadId, program, host, port, stdin } = settings;
+  const isMain = !stdin;
+  const post = isMain ? (message) => host.postMessage({ message }) : (message, transfer) => port.postMessage(message, transfer);
   const parent = {
-    send: (message, transfer) => port.postMessage({ message }, transfer),
-    exit: (code) => {
-      port.postMessage({ exit: code });
-      port.close();
+    send: (message, transfer) => post({ message }, transfer),
+    exit: (code) => post({ exit: code }),
+    print: (output, bytes) => post({ output, bytes }),
+    ...isMain && {
+      readInput: (isReading) => post({ isReading }),
+      setRawMode: (isRaw) => post({ isRaw }),
+      catchSignal: (signal, isCaught) => post({ caught: signal, isCaught }),
+      kill: (target, signal) => post({ kill: signal, pid: target }),
     },
-    print: (output, bytes) => port.postMessage({ output, bytes }),
   };
-  const runtime = await createRuntime({ port: host, env, cwd, pid, argv: [script, ...args], stdin: readableFrom(stdin), parent, thread: isProcess ? undefined : { workerData, threadId } });
-  const { process, modules, loader } = runtime;
+  const runtime = createRuntime({
+    port: host, env, cwd, pid, argv: [...evaluated ? [] : [script], ...args], execArgv, stdin: stdin && readableFrom(stdin), parent, hasChannel: isProcess, thread: isProcess || isMain ? undefined : { workerData, threadId }, program,
+  });
+  const { activity, bridge, process, modules, loader } = runtime;
   const fail = (error) => {
-    if (process.emit('uncaughtException', error)) return;
-    console.error(error);
-    port.postMessage({ error: failure(error) });
-    process.stderr.write(`${error?.stack ?? error}\n`);
+    if (process.emit('uncaughtException', error, 'uncaughtException')) return;
+    if (!program) console.error(error);
+    if (!isMain) post({ error: failure(error) });
+    if (isMain || isProcess) process.stderr.write(`${describe(error)}\n\nNode.js ${process.version}\n`);
     process.exit(1);
   };
-  self.addEventListener('error', (event) => { event.preventDefault(); fail(event.error); });
+  self.addEventListener('error', (event) => {
+    event.preventDefault();
+    fail(event.error);
+  });
   self.addEventListener('unhandledrejection', (event) => {
     event.preventDefault();
     if (!process.emit('unhandledRejection', event.reason, event.promise)) fail(event.reason);
   });
   const receiver = isProcess ? process : modules.worker_threads.parentPort;
-  port.onmessage = ({ data: { message } }) => receiver.emit('message', message);
-  try {
-    if (evaluated) loader.evaluate(script);
-    else loader.runMain(script);
-  } catch (error) {
+  port.onmessage = ({ data }) => {
+    if ('message' in data) receiver.emit('message', data.message);
+    else if (data.input) process.stdin.receive(data.input);
+    else if (data.signal) process.emit(data.signal, data.signal, modules.os.constants.signals[data.signal]);
+    else if (data.window) {
+      for (const output of [process.stdout, process.stderr]) if (output.isTTY) Object.assign(output, data.window).emit('resize');
+      process.emit('SIGWINCH', 'SIGWINCH', modules.os.constants.signals.SIGWINCH);
+    }
+  };
+
+  const run = async () => {
+    for (const name of required) loader.requireFrom(`${cwd}/noop.js`)(name);
+    for (const name of imported) await loader.import(name, cwd);
+    if (!evaluated) return loader.runMain(script);
+    const source = readsScript ? new TextDecoder().decode(bridge.callSync('readInput')) : script;
+    if (!isMain || isModule) return loader.evaluate(source, { directory: cwd, isModule });
+    const result = await loader.evaluateScript(source, cwd);
+    if (isPrinted) modules.console.log(result);
+  };
+  let isFinished = false;
+  run().then(() => { isFinished = true; }, (error) => {
+    isFinished = true;
     fail(error);
-  }
+  });
+  if (!program) return;
+
+  const { setTimeout } = runtime.timers;
+  let hasWaited = false;
+  let hasEnded = false;
+  activity.start(() => {
+    if (!isFinished && !hasWaited) {
+      hasWaited = true;
+      setTimeout(() => {}, GRACE);
+    } else if (!isFinished) {
+      process.stderr.write('Warning: Detected unsettled top-level await\n');
+      process.exit(UNSETTLED);
+    } else if (hasEnded) process.exit();
+    else {
+      hasEnded = true;
+      process.emit('beforeExit', process.exitCode ?? 0);
+      activity.hold()();
+    }
+  });
 };

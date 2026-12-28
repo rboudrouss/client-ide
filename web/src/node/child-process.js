@@ -1,6 +1,6 @@
 import { Buffer } from '@jspm/core/nodelibs/buffer';
 import EventEmitter from '@jspm/core/nodelibs/events';
-import { newPid } from './process.js';
+import { EXEC_PATH, newPid } from './process.js';
 import { startThread } from './thread.js';
 import { readableFrom, writableTo } from './streams.js';
 
@@ -20,8 +20,16 @@ function normalize(file, args, options) {
 }
 
 export function createChildProcess(runtime) {
-  const { bridge, process } = runtime;
-  const guestOptions = ({ cwd, env = process.env }) => ({ cwd: asPath(cwd) ?? process.cwd(), env: environment(env) });
+  const { activity, bridge, process, program } = runtime;
+  const { setTimeout, clearTimeout } = runtime.timers;
+  const guestOptions = ({ cwd, env = process.env, detached, stdio }) => ({ cwd: asPath(cwd) ?? process.cwd(), env: environment(env), detached, stdio: program && descriptors(stdio) });
+  const descriptors = (stdio = 'pipe') => (Array.isArray(stdio) ? stdio : [stdio, stdio, stdio]).map((mode, i) => {
+    if (mode === 'inherit') return i;
+    if (mode === 'ignore') return mode;
+    const fd = typeof mode === 'number' ? mode : mode?.fd;
+    return fd <= 2 ? fd : 'pipe';
+  });
+  const isShared = (mode, i) => program && descriptors(mode)[i] !== 'pipe';
 
   class ChildProcess extends EventEmitter {
     exitCode = null;
@@ -31,18 +39,24 @@ export function createChildProcess(runtime) {
     stdin = null;
     stdout = null;
     stderr = null;
+    #release = activity.hold();
     ref() {}
-    unref() {}
+    unref() {
+      this.#release();
+    }
 
     _attach({ stdin, stdout, stderr }, stdio) {
       const modes = Array.isArray(stdio) ? stdio : [stdio, stdio, stdio];
       const isPiped = (mode) => !mode || mode === 'pipe' || mode === 'overlapped';
       if (isPiped(modes[0])) this.stdin = stdin;
+      else if (typeof modes[0]?.pipe === 'function' && !(this instanceof GuestProcess && isShared(stdio, 0))) modes[0].pipe(stdin);
       else stdin.end();
-      for (const [name, stream, mode] of [['stdout', stdout, modes[1]], ['stderr', stderr, modes[2]]]) {
-        if (isPiped(mode)) this[name] = stream;
+      for (const [name, stream, mode, fd] of [['stdout', stdout, modes[1], 1], ['stderr', stderr, modes[2], 2]]) {
+        if (this instanceof GuestProcess && isShared(modes, fd)) stream.resume();
+        else if (isPiped(mode)) this[name] = stream;
         else if (mode === 'inherit' || mode === process[name]) stream.pipe(process[name], { end: false });
         else if (mode?.write) stream.pipe(mode);
+        else if (typeof mode === 'number') stream.on('data', (chunk) => runtime.modules.fs.writeSync(mode, chunk));
         else stream.resume();
       }
       this.stdio = [this.stdin, this.stdout, this.stderr];
@@ -50,6 +64,7 @@ export function createChildProcess(runtime) {
 
     _ended(code, signal) {
       Object.assign(this, { exitCode: code, signalCode: signal });
+      this.#release();
       this.emit('exit', code, signal);
       const open = [this.stdout, this.stderr].filter((stream) => stream && !stream.destroyed && !stream.readableEnded);
       let left = open.length;
@@ -71,12 +86,13 @@ export function createChildProcess(runtime) {
       const outputs = { stdout: new TransformStream(), stderr: new TransformStream() };
       this.spawnfile = file;
       this.spawnargs = [file, ...args];
-      this._attach({ stdin: writableTo(input.writable), stdout: readableFrom(outputs.stdout.readable), stderr: readableFrom(outputs.stderr.readable) }, options.stdio);
+      this._attach({ stdin: writableTo(input.writable), stdout: readableFrom(outputs.stdout.readable, activity), stderr: readableFrom(outputs.stderr.readable, activity) }, options.stdio);
       this.#control.port1.onmessage = ({ data: { type, code, signal } }) => this._ended(type === 'exit' ? code : null, type === 'exit' ? null : signalName(signal ?? 1));
       const key = crypto.randomUUID();
       try {
         this.pid = bridge.callSync('spawn', [key, file, args, guestOptions(options)]);
       } catch (error) {
+        this.unref();
         process.nextTick(() => this.emit('error', Object.assign(error, { path: file, spawnargs: args, syscall: `spawn ${file}` })));
         return;
       }
@@ -112,7 +128,7 @@ export function createChildProcess(runtime) {
       this.spawnfile = process.execPath;
       this.spawnargs = [process.execPath, script, ...args];
       this.#thread = startThread(runtime, {
-        script, args, env: environment(options.env ?? process.env), cwd: asPath(options.cwd) ?? process.cwd(), pid: this.pid, isProcess: true,
+        script, args, env: environment(options.env ?? process.env), cwd: asPath(options.cwd) ?? process.cwd(), pid: this.pid, isProcess: true, program: program && { ...program, tty: descriptors(options.stdio ?? (options.silent ? 'pipe' : 'inherit')).map((fd) => program.tty[fd] ?? false) },
       }, {
         message: (message) => this.emit('message', message),
         error: (error) => console.error(error),
@@ -144,7 +160,8 @@ export function createChildProcess(runtime) {
 
   const spawn = (command, commandArgs, commandOptions) => {
     const { file, args, options } = normalize(command, commandArgs, commandOptions);
-    if (file !== process.execPath) return new GuestProcess(file, args, options);
+    const hasChannel = program && [process.execPath, 'node'].includes(file) && Array.isArray(options.stdio) && options.stdio.includes('ipc');
+    if (file !== EXEC_PATH && !hasChannel) return new GuestProcess(file, args, options);
     const script = args.findIndex((arg) => !arg.startsWith('-'));
     return new NodeProcess(args[script], args.slice(script + 1), { stdio: 'pipe', ...options });
   };
@@ -198,7 +215,7 @@ export function createChildProcess(runtime) {
     const { file, args, options } = normalize(command, commandArgs, commandOptions);
     const input = typeof options.input === 'string' ? options.input : options.input && new Uint8Array(options.input);
     try {
-      const { exitCode, signal, stdout, stderr } = bridge.callSync('exec', [file, args, { ...guestOptions(options), input }]);
+      const { exitCode, signal, stdout, stderr } = bridge.callSync('exec', [file, args, { ...guestOptions(options), input, timeout: options.timeout }]);
       const [out, errors] = [stdout, stderr].map((bytes) => outputs([bytes], options.encoding ?? 'buffer'));
       return { pid: 0, status: exitCode, signal: signal ? signalName(signal) : null, stdout: out, stderr: errors, output: [null, out, errors] };
     } catch (error) {
@@ -209,6 +226,7 @@ export function createChildProcess(runtime) {
   const execFileSync = (file, ...rest) => {
     const { error, status, signal, stdout, stderr } = spawnSync(file, ...rest);
     if (error) throw error;
+    if (program && !rest.at(-1)?.stdio) process.stderr.write(stderr);
     if (status !== 0) throw Object.assign(new Error(`Command failed: ${file}\n${stderr}`), { status, signal, stdout, stderr });
     return stdout;
   };

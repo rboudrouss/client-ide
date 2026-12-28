@@ -8,16 +8,25 @@ const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
 const NEWLINE = 10;
 const describe = ({ message, code, syscall, path }) => ({ message, code, syscall, path });
 
+let nextVsockPort = FIRST_VSOCK_PORT;
+export const newVsockPort = () => nextVsockPort++;
+
 export class NodeHost {
   #machine;
   #files;
+  #processes;
   #watched = new Map();
   #children = new Map();
-  #nextVsockPort = FIRST_VSOCK_PORT;
 
-  constructor(machine, files) {
+  constructor(machine, files, processes = machine) {
     this.#machine = machine;
     this.#files = files;
+    this.#processes = processes;
+  }
+
+  dispose() {
+    for (const stop of this.#watched.values()) stop();
+    this.#watched.clear();
   }
 
   openPort() {
@@ -27,7 +36,8 @@ export class NodeHost {
   }
 
   #serve(port) {
-    port.onmessage = async ({ data: { adopted, id, shared, method, args } }) => {
+    port.onmessage = async ({ data: { adopted, message, id, shared, method, args } }) => {
+      if (message) return this.receive(message);
       if (adopted) return this.#serve(adopted);
       const answer = {};
       let transfer = [];
@@ -58,13 +68,13 @@ export class NodeHost {
   }
 
   async $exec(file, args, options) {
-    const vm = await this.#machine;
-    return { result: await vm.exec(file, args, { ...options, encoding: 'buffer' }) };
+    const processes = await this.#processes;
+    return { result: await processes.exec(file, args, { ...options, encoding: 'buffer' }) };
   }
 
   async $spawn(key, file, args, options) {
-    const vm = await this.#machine;
-    const child = await vm.spawn(file, args, { ...options, pty: false });
+    const processes = await this.#processes;
+    const child = await processes.spawn(file, args, { ...options, pty: false });
     this.#children.set(key, child);
     return { result: child.pid };
   }
@@ -118,7 +128,7 @@ export class NodeHost {
 
   async $listen({ path, host, port }, connections) {
     const vm = await this.#machine;
-    const vsockPort = this.#nextVsockPort++;
+    const vsockPort = newVsockPort();
     const listener = vm.vsock.listen(vsockPort, ({ readable, writable }) => connections.postMessage({ readable, writable }, [readable, writable]));
     try {
       const { answer, writable } = await this.#relay(['listen', ...path ? [path] : [host, port], vsockPort], 'listen');

@@ -11,7 +11,7 @@ function targetOf([first, second]) {
   return typeof first === 'string' && !/^\d+$/.test(first) ? { path: first } : { port: first, host: typeof second === 'string' ? second : undefined };
 }
 
-export function createNet(bridge) {
+export function createNet(bridge, activity) {
   class Socket extends Duplex {
     connecting = false;
     remoteAddress;
@@ -19,6 +19,7 @@ export function createNet(bridge) {
     #reader;
     #writer;
     #waiting = [];
+    #release = () => {};
 
     constructor({ allowHalfOpen, streams } = {}) {
       super({ allowHalfOpen });
@@ -26,6 +27,7 @@ export function createNet(bridge) {
     }
 
     #attach({ readable, writable }) {
+      this.#release = activity.hold();
       this.#reader = readFrom(readable);
       this.#writer = writeTo(writable);
     }
@@ -67,6 +69,7 @@ export function createNet(bridge) {
     }
 
     _destroy(error, callback) {
+      this.#release();
       this.#reader?.cancel();
       callback(error);
     }
@@ -75,7 +78,10 @@ export function createNet(bridge) {
     setKeepAlive = () => this;
     setTimeout = () => this;
     ref = () => this;
-    unref = () => this;
+    unref = () => {
+      this.#release();
+      return this;
+    };
     address = () => ({ address: '127.0.0.1', family: 'IPv4', port: 0 });
   }
 
@@ -83,6 +89,7 @@ export function createNet(bridge) {
     listening = false;
     #address = null;
     #connections;
+    #release = () => {};
 
     constructor(options, listener = options) {
       super();
@@ -99,6 +106,7 @@ export function createNet(bridge) {
       port1.onmessage = ({ data: streams }) => this.emit('connection', new Socket({ streams, allowHalfOpen: true }));
       bridge.call('listen', [{ path, port: Number(port), host: address }, port2], [port2]).then((chosen) => {
         this.listening = true;
+        this.#release = activity.hold();
         this.#address = path ?? { address, family: 'IPv4', port: chosen };
         this.emit('listening');
       }, (error) => this.emit('error', path ? error : failed(error, address, port)));
@@ -108,6 +116,7 @@ export function createNet(bridge) {
     close(callback) {
       if (callback) this.once('close', callback);
       this.#connections?.postMessage('close');
+      this.#release();
       this.listening = false;
       queueMicrotask(() => this.emit('close'));
       return this;
@@ -116,7 +125,10 @@ export function createNet(bridge) {
     address = () => this.#address;
     getConnections = (callback) => callback(null, 0);
     ref = () => this;
-    unref = () => this;
+    unref = () => {
+      this.#release();
+      return this;
+    };
   }
 
   const connect = (...args) => new Socket().connect(...args);

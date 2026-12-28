@@ -73,7 +73,7 @@ function writeFlags(flag = 'w') {
   return { read: mode === 'r' || flag.includes('+'), write: mode !== 'r' || flag.includes('+'), create: mode !== 'r', exclusive: flag.includes('x'), truncate: mode === 'w', append: mode === 'a' };
 }
 
-export function createFs(bridge, process) {
+export function createFs({ bridge, process, activity, timers }) {
   const opened = new Map();
   let nextDescriptor = 20;
 
@@ -81,11 +81,13 @@ export function createFs(bridge, process) {
     const text = path instanceof URL || path?.protocol === 'file:' ? fileURLToPath(path.href) : String(path);
     return isAbsolute(text) ? text : resolve(process.cwd(), text);
   };
+  const outputs = { 1: process.stdout, 2: process.stderr };
   const descriptor = (fd) => {
     const file = opened.get(fd?.fd ?? fd);
     if (!file) throw Object.assign(new Error('EBADF: bad file descriptor'), { code: 'EBADF' });
     return file;
   };
+  const tty = (fd) => process[['stdin', 'stdout', 'stderr'][fd]].isTTY;
   const target = (file) => (typeof file === 'number' || file?.fd ? descriptor(file).path : toPath(file));
 
   const operations = {
@@ -96,11 +98,13 @@ export function createFs(bridge, process) {
       return yield* status('lstat', path, bigint, throwIfNoEntry);
     },
     * fstat(fd, options) {
+      if (fd <= 2) return new Stats({ type: tty(fd) ? 'char' : 'fifo', mode: 0o620, size: 0, atimeMs: 0, mtimeMs: 0, ctimeMs: 0 }, options?.bigint);
       return yield* operations.stat(descriptor(fd).path, options);
     },
     * readFile(file, options) {
       const { encoding } = optionsOf(options);
-      return decode(yield ['read', target(file)], encoding);
+      const isInput = file === 0 || file === '/dev/stdin';
+      return decode(yield isInput ? ['readInput'] : ['read', target(file)], encoding);
     },
     * writeFile(file, data, options) {
       const { encoding, mode, flag } = optionsOf(options);
@@ -202,23 +206,42 @@ export function createFs(bridge, process) {
       opened.delete(fd);
     },
     * read(fd, buffer, offset, length, position) {
-      const file = descriptor(fd);
+      const file = fd === 0 ? { position: 0 } : descriptor(fd);
       const { buffer: into = buffer, offset: start = 0, length: size = into.byteLength - start, position: from } = offset !== null && typeof offset === 'object' ? offset : { offset: offset ?? 0, length, position };
       const at = typeof from === 'number' || typeof from === 'bigint' ? Number(from) : file.position;
-      const bytes = yield ['read', file.path, at, size];
+      const bytes = yield fd === 0 ? ['readInput', size] : ['read', file.path, at, size];
       new Uint8Array(into.buffer, into.byteOffset, into.byteLength).set(bytes, start);
       if (at === file.position) file.position += bytes.length;
       return bytes.length;
     },
     * write(fd, data, offset, length, position) {
-      const file = descriptor(fd);
+      const file = outputs[fd] ? undefined : descriptor(fd);
       const isText = typeof data === 'string';
       const bytes = isText ? encode(data, length) : encode(data).subarray(offset ?? 0, (offset ?? 0) + (length ?? Infinity));
+      if (!file) {
+        outputs[fd].print(plain(bytes));
+        return bytes.length;
+      }
       const from = isText ? offset : position;
       const at = typeof from === 'number' ? from : file.position;
       yield ['write', file.path, plain(bytes), { create: false, truncate: false, append: file.append, offset: at }];
       if (typeof from !== 'number') file.position += bytes.length;
       return bytes.length;
+    },
+    * readv(fd, buffers, position) {
+      let count = 0;
+      for (const buffer of buffers) {
+        const size = yield* operations.read(fd, buffer, 0, buffer.byteLength, typeof position === 'number' ? position + count : null);
+        count += size;
+        if (size < buffer.byteLength) break;
+      }
+      return count;
+    },
+    * writev(fd, buffers, position) {
+      return yield* operations.write(fd, Buffer.concat(buffers.map((buffer) => encode(buffer))), 0, undefined, position);
+    },
+    * statfs() {
+      return { type: 0xef53, bsize: 4096, blocks: 2 ** 23, bfree: 2 ** 22, bavail: 2 ** 22, files: 2 ** 21, ffree: 2 ** 20 };
     },
     * fsync() {},
   };
@@ -283,11 +306,12 @@ export function createFs(bridge, process) {
   const promises = { constants };
   for (const [name, operation] of Object.entries(operations)) {
     fs[`${name}Sync`] = (...args) => runSync(operation(...args));
-    promises[name] = async (...args) => run(operation(...args));
+    const start = async (...args) => run(operation(...args));
+    promises[name] = start;
     fs[name] = (...args) => {
       const callback = args.pop();
       if (typeof callback !== 'function') throw new TypeError(`fs.${name}: the callback must be a function`);
-      promises[name](...args).then((result) => callback(null, result), callback);
+      start(...args).then((result) => callback(null, result), callback);
     };
   }
   const withBuffer = (name, property) => {
@@ -300,6 +324,8 @@ export function createFs(bridge, process) {
   };
   withBuffer('read', 'bytesRead');
   withBuffer('write', 'bytesWritten');
+  withBuffer('readv', 'bytesRead');
+  withBuffer('writev', 'bytesWritten');
 
   fs.realpath.native = fs.realpath;
   fs.realpathSync.native = fs.realpathSync;
@@ -328,6 +354,11 @@ export function createFs(bridge, process) {
     datasync = async () => {};
     read = async (buffer, ...rest) => ({ bytesRead: await promises.read(this.fd, buffer, ...rest), buffer });
     write = async (buffer, ...rest) => ({ bytesWritten: await promises.write(this.fd, buffer, ...rest), buffer });
+    readv = async (buffers, ...rest) => ({ bytesRead: await promises.readv(this.fd, buffers, ...rest), buffers });
+    writev = async (buffers, ...rest) => ({ bytesWritten: await promises.writev(this.fd, buffers, ...rest), buffers });
+    chmod = (mode) => promises.fchmod(this.fd, mode);
+    chown = async () => {};
+    utimes = (atime, mtime) => promises.futimes(this.fd, atime, mtime);
     createReadStream = (options) => fs.createReadStream('', { ...options, fd: this.fd });
     createWriteStream = (options) => fs.createWriteStream('', { ...options, fd: this.fd });
     [Symbol.asyncDispose] = () => this.close();
@@ -422,6 +453,7 @@ export function createFs(bridge, process) {
   class FSWatcher extends EventEmitter {
     #id = crypto.randomUUID();
     #closed = false;
+    #release = activity.hold();
 
     constructor(path) {
       super();
@@ -432,12 +464,16 @@ export function createFs(bridge, process) {
 
     close() {
       this.#closed = true;
+      this.#release();
       bridge.call('unwatch', [this.#id]);
       this.emit('close');
     }
 
     ref = () => this;
-    unref = () => this;
+    unref = () => {
+      this.#release();
+      return this;
+    };
   }
   fs.FSWatcher = FSWatcher;
   fs.watch = (path, options, listener = options) => {
@@ -470,10 +506,10 @@ export function createFs(bridge, process) {
       previous = current;
     };
     poll();
-    polled.set(path, [...polled.get(path) ?? [], setInterval(poll, interval)]);
+    polled.set(path, [...polled.get(path) ?? [], timers.setInterval(poll, interval)]);
   };
   fs.unwatchFile = (path) => {
-    polled.get(path)?.forEach(clearInterval);
+    polled.get(path)?.forEach((timer) => timer.close());
     polled.delete(path);
   };
 

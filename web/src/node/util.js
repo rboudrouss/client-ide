@@ -1,5 +1,6 @@
 import util from '@jspm/core/nodelibs/util';
 import assert from '@jspm/core/nodelibs/assert';
+import { format, formatWithOptions, inspect, stripVTControlCharacters } from 'node-inspect-extracted';
 
 const CUSTOM = Symbol.for('nodejs.util.promisify.custom');
 const TYPED_ARRAYS = ['Uint8Array', 'Uint8ClampedArray', 'Uint16Array', 'Uint32Array', 'Int8Array', 'Int16Array', 'Int32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'];
@@ -28,6 +29,11 @@ const types = {
   isExternal: () => false,
 };
 
+export const styleText = (styles, text) => [styles].flat().reduceRight((styled, style) => {
+  const [start, end] = inspect.colors[style] ?? [0, 0];
+  return `\u001b[${start}m${styled}\u001b[${end}m`;
+}, text);
+
 const isDeepStrictEqual = (first, second) => {
   try {
     assert.deepStrictEqual(first, second);
@@ -42,12 +48,14 @@ export default Object.assign(Object.create(util), util, {
   TextEncoder,
   aborted: (signal) => new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true })),
   debug: util.debuglog,
-  formatWithOptions: (_, ...args) => util.format(...args),
+  format,
+  formatWithOptions,
+  inspect,
   isArray: Array.isArray,
   isDeepStrictEqual,
   promisify,
-  stripVTControlCharacters: (text) => text.replace(/\u001b\[[\d;?]*[ -/]*[@-~]/g, ''),
-  styleText: (_, text) => text,
+  stripVTControlCharacters,
+  styleText,
   toUSVString: (text) => text.toWellFormed(),
   types,
 });

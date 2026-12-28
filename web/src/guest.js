@@ -14,6 +14,7 @@ const PREPARE = `
   (${updatePackages})
   cp /opt/wasm/unkernel/kwwasi /usr/lib/kw/kwwasi
   ln -sf /usr/bin/node /usr/lib/client-ide/node
+  ln -sf ${DELIVERED}/programs/node /opt/wasm/bin/node
   mkdir -p ${DELIVERED}
   ${TRUST}
 `;

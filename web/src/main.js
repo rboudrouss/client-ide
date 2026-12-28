@@ -23,6 +23,7 @@ import { registerLanguageCommands } from './languages/commands.js';
 import { startLanguageServers } from './language-servers.js';
 import { MachineFiles } from './machine-files.js';
 import { NodeHost } from './node/host.js';
+import { serveNodePrograms } from './node/programs.js';
 import './extensions/built-in.js';
 import './ocaml.js';
 import { startSearch } from './search.js';
@@ -44,6 +45,7 @@ files.onDidChangeFile((changes) => changes.forEach(({ resource }) => {
 registerFileSystemOverlay(1, files);
 installExtensionsInMachine(guest);
 const nodeHost = new NodeHost(guest, machineFiles);
+serveNodePrograms(guest, machineFiles);
 await initUserConfiguration(JSON.stringify({
   'workbench.colorTheme': 'Default Dark Modern',
   'workbench.iconTheme': 'vs-seti',

@@ -1,6 +1,7 @@
 import { Buffer } from '@jspm/core/nodelibs/buffer';
 import EventEmitter from '@jspm/core/nodelibs/events';
 import { Readable, Writable } from '@jspm/core/nodelibs/stream';
+import { trackedStream } from './activity.js';
 import { createHttpServer, ServerResponse, STATUS_CODES } from './http-server.js';
 import { readFrom } from './streams.js';
 
@@ -10,7 +11,7 @@ const FORBIDDEN = /^(connection|content-length|host|transfer-encoding|accept-enc
 class IncomingMessage extends Readable {
   constructor({ status, statusText, headers, body }) {
     super(body ? { read: readFrom(body).read } : { read() { this.push(null); } });
-    Object.assign(this, { statusCode: status, statusMessage: statusText, httpVersion: '1.1', headers: {}, rawHeaders: headers.flat(), complete: true, socket: new EventEmitter() });
+    Object.assign(this, { statusCode: status, statusMessage: statusText, httpVersion: '1.1', headers: {}, rawHeaders: headers.flat(), trailers: {}, rawTrailers: [], complete: true, socket: new EventEmitter() });
     for (const [name, value] of headers) {
       if (name === 'set-cookie') (this.headers[name] ??= []).push(value);
       else if (name !== 'content-encoding' && name !== 'content-length') this.headers[name] = value;
@@ -20,20 +21,20 @@ class IncomingMessage extends Readable {
   setTimeout = () => this;
 }
 
-const asOptions = (protocol, url, options) => {
-  if (typeof url !== 'string' && !(url instanceof URL)) return asOptions(protocol, undefined, { ...options, ...url });
-  const { hostname, port, pathname, search, username, password } = url === undefined ? {} : new URL(url);
-  return { hostname, port, path: `${pathname}${search}`, protocol: new URL(url).protocol, ...username && { auth: `${username}:${password}` }, ...options };
+const asOptions = (url, options) => {
+  if (typeof url !== 'string' && !(url instanceof URL)) return { ...options, ...url };
+  const { protocol, hostname, port, pathname, search, username, password } = new URL(url);
+  return { hostname, port, path: `${pathname}${search}`, protocol, ...username && { auth: `${username}:${password}` }, ...options };
 };
 
-export function createHttp(bridge, protocol, net) {
+export function createHttp(bridge, protocol, { net, activity }) {
   class ClientRequest extends Writable {
     #headers = new Map();
     #chunks = [];
     #aborted = false;
 
     constructor(options) {
-      super();
+      super({ autoDestroy: false });
       const { method = 'GET', headers = {}, hostname, host = 'localhost', port, path = '/', auth } = options;
       const scheme = options.protocol ?? protocol;
       Object.assign(this, { method, path, host: hostname ?? host, protocol: scheme, socket: new EventEmitter() });
@@ -71,7 +72,7 @@ export function createHttp(bridge, protocol, net) {
       callback();
       const headers = [...this.#headers].filter(([name]) => !FORBIDDEN.test(name)).map(([name, value]) => [name, String(value)]);
       bridge.call('fetch', [this.url, { method: this.method, headers, body: new Uint8Array(Buffer.concat(this.#chunks)) }]).then((answer) => {
-        if (!this.#aborted) this.emit('response', new IncomingMessage(answer));
+        if (!this.#aborted) this.emit('response', new IncomingMessage({ ...answer, body: answer.body && trackedStream(activity, answer.body) }));
       }, (error) => this.emit('error', Object.assign(error, { code: error.code ?? 'ENOTFOUND' })));
     }
 
@@ -92,7 +93,7 @@ export function createHttp(bridge, protocol, net) {
 
   const request = (url, ...rest) => {
     const callback = typeof rest.at(-1) === 'function' ? rest.pop() : undefined;
-    const created = new ClientRequest(asOptions(protocol, url, rest[0]));
+    const created = new ClientRequest(asOptions(url, rest[0]));
     if (callback) created.once('response', callback);
     return created;
   };
@@ -105,11 +106,11 @@ export function createHttp(bridge, protocol, net) {
   return { Agent, ClientRequest, IncomingMessage, METHODS, STATUS_CODES, ServerResponse, Server, createServer: (...args) => new Server(...args), get, globalAgent: new Agent(), maxHeaderSize: 16384, request };
 }
 
-export const createFetch = (bridge) => async (input, init) => {
+export const createFetch = (bridge, activity) => async (input, init) => {
   const request = new Request(input, init);
   const body = new Uint8Array(await request.arrayBuffer());
   const headers = [...new Headers(init?.headers ?? request.headers)];
   const { status, statusText, headers: received, body: content } = await bridge.call('fetch', [request.url, { method: request.method, headers, body }]);
-  const response = new Response([101, 204, 205, 304].includes(status) ? null : content, { status, statusText, headers: received });
+  const response = new Response([101, 204, 205, 304].includes(status) ? null : content && trackedStream(activity, content), { status, statusText, headers: received });
   return Object.defineProperty(response, 'url', { value: request.url });
 };

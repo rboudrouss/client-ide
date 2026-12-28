@@ -1,22 +1,44 @@
+import { Activity } from './activity.js';
 import { Buffer } from '@jspm/core/nodelibs/buffer';
 import { Bridge } from './bridge.js';
 import { asJson } from './child-process.js';
 import { createFetch } from './http.js';
+import { Listings } from './listings.js';
 import { Loader } from './loader.js';
-import { completeModule, createModules } from './modules.js';
+import { createModuleModule, createModules } from './modules.js';
 import { createProcess } from './process.js';
-import { timers } from './timers.js';
+import { createTimers } from './timers.js';
 
-export function createRuntime({ port, env, cwd, pid, argv, stdin, parent, thread, external, Worker = globalThis.Worker }) {
-  const bridge = new Bridge(port);
-  const runtime = { bridge, Worker };
-  runtime.process = createProcess({ env, cwd, pid, argv, stdin, parent, bridge });
+const trackedLibrary = (library, names, activity) => {
+  const tracked = Object.fromEntries(names.map((name) => [name, activity.tracking(library[name].bind(library))]));
+  return new Proxy(library, {
+    get(target, name) {
+      if (Object.hasOwn(tracked, name)) return tracked[name];
+      const value = Reflect.get(target, name);
+      return typeof value === 'function' && !value.prototype ? value.bind(target) : value;
+    },
+  });
+};
+
+export function createRuntime({ port, env, cwd, pid, argv, execArgv, stdin, parent, hasChannel, thread, program, external, Worker = globalThis.Worker }) {
+  const activity = new Activity();
+  const bridge = new Bridge(port, activity);
+  const timers = createTimers(activity);
+  const useLinux = () => program && bridge.callSync('useLinux');
+  const runtime = { activity, bridge, timers, program, useLinux, Worker };
+  runtime.process = createProcess({ env, cwd, pid, argv, execArgv, stdin, parent, bridge, activity, program });
   const { process } = runtime;
   const modules = createModules(runtime, { thread, parent });
   runtime.modules = modules;
 
   const { setTimeout, setInterval, setImmediate, clearTimeout, clearInterval, clearImmediate } = timers;
-  const globals = { process, Buffer, setTimeout, setInterval, setImmediate, clearTimeout, clearInterval, clearImmediate, fetch: createFetch(bridge) };
+  const globals = { process, Buffer, setTimeout, setInterval, setImmediate, clearTimeout, clearInterval, clearImmediate, fetch: createFetch(bridge, activity) };
+  if (program) {
+    Object.assign(globals, {
+      console: modules.console,
+      WebAssembly: trackedLibrary(WebAssembly, ['compile', 'compileStreaming', 'instantiate', 'instantiateStreaming'], activity),
+    });
+  }
   const bound = new Map();
   const bind = (name, value) => {
     if (typeof value !== 'function' || !/^[a-z]/.test(name)) return value;
@@ -32,10 +54,10 @@ export function createRuntime({ port, env, cwd, pid, argv, stdin, parent, thread
     has: (target, name) => name in globals || name in target,
     set: (target, name, value) => Reflect.set(target, name, value),
   });
-  runtime.loader = new Loader({ fs: modules.fs, modules, globals: { ...globals, global, globalThis: global }, external });
-  completeModule(modules.module, runtime);
+  runtime.loader = new Loader({ listings: new Listings(bridge), fs: modules.fs, modules, globals: { ...globals, global, globalThis: global }, external, useLinux });
+  modules.module = createModuleModule(runtime);
   process.getBuiltinModule = (name) => runtime.loader.builtin(name);
-  if (parent && !thread) {
+  if (hasChannel) {
     process.connected = true;
     process.send = (message, ...rest) => {
       parent.send(asJson(message));
@@ -43,7 +65,17 @@ export function createRuntime({ port, env, cwd, pid, argv, stdin, parent, thread
       if (typeof callback === 'function') process.nextTick(callback, null);
       return true;
     };
-    process.disconnect = () => process.emit('disconnect');
+    let release = () => {};
+    const isWaiting = () => process.listenerCount('message') > 0;
+    process.on('newListener', (name) => {
+      if (name === 'message' && !isWaiting() && process.connected) release = activity.hold();
+    });
+    process.on('removeListener', (name) => name === 'message' && !isWaiting() && release());
+    process.disconnect = () => {
+      process.connected = false;
+      release();
+      process.emit('disconnect');
+    };
   }
   return runtime;
 }
