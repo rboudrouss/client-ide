@@ -17,11 +17,14 @@ createServer((request, response) => {
   response.writeHead(200, { 'content-type': type }).end(content);
 }).listen(4567, () => console.log('ready on http://localhost:4567/'));
 `;
-const frame = () => page.frames().find((candidate) => /\/port\/[0-9a-f]+\/4567\//.test(candidate.url()));
-const preview = async (selector) => {
-  for (let attempt = 0; attempt < 100 && !frame(); attempt++) await page.waitForTimeout(100);
-  if (!frame()) throw new Error('no preview');
-  return frame().locator(selector);
+const preview = async (selector, text = '') => {
+  for (const start = Date.now(); Date.now() - start < 20_000; await page.waitForTimeout(100)) {
+    for (const frame of page.frames().filter((candidate) => /\/port\/[0-9a-f]+\/4567\//.test(candidate.url()))) {
+      const found = frame.locator(selector).filter({ hasText: text });
+      if (await found.isVisible().catch(() => false)) return { frame, found };
+    }
+  }
+  throw new Error(`no ${selector} in the preview`);
 };
 
 await test('the guest starts', guestReady);
@@ -32,24 +35,24 @@ await test('a server started in the terminal is announced', async () => {
   await page.locator('.notifications-toasts').getByRole('button', { name: 'Open Preview' }).click({ timeout: 30_000 });
 });
 await test('its pages, styles, scripts and data are shown', async () => {
-  const title = await preview('h1');
-  await title.getByText('from /data?x=1').waitFor({ timeout: 20_000 });
-  const colour = await title.evaluate((element) => getComputedStyle(element).color);
+  const { found } = await preview('h1', 'from /data?x=1');
+  const colour = await found.evaluate((element) => getComputedStyle(element).color);
   if (colour !== 'rgb(1, 2, 3)') throw new Error(colour);
 });
 await test('a form is sent', async () => {
-  await (await preview('button')).click();
-  await (await preview('body')).getByText('received a=b').waitFor({ timeout: 10_000 });
+  await (await preview('button')).found.click();
+  await preview('body', 'received a=b');
 });
 await test('a redirection is followed in a new tab', async () => {
   const tab = await page.context().newPage();
-  await tab.goto(new URL(frame().url().replace('/form', '/old')).href);
+  const { frame } = await preview('body');
+  await tab.goto(new URL('./old', frame.url()).href);
   await tab.getByText('from /data?x=1').waitFor({ timeout: 10_000 });
   await tab.close();
 });
 await test('the command finds the port', async () => {
   await page.locator('.terminal .xterm-screen').first().click();
   await palette('Ports: Open Preview...');
-  await (await preview('h1')).getByText('from /data?x=1').waitFor({ timeout: 20_000 });
+  await preview('h1', 'from /data?x=1');
 });
 await finish();
