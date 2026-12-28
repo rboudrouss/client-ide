@@ -6,9 +6,9 @@ import { WebExtensionManagementService } from '@codingame/monaco-vscode-extensio
 import { WebWorkerExtensionHost } from '@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensions/browser/webWorkerExtensionHost';
 import { Uri } from 'vscode';
 import { APPLICATION, archivePath, BUILT_IN_EXTENSIONS, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA, inMachine } from './paths.js';
+import { chooseVersionsForMachine, MACHINE_PLATFORM } from './versions.js';
 
 const OPEN_VSX = 'https://open-vsx.org/vscode';
-const MACHINE_PLATFORM = 'alpine-arm64';
 
 export const GALLERY = {
   serviceUrl: `${OPEN_VSX}/gallery`,
@@ -63,6 +63,7 @@ export async function restoreExtensions(vm) {
 export function installExtensionsInMachine(machine) {
   const run = async (...args) => runIn(await machine, ...args);
 
+  chooseVersionsForMachine();
   ExtensionManifestPropertiesService.prototype.getExtensionKind = () => ['web'];
   ExtensionManagementService.prototype.checkInstallingExtensionOnWeb = async () => {};
   WebExtensionManagementService.prototype.getTargetPlatform = async () => MACHINE_PLATFORM;
