@@ -11,7 +11,7 @@ class GuestProcess extends SimpleTerminalProcess {
   #guest;
   #config;
   #size;
-  #process;
+  #process = Promise.withResolvers();
   #data;
   #exit = new vscode.EventEmitter();
   onProcessExit = this.#exit.event;
@@ -27,18 +27,19 @@ class GuestProcess extends SimpleTerminalProcess {
   async start() {
     const { executable = SHELL, args = ['-l'], cwd, env } = this.#config;
     const vm = await this.#guest;
-    this.#process = await vm.spawn(executable, [args].flat(), {
+    const process = await vm.spawn(executable, [args].flat(), {
       ...this.#size,
       cwd: (cwd?.path ?? cwd) || PROJECT,
       env: withoutMissing({ ...ENVIRONMENT, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...env }),
     });
-    this.#run();
+    this.#process.resolve(process);
+    this.#run(process);
     return undefined;
   }
 
-  async #run() {
-    await this.#process.output.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.#show(text) }));
-    const { code } = await this.#process.ended;
+  async #run({ output, ended }) {
+    await output.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.#show(text) }));
+    const { code } = await ended;
     this.#exit.fire(code);
   }
 
@@ -47,21 +48,21 @@ class GuestProcess extends SimpleTerminalProcess {
     announcePorts(this.#guest, text);
   }
 
-  input(data) {
-    this.#process?.write(data);
+  async input(data) {
+    (await this.#process.promise).write(data);
   }
 
-  resize(cols, rows) {
+  async resize(cols, rows) {
     this.#size = { cols, rows };
-    this.#process?.resize(cols, rows);
+    (await this.#process.promise).resize(cols, rows);
   }
 
-  shutdown() {
-    this.#process?.close();
+  async shutdown() {
+    (await this.#process.promise).close();
   }
 
-  sendSignal(signal) {
-    this.#process?.kill(signal);
+  async sendSignal(signal) {
+    (await this.#process.promise).kill(signal);
   }
 
   refreshProperty = async (property) => (property === 'cwd' ? this.cwd : undefined);
