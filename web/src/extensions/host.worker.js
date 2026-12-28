@@ -1,4 +1,5 @@
 import './linux.js';
+import { join } from '@jspm/core/nodelibs/path';
 import '@codingame/monaco-vscode-api/workers/extensionHost.worker';
 import { ExtHostExtensionService } from '@codingame/monaco-vscode-api/vscode/vs/workbench/api/worker/extHostExtensionService';
 import { ENVIRONMENT, HOME } from '../environment.js';
@@ -17,6 +18,8 @@ self.onmessage = (event) => {
   startHost(event);
 };
 
+const isInMachine = ({ extensionLocation }) => extensionLocation.scheme === 'file';
+
 let runtime;
 async function startRuntime(external) {
   const [{ createRuntime }, port] = await Promise.all([import('../node/runtime.js'), nodePort.promise]);
@@ -28,12 +31,25 @@ Object.assign(ExtHostExtensionService.prototype, {
   $deltaExtensions(delta) {
     return changeExtensions.call(this, { ...delta, toAdd: inMachine(delta.toAdd, URI.file) });
   },
-  _getEntryPoint: ({ browser, main }) => browser ?? main,
+  _getEntryPoint: (extension) => (isInMachine(extension) ? extension.main : extension.browser),
   async _loadCommonJSModule(extension, module, times) {
-    if (!extension || extension.browser) return loadBrowserModule.call(this, extension, module, times);
+    if (!extension || !isInMachine(extension)) return loadBrowserModule.call(this, extension, module, times);
     await this._extHostLocalizationService.initializeLocalizedMessages(extension);
     runtime ??= startRuntime((request, from) => (request === 'vscode' ? this._fakeModules.getModule(request, module.with({ path: from })) : undefined));
     const { loader } = await runtime;
-    return loader.load(loader.resolve(module.path, '/'));
+    const load = async (path) => {
+      await loader.import(path, '/');
+      return loader.load(loader.resolve(path, '/'));
+    };
+    try {
+      return await load(module.path);
+    } catch (error) {
+      if (!extension.browser) throw error;
+      console.warn(extension.id, error);
+      return load(join(extension.extensionLocation.path, extension.browser));
+    }
+  },
+  _loadESMModule(...options) {
+    return this._loadCommonJSModule(...options);
   },
 });

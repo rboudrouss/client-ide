@@ -366,13 +366,16 @@ site: $(OUT)/site/index.html
 
 PROGRAMS := $(patsubst guest/programs/%.c,$(OUT)/programs/%,$(wildcard guest/programs/*.c))
 GIT_EXTENSION := $(OUT)/extensions/git/package.json
-$(GIT_EXTENSION): $(SRC)/vscode/.fetched deps/vscode/git.mjs
+$(GIT_EXTENSION): $(SRC)/vscode/.fetched deps/vscode/git.mjs deps/vscode/extension.mjs $(wildcard deps/vscode/replaced/*)
 	node deps/vscode/git.mjs $(SRC)/vscode $(@D)
+TYPESCRIPT_EXTENSION := $(OUT)/extensions/typescript-language-features/package.json
+$(TYPESCRIPT_EXTENSION): $(SRC)/vscode/.fetched deps/vscode/typescript.mjs deps/vscode/extension.mjs $(wildcard deps/vscode/replaced/*) pnpm-lock.yaml
+	node deps/vscode/typescript.mjs $(SRC)/vscode node_modules/typescript $(OUT)/extensions
 
-$(OUT)/site/index.html: web/index.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) pnpm-lock.yaml $(GIT_EXTENSION) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
+$(OUT)/site/index.html: web/index.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) pnpm-lock.yaml $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
 	$(NICE) $(VITE) build -c web/vite.config.mjs
 
-dev: image $(SRC)/ocaml-platform/.fetched $(GIT_EXTENSION) $(PROGRAMS)
+dev: image $(SRC)/ocaml-platform/.fetched $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(PROGRAMS)
 	$(VITE) -c web/vite.config.mjs
 
 preview: image site

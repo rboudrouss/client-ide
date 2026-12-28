@@ -1,19 +1,65 @@
-import { MemoryFs } from 'unkernel/web';
-import { extensions, programs } from 'virtual:machine-files';
+import { files } from 'virtual:machine-files';
 
-const PROGRAM = /^programs\/|\.sh$/;
+const PROGRAM = /^\/programs\/|\.sh$/;
+const TIME_LIMIT = 300_000;
 
 export const DELIVERED = '/usr/lib/client-ide/site';
 export const siteAddress = (path) => new URL(`/${path}`, window.location.origin).href;
 
-export async function deliveredFiles() {
-  const fs = new MemoryFs();
-  const paths = [...programs.map((name) => `programs/${name}`), ...extensions.flatMap(({ name, files }) => files.map((file) => `extensions/${name}/${file}`))];
-  await Promise.all(paths.map(async (path) => {
-    const response = await fetch(siteAddress(path));
-    if (!response.ok) throw new Error(`${response.url}: ${response.status}`);
-    fs.mkdirp(`/${path.slice(0, path.lastIndexOf('/'))}`);
-    fs.writeFile(`/${path}`, new Uint8Array(await response.arrayBuffer()), { mode: PROGRAM.test(path) ? 0o755 : 0o644 });
-  }));
-  return fs;
+const missing = (path) => Object.assign(new Error(`${path} is not a file of the site`), { code: 'ENOENT' });
+
+async function download(path) {
+  const response = await fetch(siteAddress(path.slice(1)));
+  if (!response.ok) throw new Error(`${response.url}: ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
 }
+
+class SiteFiles {
+  #sizes = new Map(Object.entries(files).map(([path, size]) => [`/${path}`, size]));
+  #directories = new Map([['/', new Map()]]);
+  #contents = new Map();
+
+  constructor() {
+    for (const path of this.#sizes.keys()) this.#list(path, 'file');
+  }
+
+  #list(path, type) {
+    const end = path.lastIndexOf('/');
+    const directory = path.slice(0, end) || '/';
+    if (!this.#directories.has(directory)) {
+      this.#directories.set(directory, new Map());
+      this.#list(directory, 'dir');
+    }
+    this.#directories.get(directory).set(path.slice(end + 1), type);
+  }
+
+  getattr(path) {
+    if (this.#directories.has(path)) return { type: 'dir', mode: 0o755 };
+    if (!this.#sizes.has(path)) throw missing(path);
+    return { type: 'file', mode: PROGRAM.test(path) ? 0o755 : 0o644, size: this.#sizes.get(path) };
+  }
+
+  readdir(path) {
+    if (!this.#directories.has(path)) throw missing(path);
+    return [...this.#directories.get(path)].map(([name, type]) => ({ name, type }));
+  }
+
+  open(path) {
+    const attributes = this.getattr(path);
+    return {
+      getattr: () => attributes,
+      read: async (offset, length) => (await this.#content(path)).subarray(offset, offset + length),
+    };
+  }
+
+  #content(path) {
+    if (!this.#contents.has(path)) {
+      const content = download(path);
+      this.#contents.set(path, content);
+      content.catch(() => this.#contents.delete(path));
+    }
+    return this.#contents.get(path);
+  }
+}
+
+export const mountDelivered = (vm) => vm.mount(DELIVERED, new SiteFiles(), { readOnly: true, requestTimeout: TIME_LIMIT });

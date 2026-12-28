@@ -18,4 +18,3 @@ import '@codingame/monaco-vscode-simple-browser-default-extension';
 import '@codingame/monaco-vscode-theme-defaults-default-extension';
 import '@codingame/monaco-vscode-theme-modern-icons-default-extension';
 import '@codingame/monaco-vscode-theme-seti-default-extension';
-import '@codingame/monaco-vscode-typescript-language-features-default-extension';

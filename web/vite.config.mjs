@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { defineConfig } from 'vite';
 import { ISOLATION, serveFile } from './files.mjs';
@@ -48,11 +48,12 @@ const machineFiles = {
   resolveId: (id) => (id === MODULE ? `\0${MODULE}` : undefined),
   load(id) {
     if (id !== `\0${MODULE}`) return undefined;
-    const extensions = readdirSync(join(OUT, 'extensions')).map((name) => {
+    const extensions = readdirSync(join(OUT, 'extensions')).filter((name) => name !== 'node_modules').map((name) => {
       const directory = join(OUT, 'extensions', name);
       return { name, manifest: JSON.parse(readFileSync(join(directory, 'package.json'))), files: filesBelow(directory) };
     });
-    return `export const extensions = ${JSON.stringify(extensions)};\nexport const programs = ${JSON.stringify(readdirSync(join(OUT, 'programs')))};`;
+    const files = Object.fromEntries(DELIVERED.flatMap((directory) => filesBelow(join(OUT, directory)).map((file) => [`${directory}/${file}`, statSync(join(OUT, directory, file)).size])));
+    return `export const extensions = ${JSON.stringify(extensions)};\nexport const files = ${JSON.stringify(files)};`;
   },
   generateBundle() {
     for (const directory of DELIVERED) {

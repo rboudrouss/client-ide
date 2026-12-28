@@ -3,7 +3,7 @@ import { serveWasiPrograms } from 'client-ide-wasi';
 import { PROJECT } from './projects/current.js';
 import { createHttpNetwork } from './network/backend.js';
 import { answerFromBrowser } from './network/fetch.js';
-import { DELIVERED, deliveredFiles } from './machine/delivered.js';
+import { DELIVERED, mountDelivered } from './machine/delivered.js';
 import { deleteDatabase } from './storage.js';
 import updatePackages from './machine/update-packages.sh?raw';
 import { TRUST } from './network/trust.js';
@@ -38,7 +38,7 @@ const ownDisk = () => new Promise((resolve) => {
 });
 
 export async function startGuest(project) {
-  const [persistent, network, delivered] = await Promise.all([ownDisk(), createHttpNetwork(answerFromBrowser, { log: (error) => console.warn(error.message) }), deliveredFiles()]);
+  const [persistent, network] = await Promise.all([ownDisk(), createHttpNetwork(answerFromBrowser, { log: (error) => console.warn(error.message) })]);
   if (persistent) await resetIfAsked();
   const { promise: diskFailed, resolve: failDisk } = Promise.withResolvers();
   const vm = await createKernel({
@@ -51,7 +51,7 @@ export async function startGuest(project) {
   serveWasiPrograms(vm.vsock, { log: console.error });
   const { exitCode, stderr } = await vm.exec('sh', ['-c', PREPARE, 'prepare', '/run/kw-lower/kw/distro', '/data/client-ide', '/data/distros/alpine/history'], { user: 'root', input: network.certificate });
   if (exitCode !== 0) throw new Error(stderr);
-  await Promise.all([vm.mount(PROJECT, project), vm.mount(DELIVERED, delivered, { readOnly: true })]);
+  await Promise.all([vm.mount(PROJECT, project), mountDelivered(vm)]);
   addEventListener('visibilitychange', () => document.hidden && vm.exec('sync').catch(() => {}));
   return Object.assign(vm, { persistent, diskFailed });
 }

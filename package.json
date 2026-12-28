@@ -71,7 +71,6 @@
     "@codingame/monaco-vscode-theme-service-override": "41.0.0",
     "@codingame/monaco-vscode-theme-seti-default-extension": "41.0.0",
     "@codingame/monaco-vscode-timeline-service-override": "41.0.0",
-    "@codingame/monaco-vscode-typescript-language-features-default-extension": "41.0.0",
     "@codingame/monaco-vscode-user-data-profile-service-override": "41.0.0",
     "@codingame/monaco-vscode-view-banner-service-override": "41.0.0",
     "@codingame/monaco-vscode-view-status-bar-service-override": "41.0.0",
@@ -95,10 +94,14 @@
     "byline": "^5.0.0",
     "esbuild": "0.28.2",
     "file-type": "21.3.2",
+    "jsonc-parser": "3.3.1",
     "picomatch": "^2.3.2",
     "playwright": "1.64.1",
+    "semver": "7.5.2",
     "sucrase": "^3.35.1",
+    "typescript": "6.0.3",
     "vite": "^8.4.6",
+    "vscode-uri": "3.2.0",
     "which": "^4.0.0"
   }
 }
