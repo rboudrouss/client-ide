@@ -374,7 +374,11 @@ $(TYPESCRIPT_EXTENSION): $(SRC)/vscode/.fetched deps/vscode/typescript.mjs deps/
 GITHUB_EXTENSION := $(OUT)/extensions/github/package.json
 $(GITHUB_EXTENSION): $(SRC)/vscode/.fetched deps/vscode/github.mjs deps/vscode/extension.mjs $(wildcard deps/vscode/replaced/*)
 	node deps/vscode/github.mjs $(SRC)/vscode $(OUT)/extensions
-VSCODE_EXTENSIONS := $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(GITHUB_EXTENSION)
+GDB_EXTENSION := $(OUT)/extensions/gdb/package.json
+$(GDB_EXTENSION): $(wildcard extensions/gdb/*)
+	mkdir -p $(@D)
+	cp $^ $(@D)
+VSCODE_EXTENSIONS := $(GDB_EXTENSION) $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(GITHUB_EXTENSION)
 
 $(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
 	$(NICE) $(VITE) build -c web/vite.config.mjs

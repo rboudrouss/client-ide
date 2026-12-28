@@ -1,0 +1,46 @@
+{
+  "name": "gdb",
+  "publisher": "client-ide",
+  "displayName": "Debugger for C, C++, Rust and Zig",
+  "description": "Runs gdb in the machine",
+  "version": "1.0.0",
+  "engines": { "vscode": "*" },
+  "main": "./main.js",
+  "activationEvents": ["onDebugResolve:gdb"],
+  "contributes": {
+    "breakpoints": [{ "language": "c" }, { "language": "cpp" }, { "language": "d" }, { "language": "nim" }, { "language": "ocaml" }, { "language": "rust" }, { "language": "zig" }],
+    "debuggers": [
+      {
+        "type": "gdb",
+        "label": "gdb",
+        "languages": ["c", "cpp", "rust", "zig"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": { "type": "string", "description": "The program to debug, compiled with -g.", "default": "${workspaceFolder}/${fileBasenameNoExtension}" },
+              "args": { "type": "array", "items": { "type": "string" }, "description": "The arguments of the program.", "default": [] },
+              "cwd": { "type": "string", "description": "The directory the program starts in.", "default": "${workspaceFolder}" },
+              "env": { "type": "object", "description": "Environment variables of the program.", "default": {} },
+              "stopAtBeginningOfMainSubprogram": { "type": "boolean", "description": "Stop at the start of main.", "default": false },
+              "console": { "enum": ["integratedTerminal", "internalConsole"], "description": "Where the program reads and writes.", "default": "integratedTerminal" }
+            }
+          },
+          "attach": {
+            "properties": {
+              "pid": { "type": "number", "description": "The process to debug." },
+              "target": { "type": "string", "description": "The address of a gdbserver, such as localhost:4242." },
+              "program": { "type": "string", "description": "The program of this process." }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "name": "Debug", "type": "gdb", "request": "launch", "program": "${workspaceFolder}/${fileBasenameNoExtension}", "args": [], "cwd": "${workspaceFolder}" }
+        ],
+        "configurationSnippets": [
+          { "label": "gdb: Launch a program", "body": { "name": "Debug", "type": "gdb", "request": "launch", "program": "^\"\\${workspaceFolder}/${1:program}\"", "args": [], "cwd": "^\"\\${workspaceFolder}\"" } }
+        ]
+      }
+    ]
+  }
+}
