@@ -12,8 +12,8 @@ save() {
   cp "$image/usr/lib/kw-image" "$saved/image"
 }
 
-cmp -s "$image/usr/lib/kw-image" "$saved/image" && exit
-if cmp -s "$image/lib/apk/db/installed" $db/installed || { [ ! -e "$saved/image" ] && [ ! -s "$history" ]; }; then
+busybox cmp -s "$image/usr/lib/kw-image" "$saved/image" && exit
+if busybox cmp -s "$image/lib/apk/db/installed" $db/installed || { [ ! -e "$saved/image" ] && [ ! -s "$history" ]; }; then
   save
   exit
 fi

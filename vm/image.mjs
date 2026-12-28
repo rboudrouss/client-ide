@@ -36,6 +36,13 @@ await check(`
   cp /etc/apk/world /tmp/root/usr/lib/client-ide/world
   date -u +%Y%m%d%H%M%S > /tmp/root/usr/lib/kw-image
   install -D /opt/wasm/unkernel/kwwasi /tmp/root/opt/wasm/unkernel/kwwasi
+  sed -i 's/(awk /(busybox awk /' /tmp/root/usr/lib/kw/rc
+  grep -q '(busybox awk ' /tmp/root/usr/lib/kw/rc
+  for name in $(/opt/wasm/bin/busybox-wasm --list); do
+    path=$(command -v $name)
+    [ "$(readlink $path)" = /bin/busybox ] || continue
+    ln -sf /opt/wasm/bin/busybox-wasm /tmp/root$path
+  done
   tar -C /tmp/root -cf /mnt/out/${basename(tar)} --sort=name --numeric-owner ${EXCLUDED.map((path) => `--exclude='./${path}/*'`).join(' ')} .
 `, { user: 'root' });
 await vm.stop();

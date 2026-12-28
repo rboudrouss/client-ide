@@ -1,0 +1,4 @@
+#pragma once
+#define major(device) ((unsigned)(((device) >> 8) & 0xfff))
+#define minor(device) ((unsigned)(((device) & 0xff) | (((device) >> 12) & 0xfff00)))
+#define makedev(high, low) ((dev_t)(((high) & 0xfff) << 8 | ((low) & 0xff) | (((dev_t)(low) & 0xfff00) << 12)))

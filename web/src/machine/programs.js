@@ -27,7 +27,7 @@ export function compile(file) {
   return address && moduleAt(address).catch(() => moduleAt(address));
 }
 
-const programsFor = (paths) => [...new Set(paths.map((path) => LANGUAGES[path.slice(path.lastIndexOf('.') + 1)]))].flatMap((language) => USED_BY[language] ?? []);
+const programsFor = (paths) => ['busybox-wasm', ...[...new Set(paths.map((path) => LANGUAGES[path.slice(path.lastIndexOf('.') + 1)]))].flatMap((language) => USED_BY[language] ?? [])];
 
 async function prepare(paths, options) {
   for (const name of programsFor(paths)) await moduleAt(programs[name], options).catch(() => {});

@@ -12,8 +12,9 @@ Early prototype, at [ide.rboud.com](https://ide.rboud.com): VS Code's workbench 
 | OCaml | the 4.14 compilers, dune, ocamlformat, ocamllsp |
 | Python | CPython 3.14 with its standard library |
 | Go | the whole toolchain 1.26, gopls, and the programs it compiles |
+| The system | `apk`, and `grep`, `sed`, `awk`, `sort`, `diff`, `gzip`, `xxd` and 26 others of busybox |
 
-The compilers produce the same files as Alpine's.
+The compilers produce the same files as Alpine's, and the commands of busybox the same output.
 
 ## What it does
 
@@ -76,6 +77,12 @@ The server sends static files, passes the requests to the proxied hosts on (`dep
 | `tests/` | the tests |
 | `bench/` | the benchmark |
 
+## How a native program runs
+
+The file of a program in the guest is a stub of a kilobyte, with the address of its module. The page downloads the module from there and compiles it as it arrives, which lets the browser keep the compiled code. The kernel of the guest gives the stub to `kwwasi`, an ordinary process that stands for the program: the program itself runs in a worker, and asks `kwwasi` for its system calls.
+
+A request goes through a small file of `/dev/shm`, which the guest and the worker both see as shared memory. In Chromium, a `stat` takes 28 µs and reading a small file 69 µs. When several calls follow each other, `kwwasi` waits for the next one without sleeping.
+
 ## Results
 
 `make bench` on an i5-4670K under Node 26, in seconds (median, or first run in a new guest):
@@ -110,6 +117,16 @@ clangd, asked the same questions one after the other (`tests/clangd.mjs`):
 | Errors of a first file with `<iostream>`, `<map>` and `<string>` | 23.2 | 1.71 |
 | The same after an edit | 3.82 | 0.46 |
 | Completion there, after an edit | 2.30 | 0.10 |
+
+Commands of busybox (`tests/busybox.mjs`), in milliseconds:
+
+| | Emulated | WASI |
+| --- | --- | --- |
+| `grep -rn` in `/usr/include` | 4044 | 357 |
+| `awk`, 20,000 lines | 436 | 35 |
+| `sort` on two keys, 20,000 lines | 6094 | 210 |
+| `gunzip` of 200 KB | 64 | 25 |
+| `grep` in a missing file | 5 | 8 |
 
 clangd and Python are built with threads (WASI's `wasi-threads`), which need a cross-origin isolated page. It comes without the checks of clang-tidy.
 

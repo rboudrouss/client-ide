@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go apk image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go apk busybox image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go apk image site
+all: unkernel llvm ocaml python go apk busybox image site
 
 -include config.mk
 
@@ -69,6 +69,9 @@ apk_SHA := 98dc1c6b1dc502e720e8e083e55ec12729e72e218873f0fb1c586b94e6170fa5
 
 mbedtls_URL := https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.5/mbedtls-3.6.5.tar.bz2
 mbedtls_SHA := 4a11f1777bb95bf4ad96721cac945a26e04bf19f57d905f241fe77ebeddf46d8
+
+busybox_URL := https://busybox.net/downloads/busybox-1.37.0.tar.bz2
+busybox_SHA := 3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
 
 bzip2_URL := https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
 bzip2_SHA := ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269
@@ -292,6 +295,24 @@ OCAML_TOOLS := ocamlc ocamldep ocamllex ocamlmklib ocamlobjinfo ocamlopt
 WASI_WRAPPED := args_get args_sizes_get clock_res_get clock_time_get environ_get environ_sizes_get \
   fd_fdstat_get fd_pread fd_pwrite fd_read fd_seek fd_write random_get
 OCAML_PREFIX = $(shell opam var prefix --switch=$(OCAML_SWITCH))
+BUSYBOX := $(SRC)/busybox
+BUSYBOX_FLAGS = -I$(CURDIR)/deps/busybox/include -I$(CURDIR)/posix -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS -Wno-everything
+BUSYBOX_LINK = $(WASI_CC) -O2 -Wl,--strip-all,-z,stack-size=1048576,--stack-first,--undefined=__main_argc_argv -o $$@ linux.o $$(core-y) $$(libs-y) \
+  -lwasi-emulated-mman -lwasi-emulated-process-clocks
+
+busybox: $(OUT)/bin/busybox-wasm
+
+$(OUT)/bin/busybox-wasm: $(BUSYBOX)/.fetched $(POSIX)/.installed $(shell find deps/busybox -type f)
+	mkdir -p $(@D)
+	$(MAKE) -C $(BUSYBOX) allnoconfig
+	grep -vwF -e CONFIG_SH_IS_ASH -e "$$(cut -d = -f 1 deps/busybox/config)" $(BUSYBOX)/.config > $(BUSYBOX)/defaults
+	cat $(BUSYBOX)/defaults deps/busybox/config > $(BUSYBOX)/.config
+	(yes n || true) | head -n 1000 | $(MAKE) -C $(BUSYBOX) oldconfig
+	$(WASI_CC) -O2 -c deps/busybox/linux.c -o $(BUSYBOX)/linux.o
+	$(NICE) $(MAKE) -C $(BUSYBOX) -j $(JOBS) SKIP_STRIP=y HOSTCC=cc CC=$(WASI_CC) LD=$(SRC)/wasi-sdk/bin/wasm-ld \
+	  AR=$(SRC)/wasi-sdk/bin/llvm-ar NM=$(SRC)/wasi-sdk/bin/llvm-nm CFLAGS='$(BUSYBOX_FLAGS)' cmd_busybox__='$(BUSYBOX_LINK)' busybox_unstripped
+	cp $(BUSYBOX)/busybox_unstripped $@
+
 EMSCRIPTEN_ENV = PATH="$(OCAML_PREFIX)/bin:$(EMSDK):$(EMSDK)/upstream/emscripten:$$PATH" EMSDK=$(EMSDK) \
   OPAMSWITCH=$(OCAML_SWITCH) OPAM_SWITCH_PREFIX=$(OCAML_PREFIX) CAML_LD_LIBRARY_PATH=$(OCAML_PREFIX)/lib/stublibs \
   OCAML_EMCC_JOBS=$(JOBS)
@@ -388,7 +409,7 @@ $(OUT)/guest/files: guest/files.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
@@ -438,6 +459,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/clangd.mjs $(OUT)
 	node tests/build.mjs $(OUT) $(SRC)
 	node tests/ocaml.mjs $(OUT)
+	node tests/busybox.mjs $(OUT)
 	node tests/ocamllsp.mjs $(OUT)
 	node tests/python.mjs $(OUT)
 	node tests/go.mjs $(OUT)
