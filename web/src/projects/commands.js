@@ -1,5 +1,6 @@
-import { Action2, MenuId, registerAction2 } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/common/actions';
+import { MenuId } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/common/actions';
 import * as vscode from 'vscode';
+import { registerCommand } from '../commands.js';
 import { ENVIRONMENT } from '../environment.js';
 import { deleteProject, listProjects } from '../storage.js';
 import { createZip } from '../zip.js';
@@ -7,7 +8,6 @@ import { addressOf, isValidName, NAME, PROJECT } from './current.js';
 import { linkTo, parseRepository } from './links.js';
 import { addressOfRepository } from './open.js';
 
-const CATEGORY = { value: 'Project', original: 'Project' };
 const FILE_MENU_GROUP = '2_open';
 const LARGEST_LINK = 60_000;
 const NOT_SHARED = new Set(['.git', '.venv', '__pycache__', '_build', 'node_modules', 'target']);
@@ -53,19 +53,8 @@ const pickFile = (accept) => new Promise((resolve) => {
 const goTo = (address) => window.location.assign(address);
 
 export function registerProjectCommands(guest, fs) {
-  const command = (id, title, run, order) => registerAction2(class extends Action2 {
-    constructor() {
-      super({
-        id: `client-ide.project.${id}`,
-        title: { value: title, original: title },
-        category: CATEGORY,
-        f1: true,
-        menu: { id: MenuId.MenubarFileMenu, group: FILE_MENU_GROUP, order },
-      });
-    }
-
-    run = () => run().catch((error) => vscode.window.showErrorMessage(error.message));
-  });
+  const command = (id, title, run, order) =>
+    registerCommand({ id: `project.${id}`, category: 'Project', title, menu: { id: MenuId.MenubarFileMenu, group: FILE_MENU_GROUP, order } }, run);
 
   command('new', 'New Project...', async () => {
     const names = await listProjects();

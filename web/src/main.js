@@ -17,6 +17,7 @@ import { addressOf, NAME, PROJECT } from './projects/current.js';
 import { cloneIfAsked, followLink, isFromElsewhere, openCurrentProject } from './projects/open.js';
 import { GuestFiles } from './files.js';
 import { startGuest } from './guest.js';
+import { registerLanguageCommands } from './languages/commands.js';
 import { startLanguageServers } from './language-servers.js';
 import { MachineFiles } from './machine-files.js';
 import { NodeHost } from './node/host.js';
@@ -68,6 +69,7 @@ await initialize(services(new GuestTerminals(guest)), document.querySelector('#w
 await startSearch(files);
 startLanguageServers(guest, files);
 registerProjectCommands(guest, project.fs);
+registerLanguageCommands(guest, project.fs);
 if (!vscode.workspace.isTrusted) await (await getService(ILifecycleService)).when(LifecyclePhase.Eventually);
 vscode.commands.executeCommand('workbench.action.terminal.focus');
 await cloneIfAsked(guest, project);
