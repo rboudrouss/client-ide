@@ -33,7 +33,7 @@
 + * host sees in place. A thread that has answered LISTENs for LANE_SPIN_NS;
 + * the program turns that into REQUESTED, or, finding it ASLEEP, sends its
 + * request over the connection (LANE_REPLY). A program tired of polling `rep`
-+ * sets `want` and gets the reply over the connection as well.
++ * puts its `seq` in `want` and gets the reply over the connection as well.
 + */
 +#define LANE_NAME "/dev/shm/kwwasi-lane-%u"
 +#define LANE_SIZE (128 << 10)
@@ -122,7 +122,7 @@
  	(void)!read(sig_ev, &n, sizeof(n));
  	if (sig_pending)
  		send_all((uint32_t[2]){ EV_SIGNAL, 0 }, HDR);
-@@ -856,6 +936,21 @@
+@@ -856,6 +936,22 @@
  	send_all(b->p, b->len);
  }
  
@@ -131,20 +131,21 @@
 +{
 +	size_t n = b->len - HDR;
 +	int fits = n <= sizeof(lane->data);
++	uint32_t seq = lane->seq, wanted = seq;
 +
 +	if (fits)
 +		memcpy(lane->data, b->p + HDR, n);
 +	lane->len = fits ? n : LANE_BY_FRAME;
 +	lane_listen();
-+	lane->rep = lane->seq;
-+	if (atomic_exchange(&lane->want, 0) || !fits)
++	lane->rep = seq;
++	if (atomic_compare_exchange_strong(&lane->want, &wanted, 0) || !fits)
 +		send_frame(OP_REPLY, b);
 +}
 +
  /* A request's payload, read front to back. */
  struct req {
  	const uint8_t *p, *end;
-@@ -2733,10 +2828,17 @@
+@@ -2733,10 +2829,17 @@
  
  	for (;;) {
  		uint32_t h[2];
@@ -163,7 +164,7 @@
  		if (h[0] == OP_EXIT)
  			host_exit(payload, h[1]);
  		if (h[0] == OP_MODULE && !thread_conn) {
-@@ -2747,6 +2849,11 @@
+@@ -2747,6 +2850,11 @@
  			linux_enter();
  			continue;
  		}
@@ -175,7 +176,7 @@
  		r = (struct req){ payload, payload + h[1], 0 };
  		bframe(&out);
  		bu32(&out, 0);
-@@ -2754,8 +2861,12 @@
+@@ -2754,8 +2862,12 @@
  		if (e)
  			out.len = HDR + 4; /* the errno alone */
  		memcpy(out.p + HDR, &e, 4);
@@ -448,7 +449,7 @@
 +
 +	/** Expect the reply to a request, made here if kwwasi listens: false if it does not, or for too much. */
 +	ask(parts: Uint8Array[]): boolean {
-+		const seq = this.#seq = this.#seq + 1 | 0;
++		const seq = this.#seq = this.#seq + 1 | 0 || 1;
 +		Atomics.store(this.#ctl, LANE_SEQ, seq);
 +		if (Atomics.load(this.#ctl, LANE_STATE) !== LANE_LISTENING) return false;
 +		if (parts.reduce((total, { length }) => total + length, 0) > LANE_ROOM) return false;
@@ -462,8 +463,8 @@
 +		const start = performance.now();
 +		while (!answered() && performance.now() - start < SPIN_MS) pause?.();
 +		if (!answered()) {
-+			Atomics.store(this.#ctl, LANE_WANT, 1);
-+			if (!answered() || Atomics.compareExchange(this.#ctl, LANE_WANT, 1, 0) === 0) return undefined;
++			Atomics.store(this.#ctl, LANE_WANT, this.#seq);
++			if (!answered() || Atomics.compareExchange(this.#ctl, LANE_WANT, this.#seq, 0) !== this.#seq) return undefined;
 +		}
 +		const length = Atomics.load(this.#ctl, LANE_LEN);
 +		return length === LANE_BY_FRAME ? undefined : this.#take(length);
