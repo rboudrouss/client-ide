@@ -31,9 +31,10 @@ await test('programs read what the editor saves', async () => {
 await test('programs watching the project see what the editor saves', async () => {
   await inGuest(`echo one > watched.txt
     for node in /usr/lib/client-ide/node /opt/wasm/bin/node; do
-      (timeout 20 $node -e "require('fs').watch('.', (event, name) => { console.log(name); process.exit(); })" > /tmp/watch-$(basename $(dirname $node)) 2>&1 &)
-    done
-    sleep 3`);
+      name=$(basename $(dirname $node))
+      (timeout 60 $node -e "fs.watch('.', (event, name) => { console.log(name); process.exit(); }); setTimeout(() => fs.writeFileSync('/tmp/ready-$name', 'ready'), 100)" > /tmp/watch-$name 2>&1 &)
+    done`);
+  await untilFile('/tmp/ready-*', 'readyready');
   await type('watched.txt', 'two');
   await untilFile('/tmp/watch-*', 'watched.txt\nwatched.txt');
 });
