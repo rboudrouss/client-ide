@@ -17,7 +17,7 @@ async function openArchive(directory) {
 }
 
 async function serveExtensionFile(pathname) {
-  const [directory, ...path] = decodeURIComponent(pathname.slice(EXTENSIONS.length + 1)).split('/');
+  const [directory, ...path] = decodeURIComponent(pathname.slice(EXTENSIONS.length + 1)).split('/').filter(Boolean);
   if (!archives.has(directory)) archives.set(directory, openArchive(directory));
   const archive = await archives.get(directory);
   if (!archive) archives.delete(directory);

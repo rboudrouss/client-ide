@@ -2,14 +2,17 @@ import { openIde } from './browser.mjs';
 
 const { page, test, palette, inGuest, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 
+const addLanguage = async (name, example) => {
+  await palette('Languages: Add a Language...');
+  await page.keyboard.insertText(name);
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: /^Trust Publisher/ }).click({ timeout: 60_000 });
+  await page.getByRole('tab', { name: example }).waitFor({ timeout: 60_000 });
+};
+
 await test('the guest starts', guestReady);
 await test('a language is added from the palette', async () => {
-  await palette('Languages: Add a Language...');
-  await page.keyboard.insertText('Lua');
-  await page.keyboard.press('Enter');
-  const trust = page.getByRole('button', { name: /^Trust Publisher/ });
-  await trust.click({ timeout: 60_000 });
-  await page.getByRole('tab', { name: 'hello.lua' }).waitFor({ timeout: 60_000 });
+  await addLanguage('Lua', 'hello.lua');
 });
 await test('its example is ready to run', async () => {
   await page.waitForTimeout(500);
@@ -23,5 +26,11 @@ await test('its language server answers', async () => {
   await page.keyboard.insertText('local x =\n');
   await page.keyboard.press('Control+Shift+M');
   await page.getByRole('treeitem', { name: /<exp> expected/ }).waitFor({ timeout: 60_000 });
+});
+await test('Rocq shows the goals of a proof', async () => {
+  await addLanguage('Rocq', 'hello.v');
+  await page.locator('.editor-instance .view-line').filter({ hasText: 'intros' }).click();
+  const goals = page.frameLocator('iframe.webview.ready').frameLocator('iframe').getByText('n + 0 = n');
+  await goals.first().waitFor({ timeout: 60_000 });
 });
 await finish();

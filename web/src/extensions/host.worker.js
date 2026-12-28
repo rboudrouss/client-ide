@@ -7,9 +7,11 @@ import { installDebugAdapters } from './debug.js';
 import './terminals.js';
 import { ENVIRONMENT, HOME } from '../environment.js';
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
+import { nestedWorker } from './nested-worker.js';
 import { inMachine, NODE_PORT } from './paths.js';
 
 const NativeWorker = self.Worker;
+const WITH_A_WASM_SERVER = ['ejgallego.coq-lsp'];
 const startHost = self.onmessage;
 const nodePort = Promise.withResolvers();
 self.onmessage = (event) => {
@@ -26,6 +28,7 @@ const isInMachine = ({ extensionLocation }) => extensionLocation.scheme === 'fil
 let runtime;
 let provided = () => undefined;
 async function createSharedRuntime() {
+  self.Worker = nestedWorker(NativeWorker, self.Worker);
   const [{ createRuntime }, port] = await Promise.all([import('../node/runtime.js'), nodePort.promise]);
   return createRuntime({ port, env: { ...ENVIRONMENT }, cwd: HOME, external: (request, from) => provided(request, from), Worker: NativeWorker });
 }
@@ -37,7 +40,7 @@ Object.assign(ExtHostExtensionService.prototype, {
   $deltaExtensions(delta) {
     return changeExtensions.call(this, { ...delta, toAdd: inMachine(delta.toAdd, URI.file) });
   },
-  _getEntryPoint: (extension) => (isInMachine(extension) ? extension.main : extension.browser),
+  _getEntryPoint: (extension) => (isInMachine(extension) && !WITH_A_WASM_SERVER.includes(extension.identifier.value.toLowerCase()) ? extension.main : extension.browser),
   async _loadCommonJSModule(extension, module, times) {
     if (!extension || !isInMachine(extension)) return loadBrowserModule.call(this, extension, module, times);
     await this._extHostLocalizationService.initializeLocalizedMessages(extension);

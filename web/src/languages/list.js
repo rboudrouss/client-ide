@@ -61,8 +61,8 @@ export const LANGUAGES = [
     content: '#lang racket/base\n\n(displayln "Hello from Racket")\n',
   },
   {
-    name: 'Rocq', packages: ['rocq'], extensions: [], file: 'hello.v', run: 'rocq compile hello.v',
-    content: 'Theorem hello : forall n : nat, n = n.\nProof. reflexivity. Qed.\n\nPrint hello.\n',
+    name: 'Rocq', packages: [], extensions: ['ejgallego.coq-lsp'], file: 'hello.v', run: 'apk add rocq && rocq compile hello.v',
+    content: 'Theorem hello : forall n : nat, n + 0 = n.\nProof.\n  intros n.\n  induction n as [| n IH].\n  - reflexivity.\n  - simpl. rewrite IH. reflexivity.\nQed.\n',
   },
   {
     name: 'Ruby', packages: ['ruby'], extensions: [], file: 'hello.rb', run: 'ruby hello.rb',
