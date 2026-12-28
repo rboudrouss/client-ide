@@ -97,8 +97,8 @@ const isAccepted = (detail) => vscode.window.showInformationMessage('Set up this
 
 async function isCommandAccepted(run, doubts) {
   const detail = `${run}\n\nIt comes from the link, and you are signed in to GitHub: a program can use your sign-in to read your private repositories and change them.\n\n${doubts.join('\n')}`;
-  const [accept, copy, refuse] = [{ title: 'Run Anyway' }, { title: 'Copy Command' }, { title: "Don't Run", isCloseAffordance: true }];
-  const answer = await vscode.window.showWarningMessage('Run this command?', { modal: true, detail }, accept, copy, refuse);
+  const [copy, accept, refuse] = [{ title: 'Copy Command' }, { title: 'Run Anyway' }, { title: "Don't Run", isCloseAffordance: true }];
+  const answer = await vscode.window.showWarningMessage('Run this command?', { modal: true, detail }, copy, accept, refuse);
   if (answer === copy) await vscode.env.clipboard.writeText(run);
   return answer === accept;
 }
