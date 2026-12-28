@@ -23,7 +23,7 @@ const REMOVE = `
   sync
 `;
 
-const readable = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
+export const readable = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 
 async function measure(vm) {
   const paths = Object.values(CACHES).flat();
