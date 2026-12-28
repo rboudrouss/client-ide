@@ -23,7 +23,7 @@ The compilers produce the same files as Alpine's.
 - **Node.** `node` and `npm` run in workers of the browser, on the files of the guest. `CLIENT_IDE_NODE=linux` runs Alpine's instead, which is also what happens for the options and the native packages that need it.
 - **Projects** are kept in IndexedDB. The *File* menu creates, imports, downloads and deletes them. `?project=name` opens one, `?open=owner/repo` or `?open=owner/repo@branch` a repository of GitHub, and *Copy Link to Share* puts the files themselves in the address. A project from a link is opened without trust: its tasks and most extensions wait for an answer.
 - **Git** is the extension of VS Code with Alpine's `git`. *Clone* and *Publish to GitHub* sign in with a personal access token, kept in IndexedDB.
-- **Previews.** *Ports: Open Preview...* shows a server of the guest, in the IDE or in a tab. Its pages are on another origin, so they cannot read the IDE or its projects. There are no cookies and WebSockets there yet.
+- **Previews.** *Ports: Open Preview...* shows a server of the guest, in the IDE or in a tab. Its pages are on another origin, so they cannot read the IDE or its projects. Cookies, WebSockets, routers and hot reloads (Vite) work there.
 - **Network.** Programs of the guest reach HTTP and HTTPS addresses only. The page sends their requests: directly when the site allows it, else through a proxy that accepts the package registries and Git hosts of `web/proxied-hosts.json`. These requests, with the credentials of a `git push`, then pass through the server of the IDE.
 - **Storage.** *Machine: Free Space...* empties the caches of package managers, and *Machine: Reset Machine...* starts again from a clean system, with the same projects and extensions.
 
