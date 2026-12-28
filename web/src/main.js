@@ -25,6 +25,7 @@ import { MachineFiles } from './machine-files.js';
 import { NodeHost } from './node/host.js';
 import { serveNodePrograms } from './node/programs.js';
 import './extensions/built-in.js';
+import './extensions/restart.js';
 import './ocaml.js';
 import { watchSpace } from './space.js';
 import { startSearch } from './search.js';
