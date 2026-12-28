@@ -103,4 +103,9 @@ await test('gopls completes', async () => {
   await page.locator('.suggest-widget').getByText('Sprintln').first().waitFor({ timeout: 60_000 });
 });
 
+await test('a new version of the site is announced', async () => {
+  await page.route(page.url(), (route) => route.fulfill({ contentType: 'text/html', body: '<script type="module" src="/assets/newer.js"></script>' }));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('.notifications-toasts').getByText('A new version').waitFor({ timeout: 10_000 });
+});
 await finish();

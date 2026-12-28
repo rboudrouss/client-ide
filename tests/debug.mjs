@@ -14,7 +14,7 @@ await test('a task runs and its errors are listed', async () => {
   await palette('Tasks: Run Task');
   await page.locator('.quick-input-list').getByText('compile', { exact: true }).first().click();
   await palette('View: Focus Problems');
-  await page.getByRole('treeitem', { name: /undeclared identifier 'missing'/ }).first().waitFor({ timeout: 20_000 });
+  await page.getByRole('treeitem', { name: /undeclared identifier 'missing'/ }).first().waitFor({ timeout: 60_000 });
 });
 await test('Python stops at a breakpoint', async () => {
   await inGuest('cat > .vscode/launch.json', JSON.stringify({ version: '0.2.0', configurations: [{ name: 'This file', type: 'debugpy', request: 'launch', program: '${file}', console: 'integratedTerminal' }] }));

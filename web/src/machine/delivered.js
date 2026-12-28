@@ -1,4 +1,5 @@
 import { files } from 'virtual:machine-files';
+import { announceNewVersion } from '../new-version.js';
 
 const PROGRAM = /^\/programs\/|\.sh$/;
 const TIME_LIMIT = 300_000;
@@ -8,10 +9,13 @@ export const siteAddress = (path) => new URL(`/${path}`, window.location.origin)
 
 const missing = (path) => Object.assign(new Error(`${path} is not a file of the site`), { code: 'ENOENT' });
 
-async function download(path) {
+async function download(path, size) {
   const response = await fetch(siteAddress(path.slice(1)));
   if (!response.ok) throw new Error(`${response.url}: ${response.status}`);
-  return new Uint8Array(await response.arrayBuffer());
+  const content = new Uint8Array(await response.arrayBuffer());
+  if (content.length === size) return content;
+  announceNewVersion();
+  throw new Error(`${response.url} is of another version`);
 }
 
 class SiteFiles {
@@ -54,7 +58,7 @@ class SiteFiles {
 
   #content(path) {
     if (!this.#contents.has(path)) {
-      const content = download(path);
+      const content = download(path, this.#sizes.get(path));
       this.#contents.set(path, content);
       content.catch(() => this.#contents.delete(path));
     }
