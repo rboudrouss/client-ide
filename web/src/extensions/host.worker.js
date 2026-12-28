@@ -3,6 +3,7 @@ import './node-buffer.js';
 import { join } from '@jspm/core/nodelibs/path';
 import '@codingame/monaco-vscode-api/workers/extensionHost.worker';
 import { ExtHostExtensionService } from '@codingame/monaco-vscode-api/vscode/vs/workbench/api/worker/extHostExtensionService';
+import { installDebugAdapters } from './debug.js';
 import './terminals.js';
 import { ENVIRONMENT, HOME } from '../environment.js';
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
@@ -29,6 +30,7 @@ async function createSharedRuntime() {
   return createRuntime({ port, env: { ...ENVIRONMENT }, cwd: HOME, external: (request, from) => provided(request, from), Worker: NativeWorker });
 }
 const startRuntime = () => (runtime ??= createSharedRuntime());
+installDebugAdapters(startRuntime);
 
 const { _loadCommonJSModule: loadBrowserModule, $deltaExtensions: changeExtensions } = ExtHostExtensionService.prototype;
 Object.assign(ExtHostExtensionService.prototype, {
