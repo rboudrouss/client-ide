@@ -11,6 +11,7 @@ const MACHINE = crypto.getRandomValues(new Uint8Array(4)).toHex();
 const EMPTY = new Set([101, 204, 205, 304]);
 const LOCAL_ADDRESS = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d+)/g;
 const LOCAL_ADDRESS_START = new RegExp(`^${LOCAL_ADDRESS.source}`);
+const STYLE = /\x1b\[[\d;]*m/g;
 const LISTENING = '0A';
 const LISTENING_PORTS = 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null';
 
@@ -78,7 +79,7 @@ async function announce(guest, port) {
 }
 
 export function announcePorts(guest, output) {
-  for (const [, port] of output.matchAll(LOCAL_ADDRESS)) announce(guest, Number(port));
+  for (const [, port] of output.replace(STYLE, '').matchAll(LOCAL_ADDRESS)) announce(guest, Number(port));
 }
 
 const resolverFor = (guest) => ({

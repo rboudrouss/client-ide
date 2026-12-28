@@ -29,7 +29,7 @@ createServer((request, response) => {
     const length = frame[1] & 127;
     send('echo ' + frame.subarray(6, 6 + length).map((byte, index) => byte ^ frame[2 + index % 4]));
   });
-}).listen(4567, () => console.log('ready on http://localhost:4567/'));
+}).listen(4567, () => console.log('ready on http://localhost:\\x1b[1m4567\\x1b[22m/'));
 `;
 const preview = async (selector, text = '') => {
   for (const start = Date.now(); Date.now() - start < 20_000; await page.waitForTimeout(100)) {
