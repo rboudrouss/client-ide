@@ -4,8 +4,11 @@ import { ExtensionManifestPropertiesService } from '@codingame/monaco-vscode-api
 import { ExtensionManagementService } from '@codingame/monaco-vscode-extension-gallery-service-override/vscode/vs/workbench/services/extensionManagement/common/extensionManagementService';
 import { WebExtensionManagementService } from '@codingame/monaco-vscode-extension-gallery-service-override/vscode/vs/workbench/services/extensionManagement/common/webExtensionManagementService';
 import { WebWorkerExtensionHost } from '@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensions/browser/webWorkerExtensionHost';
+import { basename } from '@jspm/core/nodelibs/path';
 import { Uri } from 'vscode';
 import { installLanguagesOf } from '../languages/extensions.js';
+import { tarStream } from '../tar.js';
+import { ZipArchive } from '../zip.js';
 import { APPLICATION, archivePath, BUILT_IN_EXTENSIONS, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA, inMachine } from './paths.js';
 import { chooseVersionsForMachine, MACHINE_PLATFORM } from './versions.js';
 
@@ -23,15 +26,11 @@ export const GALLERY = {
 
 const UNPACK = `
   set -e
-  [ ! -d "$1" ] || exit 0
+  if [ -d "$1" ]; then exec cat > /dev/null; fi
   rm -rf "$1.new"
   mkdir -p "$1.new"
-  cat > "$1.vsix"
-  unzip -q -o "$1.vsix" 'extension/*' -d "$1.new"
-  rm "$1.vsix"
-  find "$1.new" -type f ! -name '*.*' -exec chmod +x {} +
-  mv "$1.new/extension" "$1"
-  rmdir "$1.new"
+  tar -x -C "$1.new"
+  mv "$1.new" "$1"
 `;
 
 async function download({ assets }) {
@@ -42,10 +41,18 @@ async function download({ assets }) {
   throw new Error('the extension could not be downloaded');
 }
 
-const runIn = async (vm, script, directory, input) => {
-  const { exitCode, stderr } = await vm.exec('sh', ['-c', script, 'sh', `${EXTENSIONS}/${directory}`], { input });
-  if (exitCode !== 0) throw new Error(stderr);
-};
+async function* unpacked(archive) {
+  const zip = await ZipArchive.open(archive);
+  for await (const { path, mode, content } of zip.files('extension/')) yield { path, mode: 0o644 | (basename(path).includes('.') ? mode : 0o755), content };
+}
+
+async function unpack(vm, directory, archive) {
+  const { stdin, stdout, stderr, ended } = await vm.spawn('sh', ['-c', UNPACK, 'sh', `${EXTENSIONS}/${directory}`], { pty: false });
+  stdout.cancel();
+  const [errors] = await Promise.all([new Response(stderr).text(), tarStream(unpacked(archive)).pipeTo(stdin).catch(() => {})]);
+  const { code } = await ended;
+  if (code !== 0) throw new Error(`${directory} could not be unpacked: ${errors}`);
+}
 
 export async function restoreExtensions(vm) {
   const cache = await caches.open(EXTENSIONS_CACHE);
@@ -57,14 +64,12 @@ export async function restoreExtensions(vm) {
     const directory = decodeURIComponent(request.url).split('/').at(-1).replace(/\.vsix$/, '');
     if (present.has(directory)) return;
     const archive = await cache.match(request);
-    await runIn(vm, UNPACK, directory, new Uint8Array(await archive.arrayBuffer())).catch((error) => console.error(`${directory} could not be unpacked: ${error.message}`));
+    await unpack(vm, directory, await archive.blob()).catch((error) => console.error(error.message));
   }));
   return vm;
 }
 
 export function installExtensionsInMachine(machine) {
-  const run = async (...args) => runIn(await machine, ...args);
-
   chooseVersionsForMachine();
   ExtensionManifestPropertiesService.prototype.getExtensionKind = () => ['web'];
   ExtensionManagementService.prototype.checkInstallingExtensionOnWeb = async () => {};
@@ -96,8 +101,8 @@ export function installExtensionsInMachine(machine) {
     const location = Uri.parse(`${window.location.origin}${EXTENSIONS}/${directory}`);
     const [readme, changelog] = [extension.assets.readme, extension.assets.changelog].map((asset) => asset && Uri.parse(asset.uri));
     const installed = await this.toWebExtension(location, extension.identifier, undefined, undefined, undefined, readme, changelog, metadata);
-    await run(UNPACK, directory, new Uint8Array(await archive.arrayBuffer()));
-    await installLanguagesOf(installed.manifest, await machine);
+    const vm = await machine;
+    await Promise.all([unpack(vm, directory, archive), installLanguagesOf(installed.manifest, vm)]);
     return installed;
   };
 
@@ -106,6 +111,6 @@ export function installExtensionsInMachine(machine) {
     await removeExtension.call(this, extension, ...rest);
     const directory = extension.location.path.split('/').at(-1);
     const cache = await caches.open(EXTENSIONS_CACHE);
-    if (await cache.delete(archivePath(directory))) await run('rm -rf "$1"', directory);
+    if (await cache.delete(archivePath(directory))) await (await machine).exec('rm', ['-rf', `${EXTENSIONS}/${directory}`]);
   };
 }

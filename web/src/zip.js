@@ -28,6 +28,14 @@ const fields = (...values) => {
   return view.buffer;
 };
 
+function inflate(bytes) {
+  const { readable, writable } = new DecompressionStream('deflate-raw');
+  const writer = writable.getWriter();
+  writer.write(bytes).catch(() => {});
+  writer.close().catch(() => {});
+  return new Response(readable).bytes();
+}
+
 const view = async (blob) => new DataView(await blob.arrayBuffer());
 
 export class ZipArchive {
@@ -53,11 +61,23 @@ export class ZipArchive {
       entries.set(name, {
         method: directory.getUint16(offset + 10, true),
         size: directory.getUint32(offset + 20, true),
+        mode: directory.getUint16(offset + 40, true) & 0o777,
         header: directory.getUint32(offset + 42, true),
       });
       offset += 46 + nameSize + extraSize + commentSize;
     }
     return new ZipArchive(blob, entries);
+  }
+
+  async* files(directory) {
+    const bytes = new Uint8Array(await this.#blob.arrayBuffer());
+    const headers = new DataView(bytes.buffer);
+    for (const [name, { method, size, mode, header }] of this.#entries) {
+      if (!name.startsWith(directory) || name.endsWith('/')) continue;
+      const start = header + LOCAL_HEADER_SIZE + headers.getUint16(header + 26, true) + headers.getUint16(header + 28, true);
+      const stored = bytes.subarray(start, start + size);
+      yield { path: name.slice(directory.length), mode, content: method === STORED ? stored : await inflate(stored) };
+    }
   }
 
   async read(name) {

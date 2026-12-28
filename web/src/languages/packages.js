@@ -3,16 +3,17 @@ import { readable } from '../space.js';
 
 const lastLineOf = (text) => text.trimEnd().split(/[\r\n]+/).at(-1);
 
+const PLENTY = 4 * 2 ** 30;
+
 async function installedSize(vm, packages) {
   const { stdout } = await vm.exec('apk', ['add', '--simulate', ...packages]);
   return Number(/^OK: ([\d.]+) MiB/m.exec(stdout)?.[1] ?? 0) * 2 ** 20;
 }
 
 async function checkSpace(vm, packages) {
-  await vm.exec('apk', ['update']);
-  const sizes = [await installedSize(vm, packages), await installedSize(vm, [])];
-  const needed = sizes[0] - sizes[1];
   const { quota, usage } = await navigator.storage.estimate();
+  if (quota - usage > PLENTY) return;
+  const needed = await installedSize(vm, packages) - await installedSize(vm, []);
   if (needed > quota - usage) throw new Error(`it needs ${readable(needed)} and the browser leaves ${readable(quota - usage)} to this site`);
 }
 
