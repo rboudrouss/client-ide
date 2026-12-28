@@ -29,6 +29,8 @@ export const addressOfRepository = async (repository) => {
   return address.href;
 };
 
+const projectFor = ({ name }) => name.toLowerCase().replace('#', '-sharp').replace(/[^\w.@+-]+/g, '-');
+
 export async function followLink() {
   const shared = await readLink(window.location.hash);
   if (shared) {
@@ -42,7 +44,7 @@ export async function followLink() {
   }
   const parameters = new URLSearchParams(window.location.search);
   const language = !parameters.has('project') && languageNamed(parameters.get('language'));
-  if (language) return leaveFor(`${addressOf(language.name.toLowerCase().replaceAll(' ', '-'))}&language=${encodeURIComponent(language.name)}`);
+  if (language) return leaveFor(`${addressOf(projectFor(language))}&language=${encodeURIComponent(language.name)}`);
   const requested = parameters.get('open');
   const repository = requested && parseRepository(requested);
   return repository && leaveFor(await addressOfRepository(repository));

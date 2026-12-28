@@ -1,5 +1,9 @@
 export const LANGUAGES = [
   {
+    name: 'C#', packages: ['mono'], extensions: [], file: 'hello.cs', run: 'mcs hello.cs && mono hello.exe',
+    content: 'using System;\n\nclass Hello\n{\n    static void Main() => Console.WriteLine("Hello from C#");\n}\n',
+  },
+  {
     name: 'Clojure', packages: ['clojure'], extensions: [], file: 'hello.clj', run: 'clojure -M hello.clj',
     content: '(println "Hello from Clojure")\n',
   },
@@ -20,6 +24,10 @@ export const LANGUAGES = [
     content: 'IO.puts("Hello from Elixir")\n',
   },
   {
+    name: 'Erlang', packages: ['erlang28'], extensions: [], file: 'hello.erl', run: 'escript hello.erl',
+    content: '#!/usr/bin/env escript\n\nmain(_) ->\n    io:format("Hello from Erlang~n").\n',
+  },
+  {
     name: 'Fortran', packages: ['gfortran'], extensions: ['fortran-lang.linter-gfortran'], file: 'hello.f90', run: 'gfortran hello.f90 -o hello-fortran && ./hello-fortran',
     content: 'program hello\n  implicit none\n  print *, "Hello from Fortran"\nend program hello\n',
   },
@@ -29,8 +37,20 @@ export const LANGUAGES = [
     files: { 'hello_gleam/gleam.toml': 'name = "hello_gleam"\nversion = "1.0.0"\n' },
   },
   {
+    name: 'Hare', packages: ['hare'], extensions: [], file: 'hello.ha', run: 'LD=/usr/bin/ld hare run hello.ha',
+    content: 'use fmt;\n\nexport fn main() void = {\n\tfmt::println("Hello from Hare")!;\n};\n',
+  },
+  {
     name: 'Haskell', packages: ['ghc'], extensions: ['justusadam.language-haskell'], file: 'hello.hs', run: 'runghc hello.hs',
     content: 'main :: IO ()\nmain = putStrLn "Hello from Haskell"\n',
+  },
+  {
+    name: 'Idris', packages: ['idris2'], extensions: [], file: 'Hello.idr', run: 'idris2 --exec main Hello.idr',
+    content: 'module Hello\n\nmain : IO ()\nmain = putStrLn "Hello from Idris"\n',
+  },
+  {
+    name: 'Janet', packages: ['janet'], extensions: ['janet-lang.vscode-janet'], file: 'hello.janet', run: 'janet hello.janet',
+    content: '(print "Hello from Janet")\n',
   },
   {
     name: 'Java', packages: ['openjdk25'], extensions: ['redhat.java'], file: 'Hello.java', run: 'java Hello.java',
@@ -43,6 +63,14 @@ export const LANGUAGES = [
   {
     name: 'Nim', packages: ['nim', 'gcc'], extensions: ['nimsaem.nimvscode'], file: 'hello.nim', run: 'nim r hello.nim',
     content: 'echo "Hello from Nim"\n',
+  },
+  {
+    name: 'Octave', packages: ['octave'], extensions: [], file: 'hello.m', run: 'octave-cli hello.m',
+    content: 'disp("Hello from Octave")\n',
+  },
+  {
+    name: 'PARI/GP', packages: ['pari'], extensions: [], file: 'hello.gp', run: 'gp -q hello.gp < /dev/null',
+    content: 'print("Hello from PARI/GP, where 2^64 + 1 = ", factor(2^64 + 1));\n',
   },
   {
     name: 'Perl', packages: ['perl'], extensions: ['richterger.perl'], file: 'hello.pl', run: 'perl hello.pl',
@@ -82,12 +110,28 @@ export const LANGUAGES = [
     content: '#!/bin/sh\necho "Hello from the shell"\n',
   },
   {
-    name: 'Typst', packages: ['typst'], extensions: ['myriad-dreamin.tinymist'], file: 'hello.typ', run: 'typst compile hello.typ',
-    content: '= Hello from Typst\n\n$ sum_(k=1)^n k = (n (n + 1)) / 2 $\n',
+    name: 'SQL', packages: ['sqlite'], extensions: [], file: 'hello.sql', run: 'sqlite3 < hello.sql',
+    content: `create table languages (name text);\ninsert into languages values ('SQL');\nselect 'Hello from ' || name from languages;\n`,
+  },
+  {
+    name: 'Standard ML', packages: ['polyml'], extensions: [], file: 'hello.sml', run: 'poly --script hello.sml',
+    content: 'val () = print "Hello from Standard ML\\n"\n',
+  },
+  {
+    name: 'Tcl', packages: ['tcl'], extensions: [], file: 'hello.tcl', run: 'tclsh hello.tcl',
+    content: 'puts "Hello from Tcl"\n',
   },
   {
     name: 'TypeScript', packages: [], extensions: [], file: 'hello.ts', run: 'node hello.ts',
     content: 'const language: string = "TypeScript";\nconsole.log(`Hello from ${language}`);\n',
+  },
+  {
+    name: 'Typst', packages: ['typst'], extensions: ['myriad-dreamin.tinymist'], file: 'hello.typ', run: 'typst compile hello.typ',
+    content: '= Hello from Typst\n\n$ sum_(k=1)^n k = (n (n + 1)) / 2 $\n',
+  },
+  {
+    name: 'Vala', packages: ['vala', 'gcc', 'glib-dev'], extensions: [], file: 'hello.vala', run: 'vala hello.vala',
+    content: 'void main() {\n    print("Hello from Vala\\n");\n}\n',
   },
   {
     name: 'Zig', packages: ['zig', 'zls'], extensions: ['ziglang.vscode-zig'], file: 'hello.zig', run: 'zig run hello.zig',

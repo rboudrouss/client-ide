@@ -17,7 +17,7 @@ The compilers produce the same files as Alpine's.
 
 ## What it does
 
-- **Languages.** `apk add` installs any package of Alpine, which runs emulated. *Languages: Add a Language...* installs the tools of one of 23 languages with its extension, and creates an example; `?language=Rust` does it in a new project. Rocq needs no tool: the server of its extension, coq-lsp, is already WebAssembly.
+- **Languages.** `apk add` installs any package of Alpine, which runs emulated. *Languages: Add a Language...* installs the tools of one of 34 languages with its extension, and creates an example; `?language=Rust` does it in a new project. Rocq needs no tool: the server of its extension, coq-lsp, is already WebAssembly.
 - **Extensions** come from [Open VSX](https://open-vsx.org). Those written for the desktop run too: Node's modules are implemented over the guest, where they find their files and start their servers. What only exists for Linux, as `ms-python.python`, `golang.go` or `redhat.java` need, runs in the guest.
 - **Debugging.** F5 on a C, C++, Rust or Zig file compiles it and starts gdb, without any configuration. Python is debugged with `ms-python.python`, and Go with `golang.go`, whose delve is installed at the first use. JavaScript uses `ms-vscode.js-debug`, with Alpine's Node. The other adapters of extensions start in the guest.
 - **Node.** `node` and `npm` run in workers of the browser, on the files of the guest. `CLIENT_IDE_NODE=linux` runs Alpine's instead, which is also what happens for the options and the native packages that need it.

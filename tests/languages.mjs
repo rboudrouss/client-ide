@@ -39,8 +39,8 @@ await test('they are still there after a reload', async () => {
   await goals.first().waitFor({ timeout: 60_000 });
 });
 await test('an address adds a language to a new project', async () => {
-  await page.goto(new URL('/?language=common%20lisp', page.url()).href);
-  await page.waitForURL('**/?project=common-lisp');
-  await page.getByRole('tab', { name: 'hello.lisp' }).waitFor({ timeout: 60_000 });
+  await page.goto(new URL('/?language=pari/gp', page.url()).href);
+  await page.waitForURL('**/?project=pari-gp');
+  await page.getByRole('tab', { name: 'hello.gp' }).waitFor({ timeout: 60_000 });
 });
 await finish();
