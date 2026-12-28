@@ -75,12 +75,14 @@ const machinePlatform = {
   },
 };
 
+const assetFileNames = ({ names }) => `${names.some((name) => /ExtensionHostIframe/.test(name)) ? 'extensions-host' : 'assets'}/[name]-[hash][extname]`;
+
 export default defineConfig({
   root: import.meta.dirname,
   plugins: [vscodeStyles, files, serviceWorkers, machineFiles, machinePlatform],
   resolve: { alias: { 'client-ide-wasi': join(OUT, 'unkernel/web/wasi.mjs'), 'ocaml-platform': join(SRC, 'ocaml-platform') }, dedupe: ['vscode'] },
   worker: { format: 'es' },
-  build: { target: 'esnext', outDir: process.env.SITE_OUT ?? join(OUT, 'site'), emptyOutDir: true, rolldownOptions: { input: ['index.html', 'ports.html'].map((page) => join(import.meta.dirname, page)) } },
+  build: { target: 'esnext', outDir: process.env.SITE_OUT ?? join(OUT, 'site'), emptyOutDir: true, rolldownOptions: { input: ['index.html', 'ports.html'].map((page) => join(import.meta.dirname, page)), output: { assetFileNames } } },
   optimizeDeps: { exclude: ['unkernel'] },
   server: { headers: { ...ISOLATION, 'Service-Worker-Allowed': '/' }, fs: { allow: ['..', OUT, SRC] } },
   preview: { headers: { ...ISOLATION, 'Cross-Origin-Resource-Policy': 'cross-origin' } },
