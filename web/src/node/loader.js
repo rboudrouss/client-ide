@@ -11,6 +11,19 @@ const fromUrl = (url) => decodeURIComponent(new URL(url).pathname);
 const toUrl = (path) => `file://${encodeURI(path).replace(/[?#]/g, encodeURIComponent)}`;
 
 const createModuleClass = (loader) => class Module {
+  static _cache = loader.cache;
+  static _extensions = loader.extensions;
+  static _pathCache = Object.create(null);
+  static _nodeModulePaths = (directory) => loader.modulePaths(directory);
+  static _findPath = (request, directories) => loader.findIn(request, directories);
+  static _load = (request, parent) => loader.provided(request, parent?.filename) ?? loader.load(Module._resolveFilename(request, parent));
+  static _resolveFilename = (request, parent, _, { paths } = {}) => {
+    if (loader.builtin(request)) return request;
+    const from = parent?.filename ?? '/noop.js';
+    if (!paths) return loader.resolve(request, from);
+    return loader.findFrom(request, paths) ?? loader.resolve(request, paths[0] ? join(paths[0], 'noop.js') : from);
+  };
+
   exports = {};
   loaded = false;
   children = [];
@@ -24,7 +37,7 @@ const createModuleClass = (loader) => class Module {
   }
 
   require(request) {
-    return loader.requireFrom(this.filename ?? this.id)(request);
+    return Module._load(request, this);
   }
 
   _compile(source, filename) {
@@ -119,7 +132,9 @@ export class Loader {
     }
   }
 
-  modulePaths = (directory) => [...this.#parents(directory)].map((parent) => join(parent, 'node_modules'));
+  modulePaths(directory) {
+    return [...this.#parents(directory)].map((parent) => join(parent, 'node_modules'));
+  }
 
   resolve(request, from, conditions = REQUIRED) {
     const directory = dirname(from);
@@ -171,13 +186,13 @@ export class Loader {
     return scope !== undefined && this.#package(scope).type === 'module';
   }
 
-  #provided(request, filename) {
+  provided(request, filename) {
     return this.builtin(request) ?? this.#external(request, filename);
   }
 
   #importFrom(filename) {
     return (request) => {
-      const provided = this.#provided(request, filename);
+      const provided = this.provided(request, filename);
       if (provided) return asNamespace(provided, false);
       const path = this.resolve(request, filename, IMPORTED);
       return asNamespace(this.load(path, filename), this.#modulesLoaded.has(path));
@@ -186,7 +201,7 @@ export class Loader {
 
   #importLater(filename) {
     return async (request) => {
-      const provided = this.#provided(String(request), filename);
+      const provided = this.provided(String(request), filename);
       if (provided) return asNamespace(provided, false);
       const path = this.resolve(String(request), filename, IMPORTED);
       await this.#evaluate(path);
@@ -194,14 +209,19 @@ export class Loader {
     };
   }
 
-  requireFrom(filename) {
-    const require = (request) => this.#provided(request, filename) ?? this.load(this.resolve(request, filename));
-    require.resolve = (request, options) => {
-      if (this.builtin(request)) return request;
-      const origins = options?.paths?.map((path) => join(path, 'noop.js')) ?? [filename];
-      const found = origins.map((origin) => this.#find(request, dirname(origin), REQUIRED)).find(Boolean);
-      return found ? this.#listings.realpath(found) : this.resolve(request, origins[0] ?? filename);
-    };
+  findIn(request, directories) {
+    const found = directories.map((directory) => this.#path(resolve(directory, request))).find(Boolean);
+    return found ? this.#listings.realpath(found) : false;
+  }
+
+  findFrom(request, directories) {
+    const found = directories.map((directory) => this.#find(request, directory, REQUIRED)).find(Boolean);
+    return found && this.#listings.realpath(found);
+  }
+
+  requireFrom(filename, module = this.#create(filename)) {
+    const require = (request) => module.require(request);
+    require.resolve = (request, options) => this.Module._resolveFilename(request, module, false, options);
     require.resolve.paths = (request) => (request.startsWith('.') ? [dirname(filename)] : this.modulePaths(dirname(filename)));
     require.cache = this.cache;
     require.main = this.main;
@@ -281,7 +301,7 @@ export class Loader {
       throw error;
     }
     module.filename ??= filename;
-    const require = this.requireFrom(filename);
+    const require = this.requireFrom(filename, module);
     return wrapper.call(module.exports, module.exports, require, module, filename, dirname(filename), this.#importLater(filename));
   }
 
@@ -313,11 +333,11 @@ export class Loader {
     const importMeta = { url: toUrl(filename), filename, dirname: path, main: module === this.main, resolve: (request) => (this.builtin(request) ? request : toUrl(this.resolve(request, filename, IMPORTED))) };
     const done = () => { module.loaded = true; };
     const evaluate = () => {
-      const evaluation = wrapper.call(undefined, module.exports, this.#importFrom(filename), this.#importLater(filename), this.requireFrom(filename), importMeta, done);
+      const evaluation = wrapper.call(undefined, module.exports, this.#importFrom(filename), this.#importLater(filename), this.requireFrom(filename, module), importMeta, done);
       if (!isAsync) done();
       return module.loaded ? undefined : evaluation;
     };
-    const waiting = imports.filter((request) => !this.#provided(request, filename)).map((request) => this.resolve(request, filename, IMPORTED));
+    const waiting = imports.filter((request) => !this.provided(request, filename)).map((request) => this.resolve(request, filename, IMPORTED));
     const proceed = () => {
       while (waiting.length) {
         const evaluation = this.#evaluate(waiting.shift(), filename);
@@ -355,7 +375,7 @@ export class Loader {
   evaluateScript(source, directory) {
     const filename = join(directory, '[eval]');
     this.main = this.#create(filename);
-    const own = { require: this.requireFrom(filename), module: this.main, exports: this.main.exports, __filename: '[eval]', __dirname: '.', $$import: this.#importLater(filename) };
+    const own = { require: this.requireFrom(filename, this.main), module: this.main, exports: this.main.exports, __filename: '[eval]', __dirname: '.', $$import: this.#importLater(filename) };
     const { global } = this.#globals;
     const scope = new Proxy(own, {
       has: (_, name) => name !== 'eval' && (name in own || name in global || Object.hasOwn(this.#modules, name)),

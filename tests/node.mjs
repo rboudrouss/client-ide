@@ -38,6 +38,17 @@ await test('ES modules, with await, and TypeScript', async () => {
   await script('text.cjs', "module.exports = { text: 'from CommonJS' };");
   await prints(`node ${await script('main.mjs', "import { value } from './value.ts';\nimport { text } from './text.cjs';\nconst { default: fs } = await import('node:fs');\nconsole.log(value, text, typeof fs.statSync, import.meta.filename);")}`, '7 from CommonJS function /tmp/node/main.mjs');
 });
+await test('modules are loaded by functions a program can replace', async () => {
+  await prints(`node ${await script('hooks.js', `
+    const Module = require('module');
+    const { _load, _resolveFilename } = Module;
+    const { _compile } = Module.prototype;
+    Module._load = (request, ...rest) => (request === 'invented' ? 'loaded' : _load(request, ...rest));
+    Module._resolveFilename = (request, ...rest) => _resolveFilename(request === 'renamed' ? './text.cjs' : request, ...rest);
+    Module.prototype._compile = function (source, filename) { return _compile.call(this, source.replace('CommonJS', 'a hook'), filename); };
+    console.log(require('invented'), require('renamed').text, require.resolve('./text.cjs', { paths: [__dirname] }), require.resolve('fs'));
+  `)}`, 'loaded from a hook /tmp/node/text.cjs fs');
+});
 await test('programs, threads and other Node processes', async () => {
   await prints(`node ${await script('children.mjs', `
     import { execFileSync, fork, spawn } from 'node:child_process';
