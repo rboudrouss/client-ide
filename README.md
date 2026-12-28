@@ -17,7 +17,7 @@ The compilers produce the same files as Alpine's.
 
 ## What it does
 
-- **Languages.** `apk add` installs any package of Alpine, which runs emulated. *Languages: Add a Language...* installs the tools of one of 34 languages with its extension, and creates an example; `?language=Rust` does it in a new project. Rocq needs no tool: the server of its extension, coq-lsp, is already WebAssembly.
+- **Languages.** `apk add` installs any package of Alpine, which runs emulated. *Languages: Add a Language...* installs the tools of one of 41 languages with its extension, and creates an example; `?language=Rust` does it in a new project. An extension brings the tools of its language with it. Rocq needs no tool: the server of its extension, coq-lsp, is already WebAssembly.
 - **Extensions** come from [Open VSX](https://open-vsx.org). Those written for the desktop run too: Node's modules are implemented over the guest, where they find their files and start their servers. What only exists for Linux, as `ms-python.python`, `golang.go` or `redhat.java` need, runs in the guest.
 - **Debugging.** F5 on a C, C++, Rust or Zig file compiles it and starts gdb, without any configuration. Python is debugged with `ms-python.python`, and Go with `golang.go`, whose delve is installed at the first use. JavaScript uses `ms-vscode.js-debug`, with Alpine's Node. The other adapters of extensions start in the guest.
 - **Node.** `node` and `npm` run in workers of the browser, on the files of the guest. `CLIENT_IDE_NODE=linux` runs Alpine's instead, which is also what happens for the options and the native packages that need it.
@@ -25,7 +25,8 @@ The compilers produce the same files as Alpine's.
 - **Git** is the extension of VS Code with Alpine's `git`. *Clone* and *Publish to GitHub* sign in with a personal access token, kept in IndexedDB.
 - **Previews.** *Ports: Open Preview...* shows a server of the guest, in the IDE or in a tab. Its pages are on another origin, so they cannot read the IDE or its projects. Cookies, WebSockets, routers and hot reloads (Vite) work there.
 - **Network.** Programs of the guest reach HTTP and HTTPS addresses only. The page sends their requests: directly when the site allows it, else through a proxy that accepts the package registries and Git hosts of `web/proxied-hosts.json`. These requests, with the credentials of a `git push`, then pass through the server of the IDE.
-- **Storage.** *Machine: Free Space...* empties the caches of package managers, and *Machine: Reset Machine...* starts again from a clean system, with the same projects and extensions.
+- **Tabs** share one machine, its files and its processes, even on different projects. When the tab that runs it is closed, the others start again.
+- **Storage.** The disk of the machine is in the browser's private file system (OPFS). *Machine: Free Space...* empties the caches of package managers, and *Machine: Reset Machine...* starts again from a clean system, with the same projects and extensions.
 
 Emulated programs that compute a lot are slow: the server of `redhat.java` takes minutes to start, and GHC needs 2.3 GB.
 
@@ -62,7 +63,7 @@ The server sends static files and passes the requests to the proxied hosts on (`
 
 | Path | Contents |
 | --- | --- |
-| `web/` | the IDE: the workbench, its files (kept in IndexedDB), its terminals, the network (`network/`), Node (`node/`), the hosts of the extensions (`extensions/`) and the previews (`ports/`) |
+| `web/` | the IDE: the workbench, its terminals, the machine and its files (`machine/`, all in a worker), its network (`network/`), Node (`node/`), the hosts of the extensions (`extensions/`) and the previews (`ports/`) |
 | `guest/` | what the guest needs besides its packages: `node.c` and `relay.c` connect its processes to the page |
 | `extensions/` | the extensions written for this IDE |
 | `deploy/` | the container that serves the IDE |
@@ -108,6 +109,16 @@ clangd, asked the same questions one after the other (`tests/clangd.mjs`):
 | Completion there, after an edit | 2.30 | 0.10 |
 
 clangd and Python are built with threads (WASI's `wasi-threads`), which need a cross-origin isolated page. It comes without the checks of clang-tidy.
+
+Files, in milliseconds, 1000 of 4 KB in Chromium 156 (2026-12-28), from a Node program running in the browser:
+
+| | Project | Rest of the disk |
+| --- | --- | --- |
+| Write | 152 | 492 |
+| Read | 83 | 316 |
+| `stat` | 81 | 284 |
+
+A project is in the memory of the worker that runs the machine, so that Node reads and writes it there without asking the guest, as long as the guest has not looked into the same directories.
 
 ## OCaml
 
