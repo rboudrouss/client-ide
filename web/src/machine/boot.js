@@ -4,11 +4,13 @@ import { createHttpNetwork } from '../network/backend.js';
 import { answerFromBrowser } from '../network/fetch.js';
 import { TRUST } from '../network/trust.js';
 import { DELIVERED, mountDelivered } from './delivered.js';
+import { compile } from './programs.js';
 import updatePackages from './update-packages.sh?raw';
 
 const DISK_NAME = 'client-ide';
 const DISK_SIZE = 32 * 2 ** 30;
 const MOST_CPUS = 4;
+const MOST_MODULES = 64;
 
 const PREPARE = `
   (${updatePackages})
@@ -44,7 +46,7 @@ export async function bootMachine({ isReset, announce }) {
     memoryMiB: 2048,
     cpus: Math.max(1, Math.min(MOST_CPUS, navigator.hardwareConcurrency >> 1)),
   });
-  serveWasiPrograms(vm.vsock, { log: console.error });
+  serveWasiPrograms(vm.vsock, { log: console.error, compile, moduleCache: { count: MOST_MODULES } });
   const { exitCode, stderr } = await vm.exec('sh', ['-c', PREPARE, 'prepare', '/run/kw-lower/kw/distro', '/data/client-ide', '/data/distros/alpine/history'], { user: 'root', input: network.certificate });
   if (exitCode !== 0) throw new Error(stderr);
   await mountDelivered(vm, () => announce('otherVersion'));

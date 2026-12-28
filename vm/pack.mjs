@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,6 +7,7 @@ import { createKernel, FileDisk } from 'unkernel';
 import { startServer } from '../tests/lsp.mjs';
 import { EXAMPLE } from '../web/src/example.js';
 import { GUEST_SERVERS } from '../web/src/servers.js';
+import { addressIn } from './stub.mjs';
 
 const [out, unkernel, tar, image] = process.argv.slice(2);
 const work = join(dirname(tar), 'image');
@@ -73,7 +74,11 @@ async function recordUses() {
   };
 
   const vm = await createKernel({ distro: recorded, memoryMiB: 2048 });
-  serveWasiPrograms(vm.vsock, { log: console.error });
+  const compile = (file) => {
+    const address = addressIn(file);
+    return address && WebAssembly.compile(readFileSync(join(out, address)));
+  };
+  serveWasiPrograms(vm.vsock, { log: console.error, compile });
   await vm.exec('cp', ['/opt/wasm/unkernel/kwwasi', '/usr/lib/kw/kwwasi'], { user: 'root' });
   for (const [path, text] of Object.entries(FILES)) await vm.exec('sh', ['-c', `cat > ${PROJECT}/${path}`], { input: text });
   for (const use of USES) {

@@ -3,10 +3,14 @@ import { NodeHost } from '../node/host.js';
 import { serveNodePrograms } from '../node/programs.js';
 import { bootMachine } from './boot.js';
 import { deleteProject as deleteStoredProject } from '../storage.js';
+import { prepareDownloaded } from './programs.js';
 import { MountedProject } from './project.js';
 import { IDLE_MACHINE, readerOf } from './reader.js';
 import { PageService } from './service.js';
 import { withShortcuts } from './shortcuts.js';
+
+const GENERATED = ['.git', '_build', 'node_modules'];
+const MUCH_MEMORY = 8;
 
 const pages = new Set();
 const announce = (...event) => pages.forEach((page) => page.announce(...event));
@@ -22,7 +26,11 @@ serveNodePrograms(machine, files);
 function projectNamed(name) {
   if (!opening.has(name)) {
     opening.set(name, MountedProject.open(name, machine));
-    opening.get(name).then((project) => projects.add(project));
+    opening.get(name).then(async (project) => {
+      projects.add(project);
+      await Promise.all([machine, project.mounted]);
+      if (navigator.deviceMemory >= MUCH_MEMORY) await prepareDownloaded(project.files(GENERATED).map(({ path }) => path));
+    });
   }
   return opening.get(name);
 }

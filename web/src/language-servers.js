@@ -87,12 +87,13 @@ class GuestLanguageClient extends BaseLanguageClient {
   }
 }
 
-export function startLanguageServers(guest, files) {
+export function startLanguageServers(guest, files, prepareFor) {
   const waiting = new Set([
     { languages: ['python'], start: () => startPythonServer(files, vscode.Uri.file(PROJECT)) },
     ...GUEST_SERVERS.map((server) => ({ languages: server.languages, start: () => new GuestLanguageClient(guest, server).start() })),
   ]);
-  const startFor = ({ languageId }) => {
+  const startFor = ({ languageId, uri }) => {
+    if (uri.scheme === 'file') prepareFor(uri.path);
     const server = [...waiting].find(({ languages }) => languages.includes(languageId));
     if (!server) return;
     waiting.delete(server);

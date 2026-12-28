@@ -74,6 +74,7 @@ export class RemoteMachine {
   exec = (file, args, options) => this.#call('exec', [file, args, options]);
   spawn = async (file, args, options) => new RemoteProcess(await this.#call('spawn', [file, args, options]));
   connect = (port) => this.#call('connect', [port]);
+  prepareFor = (path) => this.#call('prepareFor', [path]);
   deleteProject = (name) => this.#call('deleteProject', [name]);
   projectFiles = (excluded = []) => this.#call('projectFiles', [excluded]);
 

@@ -5,9 +5,9 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 
 export const ISOLATION = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless', 'Document-Isolation-Policy': 'isolate-and-credentialless' };
 
-export function serveFile(root, path, request, response) {
+export function serveFile(root, path, request, response, caching = 'no-cache') {
   const file = join(root, normalize(join('/', path)));
-  const headers = { ...ISOLATION, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' };
+  const headers = { ...ISOLATION, 'Accept-Ranges': 'bytes', 'Cache-Control': caching, 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' };
   const stats = statSync(file, { throwIfNoEntry: false });
   if (!stats?.isFile()) return response.writeHead(404, headers).end();
   headers['Last-Modified'] = stats.mtime.toUTCString();

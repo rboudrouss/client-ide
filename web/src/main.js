@@ -96,7 +96,7 @@ performance.mark('workbench');
 await setAsDefaultApi();
 (await getService(ITaskService)).registerSupportedExecutions(true, true, true);
 await startSearch(files);
-if (machine.canWrite) startLanguageServers(guest, files);
+if (machine.canWrite) startLanguageServers(guest, files, machine.prepareFor);
 registerProjectCommands(guest);
 startPorts(guest);
 showLiveStatus();

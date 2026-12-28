@@ -1,3 +1,5 @@
+import { prepareFor } from './programs.js';
+
 const FILE_OPERATIONS = new Set(['stat', 'lstat', 'readdir', 'read', 'write', 'mkdir', 'unlink', 'rmdir', 'rename', 'readlink', 'symlink', 'chmod', 'realpath', 'access', 'utimes', 'truncate']);
 const NOTHING = { result: undefined };
 
@@ -70,6 +72,11 @@ export class PageService {
     const { pid, output, stdin, stdout, stderr } = process;
     const streams = options.pty === false ? { stdin, stdout, stderr } : { output };
     return { result: { pid, control: port2, ...streams }, transfer: [port2, ...Object.values(streams)] };
+  }
+
+  async $prepareFor(path) {
+    if (this.#canWrite) prepareFor([path]);
+    return NOTHING;
   }
 
   async $connect(port) {

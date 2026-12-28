@@ -28,6 +28,7 @@ const files = {
 const serveOut = (middlewares, server) => {
   serveLive(server);
   middlewares.use('/api/shares', createShares(join(OUT, 'shares')));
+  middlewares.use('/wasm', (request, response) => serveFile(join(OUT, 'wasm'), new URL(request.url, 'http://localhost').pathname, request, response, 'public, max-age=31536000, immutable'));
   middlewares.use('/files', (request, response) => serveFile(OUT, new URL(request.url, 'http://localhost').pathname, request, response));
   for (const directory of DELIVERED) middlewares.use(`/${directory}`, (request, response) => serveFile(join(OUT, directory), new URL(request.url, 'http://localhost').pathname, request, response));
   middlewares.use('/proxy', (request, response) => proxy(request, response).catch((error) => response.writeHead(502).end(error.message)));
@@ -57,7 +58,7 @@ const machineFiles = {
       return { name, manifest: JSON.parse(readFileSync(join(directory, 'package.json'))), files: filesBelow(directory) };
     });
     const files = Object.fromEntries(DELIVERED.flatMap((directory) => filesBelow(join(OUT, directory)).map((file) => [`${directory}/${file}`, statSync(join(OUT, directory, file)).size])));
-    return `export const extensions = ${JSON.stringify(extensions)};\nexport const files = ${JSON.stringify(files)};`;
+    return `export const extensions = ${JSON.stringify(extensions)};\nexport const files = ${JSON.stringify(files)};\nexport const programs = ${readFileSync(join(OUT, 'programs.json'))};`;
   },
 };
 

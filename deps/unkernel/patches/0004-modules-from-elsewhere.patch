@@ -1,0 +1,45 @@
+--- a/js/core/wasi-exec.ts
++++ b/js/core/wasi-exec.ts
+@@ -104,6 +104,12 @@
+ 	 * guest program that imports them.
+ 	 */
+ 	imports?: Record<string, string | URL>;
++	/**
++	 * Compile a module file in the engine's place, from elsewhere than the
++	 * guest: undefined for a file it does not know. It may be a stub, whose
++	 * import or memory section still has to be the module's own.
++	 */
++	compile?: (bytes: Uint8Array) => Promise<WebAssembly.Module> | undefined;
+ }
+ 
+ /**
+@@ -244,7 +250,7 @@
+ 		started: 0, running: 0, threads: 0, failed: 0, requests: 0, received: 0, cached: 0, workers: 0, idle: 0, channels: 0,
+ 		get busyMs() { return busy.ms(); },
+ 	};
+-	const cache = new ModuleCache(opts.moduleCache?.count ?? 16, opts.moduleCache?.bytes ?? 512 << 20, stats);
++	const cache = new ModuleCache(opts.moduleCache?.count ?? 16, opts.moduleCache?.bytes ?? 512 << 20, stats, opts.compile);
+ 	const pool = new WorkerPool(opts.spawn, opts.idleWorkers ?? 2, stats);
+ 	const shared = opts.sharedMemory ?? wasiSharedChannelAvailable();
+ 	const imports = new Map<string, string>();
+@@ -428,7 +434,10 @@
+ 	#serial = 0;
+ 	static readonly ID_LIMIT = 256;
+ 
+-	constructor(count: number, bytes: number, stats: WasiExecStats) {
++	#compile: WasiExecOptions["compile"];
++
++	constructor(count: number, bytes: number, stats: WasiExecStats, compile: WasiExecOptions["compile"]) {
++		this.#compile = compile;
+ 		this.#count = Math.max(1, count);
+ 		this.#limit = bytes;
+ 		this.#stats = stats;
+@@ -492,7 +501,7 @@
+ 		} catch {
+ 			// not a valid module: compile() says why
+ 		}
+-		const e = { module: WebAssembly.compile(bytes as BufferSource).then((module): Compiled => ({ module, memory })), bytes: bytes.length };
++		const e = { module: (this.#compile?.(bytes) ?? WebAssembly.compile(bytes as BufferSource)).then((module): Compiled => ({ module, memory })), bytes: bytes.length };
+ 		e.module.catch(() => {
+ 			if (this.#modules.get(key) === e) this.#drop(key);
+ 		});
