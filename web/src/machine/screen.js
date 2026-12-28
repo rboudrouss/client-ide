@@ -48,6 +48,7 @@ export class Screen {
       WAYLAND_DISPLAY: `wayland-${number}`,
       DISPLAY: `:${number}`,
       GDK_BACKEND: 'wayland,x11',
+      GSK_RENDERER: 'cairo',
       QT_QPA_PLATFORM: 'wayland;xcb',
       _JAVA_AWT_WM_NONREPARENTING: '1',
       SDL_AUDIO_DEVICE_SAMPLE_FRAMES: '2048',
