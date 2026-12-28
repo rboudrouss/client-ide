@@ -12,7 +12,7 @@ export const LANGUAGES = [
     content: 'puts "Hello from Crystal"\n',
   },
   {
-    name: 'D', packages: ['ldc', 'gcc'], extensions: [], file: 'hello.d', run: 'ldc2 -run hello.d',
+    name: 'D', packages: ['ldc', 'gcc', 'zlib-dev'], extensions: [], file: 'hello.d', run: 'ldc2 -run hello.d',
     content: 'import std.stdio;\n\nvoid main() {\n    writeln("Hello from D");\n}\n',
   },
   {

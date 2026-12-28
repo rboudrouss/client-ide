@@ -1,7 +1,11 @@
+import { errorNamed } from '../machine-files.js';
 import { answerFromBrowser } from '../network/fetch.js';
 import { writeSharedAnswer } from './shared-answer.js';
 
+const RELAY = '/usr/lib/client-ide/relay';
+const FIRST_VSOCK_PORT = 0x10000;
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
+const NEWLINE = 10;
 const describe = ({ message, code, syscall, path }) => ({ message, code, syscall, path });
 
 export class NodeHost {
@@ -9,6 +13,7 @@ export class NodeHost {
   #files;
   #watched = new Map();
   #children = new Map();
+  #nextVsockPort = FIRST_VSOCK_PORT;
 
   constructor(machine, files) {
     this.#machine = machine;
@@ -77,6 +82,55 @@ export class NodeHost {
     const vm = await this.#machine;
     const { readable, writable } = await vm.connect(port);
     return { result: { readable, writable }, streams: [readable, writable] };
+  }
+
+  async #relay(args, syscall) {
+    const vm = await this.#machine;
+    const { stdin, stdout, stderr } = await vm.spawn(RELAY, args.map(String), { pty: false });
+    stderr.cancel();
+    const reader = stdout.getReader();
+    let text = '';
+    let rest;
+    while (!rest) {
+      const { done, value } = await reader.read();
+      if (done) throw errorNamed(5, syscall, args[1]);
+      const end = value.indexOf(NEWLINE);
+      text += new TextDecoder().decode(end < 0 ? value : value.subarray(0, end));
+      if (end >= 0) rest = value.slice(end + 1);
+    }
+    if (text.startsWith('!')) throw errorNamed(Number(text.slice(1)), syscall, args[1]);
+    const readable = new ReadableStream({
+      start: (controller) => rest.length && controller.enqueue(rest),
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      },
+      cancel: () => reader.cancel(),
+    });
+    return { answer: Number(text), readable, writable: stdin };
+  }
+
+  async $connectPath(path) {
+    const { readable, writable } = await this.#relay(['connect', path], 'connect');
+    return { result: { readable, writable }, streams: [readable, writable] };
+  }
+
+  async $listen({ path, host, port }, connections) {
+    const vm = await this.#machine;
+    const vsockPort = this.#nextVsockPort++;
+    const listener = vm.vsock.listen(vsockPort, ({ readable, writable }) => connections.postMessage({ readable, writable }, [readable, writable]));
+    try {
+      const { answer, writable } = await this.#relay(['listen', ...path ? [path] : [host, port], vsockPort], 'listen');
+      connections.onmessage = () => {
+        writable.close().catch(() => {});
+        listener.close();
+      };
+      return { result: answer };
+    } catch (error) {
+      listener.close();
+      throw error;
+    }
   }
 
   async $fetch(url, { method, headers, body }) {

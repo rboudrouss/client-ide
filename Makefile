@@ -344,11 +344,11 @@ $(EROFS_TOOLS)/mkfs.erofs: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
 	PATH="$(SRC)/zig:$$PATH" $(NICE) $(UNKERNEL)/guest/tools/erofs-utils.sh
 	touch $@
 
-$(OUT)/guest/files: guest/files.c $(SRC)/zig/.fetched
+$(OUT)/guest/%: guest/%.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(SRC)/zig/zig cc -target aarch64-linux-musl -mcpu=generic -static -O2 -s -Wall -Wextra -o $@ $<
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk $(OUT)/guest/files $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk $(OUT)/guest/files $(OUT)/guest/relay $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs

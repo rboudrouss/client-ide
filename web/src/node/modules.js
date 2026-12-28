@@ -287,8 +287,8 @@ export function createModules(runtime, { thread, parent }) {
   const { bridge, process } = runtime;
   const fs = createFs(bridge, process);
   const net = createNet(bridge);
-  const http = createHttp(bridge, 'http:');
-  const https = createHttp(bridge, 'https:');
+  const http = createHttp(bridge, 'http:', net);
+  const https = createHttp(bridge, 'https:', net);
 
   const module = function Module() {};
   const modules = {

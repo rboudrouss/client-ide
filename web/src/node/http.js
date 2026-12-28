@@ -1,6 +1,7 @@
 import { Buffer } from '@jspm/core/nodelibs/buffer';
 import EventEmitter from '@jspm/core/nodelibs/events';
 import { Readable, Writable } from '@jspm/core/nodelibs/stream';
+import { createHttpServer, ServerResponse, STATUS_CODES } from './http-server.js';
 import { readFrom } from './streams.js';
 
 const METHODS = ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT'];
@@ -25,7 +26,7 @@ const asOptions = (protocol, url, options) => {
   return { hostname, port, path: `${pathname}${search}`, protocol: new URL(url).protocol, ...username && { auth: `${username}:${password}` }, ...options };
 };
 
-export function createHttp(bridge, protocol) {
+export function createHttp(bridge, protocol, net) {
   class ClientRequest extends Writable {
     #headers = new Map();
     #chunks = [];
@@ -100,8 +101,8 @@ export function createHttp(bridge, protocol) {
     created.end();
     return created;
   };
-  const unavailable = () => { throw new Error('a page cannot listen on a port'); };
-  return { Agent, ClientRequest, IncomingMessage, METHODS, STATUS_CODES: {}, ServerResponse: class {}, Server: class {}, createServer: unavailable, get, globalAgent: new Agent(), maxHeaderSize: 16384, request };
+  const Server = createHttpServer(net);
+  return { Agent, ClientRequest, IncomingMessage, METHODS, STATUS_CODES, ServerResponse, Server, createServer: (...args) => new Server(...args), get, globalAgent: new Agent(), maxHeaderSize: 16384, request };
 }
 
 export const createFetch = (bridge) => async (input, init) => {

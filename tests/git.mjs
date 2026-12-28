@@ -36,4 +36,20 @@ await test('a repository is cloned from GitHub', async () => {
   await git('clone --depth 1 https://github.com/octocat/Hello-World.git /tmp/hello');
   await git('-C /tmp/hello log -1');
 });
+await test('a push asks for a name and a password', async () => {
+  await inGuest('cat > /tmp/server.js; (node /tmp/server.js > /tmp/requests 2>&1 &)', `require('http').createServer(({ headers }, response) => {
+    console.log(headers.authorization);
+    response.writeHead(401, { 'www-authenticate': 'Basic realm="test"' }).end();
+  }).listen(9999);`);
+  await git('remote add origin http://localhost:9999/a/b.git');
+  await palette('Git: Push');
+  await page.getByRole('button', { name: 'OK', exact: true }).click({ timeout: 10_000 });
+  for (const [question, answer] of [['Username', 'someone'], ['Password', 'secret']]) {
+    await page.locator('.quick-input-widget').getByText(question).first().waitFor({ timeout: 20_000 });
+    await page.keyboard.insertText(answer);
+    await page.keyboard.press('Enter');
+  }
+  const expected = `Basic ${btoa('someone:secret')}`;
+  await page.waitForFunction(async (text) => (await window.vm.exec('cat', ['/tmp/requests'])).stdout.includes(text), expected, { timeout: 20_000 });
+});
 await finish();

@@ -4,7 +4,7 @@ const SERVER = '/usr/lib/client-ide/files';
 const OPERATIONS = Object.fromEntries([
   'stat', 'lstat', 'readdir', 'read', 'write', 'mkdir', 'unlink', 'rmdir', 'rename', 'readlink', 'symlink', 'chmod', 'realpath', 'access', 'utimes', 'truncate', 'watch', 'unwatch',
 ].map((name, i) => [name, i + 1]));
-const ERRORS = { 1: 'EPERM', 2: 'ENOENT', 5: 'EIO', 12: 'ENOMEM', 13: 'EACCES', 16: 'EBUSY', 17: 'EEXIST', 18: 'EXDEV', 20: 'ENOTDIR', 21: 'EISDIR', 22: 'EINVAL', 26: 'ETXTBSY', 27: 'EFBIG', 28: 'ENOSPC', 30: 'EROFS', 36: 'ENAMETOOLONG', 38: 'ENOSYS', 39: 'ENOTEMPTY', 40: 'ELOOP' };
+const ERRORS = { 1: 'EPERM', 2: 'ENOENT', 5: 'EIO', 12: 'ENOMEM', 13: 'EACCES', 16: 'EBUSY', 17: 'EEXIST', 18: 'EXDEV', 20: 'ENOTDIR', 21: 'EISDIR', 22: 'EINVAL', 26: 'ETXTBSY', 27: 'EFBIG', 28: 'ENOSPC', 30: 'EROFS', 36: 'ENAMETOOLONG', 38: 'ENOSYS', 39: 'ENOTEMPTY', 40: 'ELOOP', 98: 'EADDRINUSE', 99: 'EADDRNOTAVAIL', 111: 'ECONNREFUSED' };
 const TYPES = { 1: 'fifo', 2: 'char', 4: 'dir', 6: 'block', 8: 'file', 10: 'symlink', 12: 'socket' };
 const EVENT_ID = 0xffffffff;
 const CHUNK = 1 << 20;
@@ -24,6 +24,8 @@ export class SystemError extends Error {
     Object.assign(this, { code, syscall: operation, path });
   }
 }
+
+export const errorNamed = (number, operation, path) => new SystemError(ERRORS[number] ?? `E${number}`, operation, path);
 
 class Answer {
   #view;
@@ -101,7 +103,7 @@ export class MachineFiles {
     if (id === EVENT_ID) return this.#notify(answer);
     const { resolve, reject, operation, path } = this.#waiting.get(id);
     this.#waiting.delete(id);
-    return error ? reject(new SystemError(ERRORS[error] ?? `E${error}`, operation, path)) : resolve(answer);
+    return error ? reject(errorNamed(error, operation, path)) : resolve(answer);
   }
 
   #notify(answer) {
