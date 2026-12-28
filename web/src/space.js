@@ -2,7 +2,7 @@ import { MenuId } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/
 import * as vscode from 'vscode';
 import { registerCommand } from './commands.js';
 import { HOME } from './environment.js';
-import { resetAtNextStart } from './guest.js';
+import { resetMachine } from './machine/connection.js';
 
 const LOW = 2 ** 29;
 const CHECK_INTERVAL = 30_000;
@@ -39,7 +39,7 @@ async function describe() {
   return `this site uses ${readable(usage)} of the browser's storage`;
 }
 
-export function watchSpace(guest, project, files) {
+export function watchSpace(guest, machine, files) {
   const firstChange = files.onDidChangeFile(() => {
     firstChange.dispose();
     navigator.storage.persist();
@@ -52,10 +52,10 @@ export function watchSpace(guest, project, files) {
     if (answer) await run();
   };
   const freeSpace = () => vscode.commands.executeCommand('client-ide.machine.freeSpace');
-  project.onFailure = async (error) => {
-    await warn('project', `The last changes of the project are not saved in this browser: ${error?.message || 'its storage is full'}. They are saved again with the next change.`, FREE_SPACE, freeSpace);
+  machine.on('projectNotSaved', async (reason) => {
+    await warn('project', `The last changes of the project are not saved in this browser: ${reason || 'its storage is full'}. They are saved again with the next change.`, FREE_SPACE, freeSpace);
     warned.delete('project');
-  };
+  });
 
   registerCommand({ id: 'machine.freeSpace', category: 'Machine', title: FREE_SPACE, menu: { id: MenuId.MenubarFileMenu, group: '6_machine', order: 1 } }, async () => {
     const vm = await guest;
@@ -71,8 +71,7 @@ export function watchSpace(guest, project, files) {
   registerCommand({ id: 'machine.reset', category: 'Machine', title: 'Reset Machine...', menu: { id: MenuId.MenubarFileMenu, group: '6_machine', order: 2 } }, async () => {
     const answer = await vscode.window.showWarningMessage('Reset the machine?', { modal: true, detail: 'Installed packages and all files outside of the projects are deleted. The projects and the extensions stay.' }, 'Reset');
     if (answer !== 'Reset') return;
-    resetAtNextStart();
-    window.location.reload();
+    resetMachine();
   });
 
   const check = async () => {
@@ -81,5 +80,5 @@ export function watchSpace(guest, project, files) {
   };
   setInterval(check, CHECK_INTERVAL);
   check();
-  guest.then(({ diskFailed }) => diskFailed).then(() => warn('disk', "The disk of the machine can only be read, because the browser's storage was full. Free some of it, for example by deleting a project or the data of other sites, and reload.", 'Reload', () => window.location.reload()));
+  machine.on('diskFailed', () => warn('disk', "The disk of the machine can only be read, because the browser's storage was full. Free some of it, for example by deleting a project or the data of other sites, and reload.", 'Reload', () => window.location.reload()));
 }

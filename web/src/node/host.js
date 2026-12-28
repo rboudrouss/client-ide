@@ -31,14 +31,14 @@ export class NodeHost {
 
   openPort() {
     const { port1, port2 } = new MessageChannel();
-    this.#serve(port1);
+    this.adopt(port1);
     return port2;
   }
 
-  #serve(port) {
+  adopt(port) {
     port.onmessage = async ({ data: { adopted, message, id, shared, method, args } }) => {
       if (message) return this.receive(message);
-      if (adopted) return this.#serve(adopted);
+      if (adopted) return this.adopt(adopted);
       const answer = {};
       let transfer = [];
       try {

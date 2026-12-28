@@ -2,7 +2,7 @@ import { MenuId } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/
 import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
 import { ENVIRONMENT } from '../environment.js';
-import { deleteProject, listProjects } from '../storage.js';
+import { listProjects } from '../storage.js';
 import { createZip } from '../zip.js';
 import { addressOf, isValidName, NAME, PROJECT } from './current.js';
 import { linkTo, parseRepository } from './links.js';
@@ -10,7 +10,7 @@ import { addressOfRepository } from './open.js';
 
 const FILE_MENU_GROUP = '2_open';
 const LARGEST_LINK = 60_000;
-const NOT_SHARED = new Set(['.git', '.venv', '__pycache__', '_build', 'node_modules', 'target']);
+const NOT_SHARED = ['.git', '.venv', '__pycache__', '_build', 'node_modules', 'target'];
 const COMPILED = [[0x7f, 0x45, 0x4c, 0x46], [0x00, 0x61, 0x73, 0x6d], [0x21, 0x3c, 0x61, 0x72]];
 
 const IMPORT = `
@@ -28,15 +28,6 @@ const IMPORT = `
   cp -R "$root/." .
 `;
 
-function* filesOf(fs, isIncluded, directory = '') {
-  for (const { name, type } of fs.readdir(directory || '/')) {
-    const path = `${directory}/${name}`;
-    if (!isIncluded(name)) continue;
-    if (type === 'dir') yield* filesOf(fs, isIncluded, path);
-    else if (type === 'file') yield { path: path.slice(1), mode: fs.stat(path).mode & 0o777, content: fs.readFile(path) };
-  }
-}
-
 function save(blob, name) {
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
   link.click();
@@ -52,7 +43,7 @@ const pickFile = (accept) => new Promise((resolve) => {
 
 const goTo = (address) => window.location.assign(address);
 
-export function registerProjectCommands(guest, fs) {
+export function registerProjectCommands(guest) {
   const command = (id, title, run, order) =>
     registerCommand({ id: `project.${id}`, category: 'Project', title, menu: { id: MenuId.MenubarFileMenu, group: FILE_MENU_GROUP, order } }, run);
 
@@ -91,10 +82,10 @@ export function registerProjectCommands(guest, fs) {
     if (exitCode !== 0) throw new Error(`${file.name}: ${stderr}`);
   }, 13);
 
-  command('download', 'Download Project', async () => save(await createZip([...filesOf(fs, (name) => name !== '_build')]), `${NAME}.zip`), 14);
+  command('download', 'Download Project', async () => save(await createZip(await (await guest).projectFiles(['_build'])), `${NAME}.zip`), 14);
 
   command('share', 'Copy Link to Share', async () => {
-    const files = [...filesOf(fs, (name) => !NOT_SHARED.has(name))].filter(({ content }) => !COMPILED.some((magic) => magic.every((byte, i) => content[i] === byte)));
+    const files = (await (await guest).projectFiles(NOT_SHARED)).filter(({ content }) => !COMPILED.some((magic) => magic.every((byte, i) => content[i] === byte)));
     const link = await linkTo(files);
     if (link.length > LARGEST_LINK) throw new Error('This project is too large for a link. Push it to a Git repository and share ?open=owner/repository instead.');
     await navigator.clipboard.writeText(link);
@@ -106,7 +97,7 @@ export function registerProjectCommands(guest, fs) {
     if (!name) return;
     const answer = await vscode.window.showWarningMessage(`Delete ${name} and all its files?`, { modal: true, detail: 'It exists only in this browser.' }, 'Delete');
     if (answer !== 'Delete') return;
-    await deleteProject(name);
+    await (await guest).deleteProject(name);
     if (name === NAME) goTo('/');
   }, 16);
 }

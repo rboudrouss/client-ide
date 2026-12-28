@@ -17,11 +17,11 @@ export async function openIde({ screenshots, ignored } = {}) {
     if (profile) rmSync(profile, { recursive: true });
   };
 
-  const openPage = async () => {
+  const openPage = async (address = '') => {
     const page = await context.newPage();
     page.on('pageerror', (error) => console.error('page error:', error.message));
     page.on('console', (message) => message.type() === 'error' && !ignored?.test(message.text()) && console.error('console:', message.text().slice(0, 300)));
-    await page.goto(url);
+    await page.goto(new URL(address, url).href);
     return page;
   };
   const page = await openPage();
@@ -33,7 +33,7 @@ export async function openIde({ screenshots, ignored } = {}) {
     if (error) failures++;
     console.log(`${error ? 'FAIL' : 'ok  '} ${name} (${((performance.now() - start) / 1000).toFixed(2)} s)`);
     if (error) console.log(error.message);
-    if (screenshots) await page.screenshot({ path: join(screenshots, `${name.replace(/\W+/g, '-')}.png`) });
+    if (screenshots && !page.isClosed()) await page.screenshot({ path: join(screenshots, `${name.replace(/\W+/g, '-')}.png`) });
   };
 
   const guestReady = () => page.waitForFunction(() => window.vm, undefined, { timeout: 60_000 });

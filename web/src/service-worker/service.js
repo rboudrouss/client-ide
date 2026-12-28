@@ -31,3 +31,9 @@ addEventListener('fetch', (event) => {
   const { origin, pathname } = new URL(event.request.url);
   if (origin === location.origin && pathname.startsWith(`${EXTENSIONS}/`)) event.respondWith(serveExtensionFile(pathname));
 });
+
+addEventListener('message', (event) => {
+  const { data: { host, page }, ports: [port], source } = event;
+  if (page) event.waitUntil(clients.get(host).then((client) => client?.postMessage({ page }, [port])));
+  else port.postMessage(source.id);
+});

@@ -35,8 +35,15 @@ export function deleteDatabase(name) {
 export const deleteProject = (name) => deleteDatabase(databaseOf(name));
 
 export async function openProject(name, initialFiles) {
-  const database = await openDatabase(databaseOf(name));
-  database.onversionchange = () => database.close();
+  let database;
+  const open = async () => {
+    database = await openDatabase(databaseOf(name));
+    database.onversionchange = () => {
+      database.close();
+      database = undefined;
+    };
+  };
+  await open();
   const store = database.transaction(STORE).objectStore(STORE);
   const [paths, entries] = await Promise.all([settled(store.getAllKeys()), settled(store.getAll())]);
   const fs = new MemoryFs(paths.length ? undefined : initialFiles);
@@ -50,6 +57,7 @@ export async function openProject(name, initialFiles) {
   const changed = new Set();
   const project = { fs, isNew: !paths.length };
   let timer;
+  let lastSave = 0;
 
   const save = (store, path) => {
     const attributes = fs.stat(path);
@@ -65,9 +73,17 @@ export async function openProject(name, initialFiles) {
     }
   };
 
-  const flush = () => {
+  const forgetChanges = () => {
     clearTimeout(timer);
     timer = undefined;
+    changed.clear();
+  };
+
+  const flush = async () => {
+    if (!database) await open();
+    clearTimeout(timer);
+    timer = undefined;
+    lastSave = Date.now();
     const store = database.transaction(STORE, 'readwrite').objectStore(STORE);
     const saved = [...changed];
     for (const path of saved) save(store, path);
@@ -85,11 +101,10 @@ export async function openProject(name, initialFiles) {
   const markChanged = (path) => {
     if (path === '/' || REBUILT.test(path)) return;
     changed.add(path);
-    timer ??= setTimeout(() => flush().catch(() => {}), SAVE_DELAY);
+    timer ??= setTimeout(() => flush().catch(() => {}), Math.max(0, lastSave + SAVE_DELAY - Date.now()));
   };
 
-  Object.assign(project, { flush, markChanged });
+  Object.assign(project, { flush, markChanged, forgetChanges });
   if (project.isNew) for (const name of fs.list('/')) markChanged(`/${name}`);
-  addEventListener('pagehide', () => timer && flush());
   return project;
 }

@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
 import { ENVIRONMENT } from '../environment.js';
-import { EXAMPLE } from '../example.js';
 import { languageNamed } from '../languages/list.js';
 import { listProjects, openProject } from '../storage.js';
 import { addressOf, isValidName, NAME, PROJECT } from './current.js';
@@ -61,7 +60,6 @@ function leaveFor(address) {
 }
 
 export const isFromElsewhere = () => NAME in readOrigins() || NAME.startsWith(SHARED);
-export const openCurrentProject = () => openProject(NAME, NAME === 'project' ? EXAMPLE : undefined);
 
 export async function cloneIfAsked(guest, { isNew }) {
   const parameters = new URLSearchParams(window.location.search);

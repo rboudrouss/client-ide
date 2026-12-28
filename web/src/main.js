@@ -17,18 +17,15 @@ import './ports/attributes.js';
 import { startPorts } from './ports/ports.js';
 import { registerProjectCommands } from './projects/commands.js';
 import { addressOf, NAME, PROJECT } from './projects/current.js';
-import { cloneIfAsked, followLink, isFromElsewhere, openCurrentProject } from './projects/open.js';
+import { cloneIfAsked, followLink, isFromElsewhere } from './projects/open.js';
 import { GuestFiles } from './files.js';
-import { startGuest } from './guest.js';
 import { addLanguageIfAsked, registerLanguageCommands } from './languages/commands.js';
 import { startLanguageServers } from './language-servers.js';
-import { MachineFiles } from './machine-files.js';
-import { NodeHost } from './node/host.js';
-import { serveNodePrograms } from './node/programs.js';
+import { RemoteMachine } from './machine/remote.js';
 import './extensions/built-in.js';
 import './extensions/restart.js';
 import './ocaml.js';
-import { watchVersion } from './new-version.js';
+import { announceNewVersion, watchVersion } from './new-version.js';
 import { watchSpace } from './space.js';
 import { startSearch } from './search.js';
 import { startWorker } from './service-worker/start.js';
@@ -38,20 +35,16 @@ import { GuestTerminals } from './terminal.js';
 
 await followLink();
 document.title = NAME;
-const [project] = await Promise.all([openCurrentProject(), startWorker('service')]);
-const guest = startGuest(project.fs).then(restoreExtensions);
-guest.then((vm) => { window.vm = vm; });
+await startWorker('service');
+const machine = await RemoteMachine.connect(NAME);
+const guest = machine.ready().then(() => restoreExtensions(machine));
+guest.then(() => { window.vm = machine; });
+machine.on('otherVersion', announceNewVersion);
 
 await createIndexedDBProviders();
-const machineFiles = new MachineFiles(guest);
-const files = new GuestFiles(project.fs, PROJECT, machineFiles);
-files.onDidChangeFile((changes) => changes.forEach(({ resource }) => {
-  if (resource.path.startsWith(`${PROJECT}/`)) project.markChanged(resource.path.slice(PROJECT.length));
-}));
+const files = new GuestFiles(machine);
 registerFileSystemOverlay(1, files);
 installExtensionsInMachine(guest);
-const nodeHost = new NodeHost(guest, machineFiles);
-serveNodePrograms(guest, machineFiles);
 await initUserConfiguration(JSON.stringify({
   'workbench.colorTheme': 'Dark Modern',
   'workbench.iconTheme': 'vs-seti',
@@ -63,13 +56,18 @@ await initUserConfiguration(JSON.stringify({
   'java.jdt.ls.vmargs': '-XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xmx1G -Xms200m -Xlog:disable',
 }));
 
+const openNodePort = () => {
+  const { port1, port2 } = new MessageChannel();
+  guest.then((vm) => vm.serveNode(port2));
+  return port1;
+};
 const openWorkspace = async (workspace) => {
   const { path } = workspace?.folderUri ?? {};
   if (path && dirname(path) !== HOME) return false;
   window.location.assign(addressOf(path && basename(path)));
   return true;
 };
-const readme = project.fs.list('/').find((name) => /^readme\.md$/i.test(name));
+const readme = (await machine.files.readdir(PROJECT)).map(({ name }) => name).find((name) => /^readme\.md$/i.test(name));
 
 await initialize(services(new GuestTerminals(guest)), document.querySelector('#workbench'), {
   workspaceProvider: { trusted: true, workspace: { folderUri: vscode.Uri.file(PROJECT) }, open: openWorkspace },
@@ -77,7 +75,7 @@ await initialize(services(new GuestTerminals(guest)), document.querySelector('#w
   secretStorageProvider: secrets,
   enabledExtensionProposedApi: [],
   productConfiguration: { nameShort: 'client-ide', nameLong: 'client-ide', extensionsGallery: GALLERY, linkProtectionTrustedDomains: ['https://github.com', 'https://open-vsx.org', ORIGIN] },
-  get messagePorts() { return new Map([[NODE_PORT, nodeHost.openPort()]]); },
+  get messagePorts() { return new Map([[NODE_PORT, openNodePort()]]); },
   defaultLayout: { editors: readme ? [{ uri: vscode.Uri.file(`${PROJECT}/${readme}`), viewColumn: 1 }] : [], force: false },
 }, { userHome: vscode.Uri.file(HOME) });
 
@@ -85,11 +83,11 @@ await setAsDefaultApi();
 (await getService(ITaskService)).registerSupportedExecutions(true, true, true);
 await startSearch(files);
 startLanguageServers(guest, files);
-registerProjectCommands(guest, project.fs);
+registerProjectCommands(guest);
 startPorts(guest);
-watchSpace(guest, project, files);
+watchSpace(guest, machine, files);
 watchVersion();
-registerLanguageCommands(guest, project.fs);
+registerLanguageCommands(guest);
 if (!vscode.workspace.isTrusted) await (await getService(ILifecycleService)).when(LifecyclePhase.Eventually);
 vscode.commands.executeCommand('workbench.action.terminal.focus');
-await Promise.all([addLanguageIfAsked(guest, project), cloneIfAsked(guest, project)]);
+await Promise.all([addLanguageIfAsked(guest, machine), cloneIfAsked(guest, machine)]);

@@ -55,6 +55,10 @@ const machineFiles = {
     const files = Object.fromEntries(DELIVERED.flatMap((directory) => filesBelow(join(OUT, directory)).map((file) => [`${directory}/${file}`, statSync(join(OUT, directory, file)).size])));
     return `export const extensions = ${JSON.stringify(extensions)};\nexport const files = ${JSON.stringify(files)};`;
   },
+};
+
+const machineFilesOfSite = {
+  ...machineFiles,
   generateBundle() {
     for (const directory of DELIVERED) {
       for (const file of filesBelow(join(OUT, directory))) this.emitFile({ type: 'asset', fileName: `${directory}/${file}`, source: readFileSync(join(OUT, directory, file)) });
@@ -79,9 +83,9 @@ const assetFileNames = ({ names }) => `${names.some((name) => /ExtensionHostIfra
 
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [vscodeStyles, files, serviceWorkers, machineFiles, machinePlatform],
+  plugins: [vscodeStyles, files, serviceWorkers, machineFilesOfSite, machinePlatform],
   resolve: { alias: { 'client-ide-wasi': join(OUT, 'unkernel/web/wasi.mjs'), 'ocaml-platform': join(SRC, 'ocaml-platform'), 'unkernel-source': join(SRC, 'unkernel/js') }, dedupe: ['vscode'] },
-  worker: { format: 'es' },
+  worker: { format: 'es', plugins: () => [machineFiles] },
   build: { target: 'esnext', outDir: process.env.SITE_OUT ?? join(OUT, 'site'), emptyOutDir: true, rolldownOptions: { input: ['index.html', 'ports.html'].map((page) => join(import.meta.dirname, page)), output: { assetFileNames } } },
   optimizeDeps: { exclude: ['unkernel'] },
   server: { headers: { ...ISOLATION, 'Service-Worker-Allowed': '/' }, fs: { allow: ['..', OUT, SRC] } },

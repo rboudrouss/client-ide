@@ -1,6 +1,6 @@
 import { openIde } from './browser.mjs';
 
-const { page, openPage, test, run, inGuest, installExtension, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
+const { page, test, run, inGuest, installExtension, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 const openProblems = async () => {
   if (!await page.getByRole('tree', { name: 'Problems View' }).or(page.getByText('No problems have been detected')).first().isVisible()) await page.keyboard.press('Control+Shift+M');
 };
@@ -35,14 +35,6 @@ await test('search finds text and respects the files to include', async () => {
   await page.keyboard.insertText('unused=1');
   await page.locator('.search-view').getByText('1 result in 1 file').waitFor({ timeout: 10_000 });
 });
-await test('a second page works on a copy of the disk', async () => {
-  const other = await openPage();
-  await other.waitForFunction(() => window.vm, undefined, { timeout: 60_000 });
-  const { stdout } = await other.evaluate(() => window.vm.exec('sh', ['-c', 'command -v gawk']));
-  const persistent = await other.evaluate(() => window.vm.persistent);
-  await other.close();
-  if (persistent) throw new Error(`the second page writes to the disk of the first: ${stdout}`);
-});
 await test('packages and extensions survive a reload', async () => {
   await inGuest('sync');
   await page.waitForTimeout(1000);
@@ -50,6 +42,7 @@ await test('packages and extensions survive a reload', async () => {
   await guestReady();
   const { exitCode } = await inGuest('lua5.4 -e "assert(1)"');
   if (exitCode !== 0) throw new Error('lua is gone');
+  await page.keyboard.press('Control+Shift+E');
   await page.getByRole('treeitem', { name: 'broken.lua' }).click();
   await openProblems();
   await page.getByRole('treeitem', { name: /<exp> expected/ }).waitFor({ timeout: 60_000 });

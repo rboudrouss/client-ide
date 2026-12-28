@@ -1,20 +1,19 @@
 import { files } from 'virtual:machine-files';
-import { announceNewVersion } from '../new-version.js';
 
 const PROGRAM = /^\/programs\/|\.sh$/;
 const TIME_LIMIT = 300_000;
 
 export const DELIVERED = '/usr/lib/client-ide/site';
-export const siteAddress = (path) => new URL(`/${path}`, window.location.origin).href;
+export const siteAddress = (path) => new URL(`/${path}`, self.location.origin).href;
 
 const missing = (path) => Object.assign(new Error(`${path} is not a file of the site`), { code: 'ENOENT' });
 
-async function download(path, size) {
+async function download(path, size, onOtherVersion) {
   const response = await fetch(siteAddress(path.slice(1)));
   if (!response.ok) throw new Error(`${response.url}: ${response.status}`);
   const content = new Uint8Array(await response.arrayBuffer());
   if (content.length === size) return content;
-  announceNewVersion();
+  onOtherVersion();
   throw new Error(`${response.url} is of another version`);
 }
 
@@ -22,8 +21,10 @@ class SiteFiles {
   #sizes = new Map(Object.entries(files).map(([path, size]) => [`/${path}`, size]));
   #directories = new Map([['/', new Map()]]);
   #contents = new Map();
+  #onOtherVersion;
 
-  constructor() {
+  constructor(onOtherVersion) {
+    this.#onOtherVersion = onOtherVersion;
     for (const path of this.#sizes.keys()) this.#list(path, 'file');
   }
 
@@ -58,7 +59,7 @@ class SiteFiles {
 
   #content(path) {
     if (!this.#contents.has(path)) {
-      const content = download(path, this.#sizes.get(path));
+      const content = download(path, this.#sizes.get(path), this.#onOtherVersion);
       this.#contents.set(path, content);
       content.catch(() => this.#contents.delete(path));
     }
@@ -66,4 +67,4 @@ class SiteFiles {
   }
 }
 
-export const mountDelivered = (vm) => vm.mount(DELIVERED, new SiteFiles(), { readOnly: true, requestTimeout: TIME_LIMIT });
+export const mountDelivered = (vm, onOtherVersion) => vm.mount(DELIVERED, new SiteFiles(onOtherVersion), { readOnly: true, requestTimeout: TIME_LIMIT });

@@ -20,18 +20,19 @@ await test('caches are emptied', async () => {
   if (await exists('/home/user/.npm/_cacache/package')) throw new Error('the cache is still there');
 });
 await test('a project that cannot be saved is reported, then saved', async () => {
-  await page.evaluate(() => {
+  const machine = page.workers().find((worker) => /machine\.worker/.test(worker.url()));
+  await machine.evaluate(() => {
     const { transaction } = IDBDatabase.prototype;
     IDBDatabase.prototype.transaction = function (...options) {
       const failing = transaction.apply(this, options);
       if (this.name === 'client-ide') queueMicrotask(() => failing.abort());
       return failing;
     };
-    window.saveAgain = () => { IDBDatabase.prototype.transaction = transaction; };
+    self.saveAgain = () => { IDBDatabase.prototype.transaction = transaction; };
   });
   await inGuest('echo kept > first');
   await notification('not saved').waitFor({ timeout: 10_000 });
-  await page.evaluate(() => window.saveAgain());
+  await machine.evaluate(() => self.saveAgain());
   await inGuest('echo kept > small');
   await page.waitForTimeout(2000);
   await page.reload();
