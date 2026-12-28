@@ -1,4 +1,5 @@
 import { ExtensionHostKind, registerExtension } from '@codingame/monaco-vscode-api/extensions';
+import { NIX_CONTRIBUTIONS } from './nix/contributions.js';
 
 const problemMatchers = [
   {
@@ -12,7 +13,7 @@ const problemMatchers = [
 ];
 
 const { setAsDefaultApi } = registerExtension(
-  { name: 'client-ide', publisher: 'client-ide', displayName: 'client-ide', version: '1.0.0', engines: { vscode: '*' }, contributes: { problemMatchers } },
+  { name: 'client-ide', publisher: 'client-ide', displayName: 'client-ide', version: '1.0.0', engines: { vscode: '*' }, contributes: { ...NIX_CONTRIBUTIONS, problemMatchers } },
   ExtensionHostKind.LocalProcess,
   { system: true },
 );

@@ -88,6 +88,9 @@ sqlite_SHA := 1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
 mesa_URL := https://archive.mesa3d.org/mesa-26.1.6.tar.xz
 mesa_SHA := 5296b88a0f1e012e2cb9ada150a2bbadf728ca81e5a4fb2ab43c83a4d2158606
 
+nix-ide_URL := https://open-vsx.org/api/jnoortheen/nix-ide/0.5.13/file/jnoortheen.nix-ide-0.5.13.vsix
+nix-ide_SHA := e49a78b25c0815499bbac4d994ec3cb435cb1339e45574bb6f3671991a22b58d
+
 .PRECIOUS: $(SRC)/%/.fetched
 $(SRC)/%/.fetched:
 	mkdir -p $(DL) $(SRC)/$*
@@ -96,6 +99,14 @@ $(SRC)/%/.fetched:
 	echo "$($*_SHA)  $$archive" | sha256sum -c
 	$(NICE) tar xf $$archive -C $(SRC)/$* --strip-components=1
 	for p in $(sort $(wildcard $(CURDIR)/deps/$*/patches/*.patch)); do patch -d $(SRC)/$* -p1 < $$p; done
+	touch $@
+
+$(SRC)/nix-ide/.fetched:
+	mkdir -p $(DL) $(@D)
+	archive=$(DL)/$(notdir $(nix-ide_URL))
+	[ -f $$archive ] || curl -fL -o $$archive $(nix-ide_URL)
+	echo "$(nix-ide_SHA)  $$archive" | sha256sum -c
+	unzip -qo $$archive 'extension/*' -x 'extension/dist/extension.js*' -d $(SRC)/nix-ide
 	touch $@
 
 UNKERNEL := $(SRC)/unkernel
@@ -458,10 +469,10 @@ $(DEBUGGERS): $(wildcard extensions/debuggers/*)
 	cp $^ $(@D)
 VSCODE_EXTENSIONS := $(DEBUGGERS) $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(GITHUB_EXTENSION)
 
-$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
+$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs
 	$(NICE) $(VITE) build -c web/vite.config.mjs
 
-dev: image $(SRC)/ocaml-platform/.fetched $(VSCODE_EXTENSIONS) $(PROGRAMS)
+dev: image $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(VSCODE_EXTENSIONS) $(PROGRAMS)
 	$(VITE) -c web/vite.config.mjs
 
 preview: image site
@@ -494,6 +505,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/languages.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/live.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/machine.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/nix.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/screen.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/share.mjs

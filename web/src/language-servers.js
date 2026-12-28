@@ -1,7 +1,7 @@
 import { AbstractMessageReader, AbstractMessageWriter, BaseLanguageClient, RevealOutputChannelOn } from 'vscode-languageclient/browser';
 import * as vscode from 'vscode';
-import { ENVIRONMENT } from './environment.js';
 import { PROJECT } from './projects/current.js';
+import { projectEnvironment } from './projects/environment.js';
 import { startPythonServer } from './python-server.js';
 import { GUEST_SERVERS } from './servers.js';
 
@@ -79,18 +79,28 @@ class GuestLanguageClient extends BaseLanguageClient {
   }
 
   async createMessageTransports() {
-    const { command, args = [], env } = this.#server;
+    const { command, args = [], env = () => ({}) } = this.#server;
+    const environment = projectEnvironment();
     const vm = await this.#guest;
-    const { stdin, stdout, stderr } = await vm.spawn(command, args, { pty: false, cwd: PROJECT, env: { ...ENVIRONMENT, ...env } });
+    const { stdin, stdout, stderr } = await vm.spawn(command, args, { pty: false, cwd: PROJECT, env: { ...environment, ...env(environment) } });
     stderr.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.outputChannel.append(text) }));
     return { reader: new StreamReader(stdout), writer: new StreamWriter(stdin) };
   }
 }
 
+const running = new Set();
+
+async function start(client) {
+  running.add(client);
+  await client.start();
+}
+
+export const restartLanguageServers = () => Promise.all([...running].map((client) => client.restart()));
+
 export function startLanguageServers(guest, files, prepareFor) {
   const waiting = new Set([
     { languages: ['python'], start: () => startPythonServer(files, vscode.Uri.file(PROJECT)) },
-    ...GUEST_SERVERS.map((server) => ({ languages: server.languages, start: () => new GuestLanguageClient(guest, server).start() })),
+    ...GUEST_SERVERS.map((server) => ({ languages: server.languages, start: () => start(new GuestLanguageClient(guest, server)) })),
   ]);
   const startFor = ({ languageId, uri }) => {
     if (uri.scheme === 'file') prepareFor(uri.path);

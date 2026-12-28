@@ -5,7 +5,7 @@ import '@codingame/monaco-vscode-api/workers/extensionHost.worker';
 import { ExtHostExtensionService } from '@codingame/monaco-vscode-api/vscode/vs/workbench/api/worker/extHostExtensionService';
 import { installDebugAdapters } from './debug.js';
 import './terminals.js';
-import { ENVIRONMENT, HOME } from '../environment.js';
+import { HOME } from '../environment.js';
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
 import { nestedWorker } from './nested-worker.js';
 import { inMachine, NODE_PORT } from './paths.js';
@@ -32,12 +32,17 @@ const pidOf = (port) => new Promise((resolve) => {
   port1.postMessage({ method: 'pid', args: [] });
 });
 
+const environmentFrom = (port) => new Promise((resolve) => {
+  port.onmessage = ({ data }) => resolve(data.environment);
+});
+
 let runtime;
 let provided = () => undefined;
 async function createSharedRuntime() {
   self.Worker = nestedWorker(NativeWorker, self.Worker);
   const [{ createRuntime }, port] = await Promise.all([import('../node/runtime.js'), nodePort.promise]);
-  return createRuntime({ port, pid: await pidOf(port), env: { ...ENVIRONMENT }, cwd: HOME, external: (request, from) => provided(request, from), Worker: NativeWorker });
+  const env = await environmentFrom(port);
+  return createRuntime({ port, pid: await pidOf(port), env, cwd: HOME, external: (request, from) => provided(request, from), Worker: NativeWorker });
 }
 const startRuntime = () => (runtime ??= createSharedRuntime());
 installDebugAdapters(startRuntime);

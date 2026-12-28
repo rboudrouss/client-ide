@@ -5,3 +5,4 @@ export NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/client-ide.crt
 export NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 PS1='\[\e[36m\]\w\[\e[0m\]\$ '
+[ -z "$CLIENT_IDE_DEV_SHELL" ] || . "$CLIENT_IDE_DEV_SHELL"

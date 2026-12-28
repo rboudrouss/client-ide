@@ -29,8 +29,8 @@ const command = (script) => async (vm) => {
   if (exitCode !== 0) throw new Error(`${script}: exit ${exitCode}\n${stdout}${stderr}`);
 };
 const languageServer = (name, file, language) => async (vm) => {
-  const { command, args = [], env } = GUEST_SERVERS.find((server) => server.name === name);
-  const server = await startServer(vm, command, args, { cwd: PROJECT, env: { PATH, HOME: '/home/user', ...env } });
+  const { command, args = [], env = () => ({}) } = GUEST_SERVERS.find((server) => server.name === name);
+  const server = await startServer(vm, command, args, { cwd: PROJECT, env: { PATH, HOME: '/home/user', ...env({}) } });
   const uri = `file://${PROJECT}/${file}`;
   await server.open(uri, language, FILES[file]);
   await server.diagnostics(uri);

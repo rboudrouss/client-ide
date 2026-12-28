@@ -1,3 +1,5 @@
+import flake from './flake.nix?raw';
+
 export const LANGUAGES = [
   {
     name: 'Ada', ids: ['ada'], packages: ['gcc-gnat'], extensions: [], file: 'hello.adb', run: 'gnatmake hello.adb && ./hello',
@@ -83,6 +85,10 @@ export const LANGUAGES = [
   {
     name: 'Nim', ids: ['nim'], packages: ['nim', 'gcc'], extensions: ['nimsaem.nimvscode'], file: 'hello.nim', run: 'nim r hello.nim',
     content: 'echo "Hello from Nim"\n',
+  },
+  {
+    name: 'Nix', ids: ['nix'], packages: [], extensions: [], file: 'flake.nix', run: 'nix run',
+    content: flake,
   },
   {
     name: 'Octave', ids: ['octave', 'matlab'], packages: ['octave'], extensions: [], file: 'hello.m', run: 'octave-cli hello.m',

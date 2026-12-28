@@ -17,6 +17,7 @@ import './ports/attributes.js';
 import { startPorts } from './ports/ports.js';
 import { registerProjectCommands } from './projects/commands.js';
 import { addressOf, IS_EMBEDDED, NAME, PROJECT } from './projects/current.js';
+import { projectEnvironment } from './projects/environment.js';
 import { cloneIfAsked, followLink, isFromElsewhere, reportBrokenLink } from './projects/open.js';
 import { GuestFiles } from './files.js';
 import { addLanguageIfAsked, registerLanguageCommands } from './languages/commands.js';
@@ -28,6 +29,9 @@ import { connectToMachine } from './machine/connection.js';
 import { RemoteMachine } from './machine/remote.js';
 import './extensions/built-in.js';
 import './extensions/restart.js';
+import { DevShell } from './nix/dev-shell.js';
+import './nix/grammar.js';
+import { startNix } from './nix/nix.js';
 import './ocaml.js';
 import { announceNewVersion, watchVersion } from './new-version.js';
 import { watchSpace } from './space.js';
@@ -46,7 +50,11 @@ document.title = NAME;
 await startWorker('service');
 const session = LIVE_SESSION && await joinSession().catch(({ message }) => showEnd(message));
 const machine = await (session ? Promise.race([RemoteMachine.connect(session.port), session.ended.then(showEnd)]) : RemoteMachine.connect(connectToMachine(NAME).port));
-const guest = machine.ready().then(() => (session ? machine : restoreExtensions(machine)));
+const shell = new DevShell(machine);
+const guest = machine.ready().then(async () => {
+  await Promise.all([session || restoreExtensions(machine), machine.canWrite && shell.restore()]);
+  return machine;
+});
 guest.then(() => {
   window.vm = machine;
   performance.mark('machine');
@@ -70,7 +78,10 @@ await initUserConfiguration(JSON.stringify({
 
 const openNodePort = () => {
   const { port1, port2 } = new MessageChannel();
-  guest.then((vm) => vm.serveNode(port2));
+  guest.then((vm) => {
+    port2.postMessage({ environment: projectEnvironment() });
+    vm.serveNode(port2);
+  });
   return port1;
 };
 registerSharePanel(guest, machine);
@@ -99,6 +110,7 @@ await setAsDefaultApi();
 (await getService(ITaskService)).registerSupportedExecutions(true, true, true);
 await startSearch(files);
 if (machine.canWrite) startLanguageServers(guest, files, machine.prepareFor);
+if (machine.canWrite) startNix(guest, machine, files, shell);
 registerProjectCommands(guest);
 startPorts(guest);
 showLiveStatus();
