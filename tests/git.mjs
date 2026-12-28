@@ -47,7 +47,7 @@ await test('a push asks for a name and a password', async () => {
   await palette('Git: Push');
   await page.getByRole('button', { name: 'OK', exact: true }).click({ timeout: 10_000 });
   for (const [question, answer] of [['Username', 'someone'], ['Password', 'secret']]) {
-    await page.locator('.quick-input-widget').getByText(question).first().waitFor({ timeout: 20_000 });
+    await page.locator('.quick-input-widget').getByPlaceholder(question).waitFor({ timeout: 20_000 });
     await page.keyboard.insertText(answer);
     await page.keyboard.press('Enter');
   }
