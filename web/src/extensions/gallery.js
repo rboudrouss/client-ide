@@ -5,7 +5,7 @@ import { ExtensionManagementService } from '@codingame/monaco-vscode-extension-g
 import { WebExtensionManagementService } from '@codingame/monaco-vscode-extension-gallery-service-override/vscode/vs/workbench/services/extensionManagement/common/webExtensionManagementService';
 import { WebWorkerExtensionHost } from '@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensions/browser/webWorkerExtensionHost';
 import { Uri } from 'vscode';
-import { archivePath, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA, inMachine } from './paths.js';
+import { archivePath, BUILT_IN_EXTENSIONS, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA, inMachine } from './paths.js';
 
 const OPEN_VSX = 'https://open-vsx.org/vscode';
 const MACHINE_PLATFORM = 'alpine-arm64';
@@ -63,9 +63,10 @@ export function installExtensionsInMachine(machine) {
   };
 
   const { uriToBrowserUri } = FileAccess;
-  FileAccess.uriToBrowserUri = (uri) => (uri.scheme === 'file' && uri.path.startsWith(`${EXTENSIONS}/`)
-    ? Uri.parse(window.location.origin).with({ path: uri.path })
-    : uriToBrowserUri.call(FileAccess, uri));
+  FileAccess.uriToBrowserUri = (uri) => {
+    const served = uri.scheme === 'file' && [[EXTENSIONS, EXTENSIONS], [BUILT_IN_EXTENSIONS, '/extensions']].find(([directory]) => uri.path.startsWith(`${directory}/`));
+    return served ? Uri.parse(window.location.origin).with({ path: uri.path.replace(...served) }) : uriToBrowserUri.call(FileAccess, uri);
+  };
 
   const scanner = WebExtensionsScannerService.prototype;
   scanner.toWebExtensionFromGallery = async function toWebExtensionFromGallery(extension, metadata) {

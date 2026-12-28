@@ -27,6 +27,7 @@
     "@codingame/monaco-vscode-git-base-default-extension": "41.0.0",
     "@codingame/monaco-vscode-go-default-extension": "41.0.0",
     "@codingame/monaco-vscode-html-language-features-default-extension": "41.0.0",
+    "@codingame/monaco-vscode-ipynb-default-extension": "41.0.0",
     "@codingame/monaco-vscode-json-default-extension": "41.0.0",
     "@codingame/monaco-vscode-json-language-features-default-extension": "41.0.0",
     "@codingame/monaco-vscode-keybindings-service-override": "41.0.0",
@@ -37,9 +38,13 @@
     "@codingame/monaco-vscode-make-default-extension": "41.0.0",
     "@codingame/monaco-vscode-markdown-basics-default-extension": "41.0.0",
     "@codingame/monaco-vscode-markdown-language-features-default-extension": "41.0.0",
+    "@codingame/monaco-vscode-markdown-math-default-extension": "41.0.0",
     "@codingame/monaco-vscode-markers-service-override": "41.0.0",
+    "@codingame/monaco-vscode-merge-conflict-default-extension": "41.0.0",
+    "@codingame/monaco-vscode-mermaid-markdown-features-default-extension": "41.0.0",
     "@codingame/monaco-vscode-model-service-override": "41.0.0",
     "@codingame/monaco-vscode-multi-diff-editor-service-override": "41.0.0",
+    "@codingame/monaco-vscode-notebook-renderers-default-extension": "41.0.0",
     "@codingame/monaco-vscode-notebook-service-override": "41.0.0",
     "@codingame/monaco-vscode-notifications-service-override": "41.0.0",
     "@codingame/monaco-vscode-npm-default-extension": "41.0.0",
@@ -54,6 +59,7 @@
     "@codingame/monaco-vscode-search-service-override": "41.0.0",
     "@codingame/monaco-vscode-secret-storage-service-override": "41.0.0",
     "@codingame/monaco-vscode-shellscript-default-extension": "41.0.0",
+    "@codingame/monaco-vscode-simple-browser-default-extension": "41.0.0",
     "@codingame/monaco-vscode-snippets-service-override": "41.0.0",
     "@codingame/monaco-vscode-storage-service-override": "41.0.0",
     "@codingame/monaco-vscode-task-service-override": "41.0.0",
@@ -61,6 +67,7 @@
     "@codingame/monaco-vscode-testing-service-override": "41.0.0",
     "@codingame/monaco-vscode-textmate-service-override": "41.0.0",
     "@codingame/monaco-vscode-theme-defaults-default-extension": "41.0.0",
+    "@codingame/monaco-vscode-theme-modern-icons-default-extension": "41.0.0",
     "@codingame/monaco-vscode-theme-service-override": "41.0.0",
     "@codingame/monaco-vscode-theme-seti-default-extension": "41.0.0",
     "@codingame/monaco-vscode-timeline-service-override": "41.0.0",
@@ -81,10 +88,15 @@
     "vscode-languageclient": "^12.0.0"
   },
   "devDependencies": {
+    "@joaomoreno/unique-names-generator": "^5.2.0",
     "@jspm/core": "2.1.0",
+    "byline": "^5.0.0",
     "esbuild": "0.28.2",
+    "file-type": "21.3.2",
+    "picomatch": "^2.3.2",
     "playwright": "1.64.1",
     "sucrase": "^3.35.1",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "which": "^4.0.0"
   }
 }

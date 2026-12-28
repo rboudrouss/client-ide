@@ -40,6 +40,9 @@ ocaml_SHA := ea16bf35292757e69dcfdb7901db9d5487fd96af8f6d6b059b2448e0e825d08c
 lua_URL := https://www.lua.org/ftp/lua-5.4.9.tar.gz
 lua_SHA := 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6
 
+vscode_URL := https://github.com/microsoft/vscode/archive/refs/tags/1.148.0.tar.gz
+vscode_SHA := 6dce37185f4be39d8e217e43f4008212cad38d069e1920d079194c8090f78b45
+
 ocaml-platform_URL := https://github.com/ocamllabs/vscode-ocaml-platform/archive/refs/tags/2.4.0.tar.gz
 ocaml-platform_SHA := 02ee3db782570590c1b13571f234bb84f95130a4b46cc0a61101d862358750ea
 
@@ -355,10 +358,14 @@ VITE := env OUT=$(OUT) SRC=$(SRC) node_modules/.bin/vite
 
 site: $(OUT)/site/index.html
 
-$(OUT)/site/index.html: web/index.html web/vite.config.mjs web/files.mjs $(wildcard web/src/*) pnpm-lock.yaml $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
+GIT_EXTENSION := $(OUT)/extensions/git/package.json
+$(GIT_EXTENSION): $(SRC)/vscode/.fetched deps/vscode/git.mjs
+	node deps/vscode/git.mjs $(SRC)/vscode $(@D)
+
+$(OUT)/site/index.html: web/index.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) pnpm-lock.yaml $(GIT_EXTENSION) $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
 	$(NICE) $(VITE) build -c web/vite.config.mjs
 
-dev: image $(SRC)/ocaml-platform/.fetched
+dev: image $(SRC)/ocaml-platform/.fetched $(GIT_EXTENSION)
 	$(VITE) -c web/vite.config.mjs
 
 preview: image site
@@ -376,6 +383,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/gopls.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/git.mjs
 	node tests/network.mjs $(OUT)
 
 bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched

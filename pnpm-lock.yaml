@@ -71,6 +71,9 @@ importers:
       '@codingame/monaco-vscode-html-language-features-default-extension':
         specifier: 41.0.0
         version: 41.0.0
+      '@codingame/monaco-vscode-ipynb-default-extension':
+        specifier: 41.0.0
+        version: 41.0.0
       '@codingame/monaco-vscode-json-default-extension':
         specifier: 41.0.0
         version: 41.0.0
@@ -101,13 +104,25 @@ importers:
       '@codingame/monaco-vscode-markdown-language-features-default-extension':
         specifier: 41.0.0
         version: 41.0.0
+      '@codingame/monaco-vscode-markdown-math-default-extension':
+        specifier: 41.0.0
+        version: 41.0.0
       '@codingame/monaco-vscode-markers-service-override':
+        specifier: 41.0.0
+        version: 41.0.0
+      '@codingame/monaco-vscode-merge-conflict-default-extension':
+        specifier: 41.0.0
+        version: 41.0.0
+      '@codingame/monaco-vscode-mermaid-markdown-features-default-extension':
         specifier: 41.0.0
         version: 41.0.0
       '@codingame/monaco-vscode-model-service-override':
         specifier: 41.0.0
         version: 41.0.0
       '@codingame/monaco-vscode-multi-diff-editor-service-override':
+        specifier: 41.0.0
+        version: 41.0.0
+      '@codingame/monaco-vscode-notebook-renderers-default-extension':
         specifier: 41.0.0
         version: 41.0.0
       '@codingame/monaco-vscode-notebook-service-override':
@@ -152,6 +167,9 @@ importers:
       '@codingame/monaco-vscode-shellscript-default-extension':
         specifier: 41.0.0
         version: 41.0.0
+      '@codingame/monaco-vscode-simple-browser-default-extension':
+        specifier: 41.0.0
+        version: 41.0.0
       '@codingame/monaco-vscode-snippets-service-override':
         specifier: 41.0.0
         version: 41.0.0
@@ -171,6 +189,9 @@ importers:
         specifier: 41.0.0
         version: 41.0.0
       '@codingame/monaco-vscode-theme-defaults-default-extension':
+        specifier: 41.0.0
+        version: 41.0.0
+      '@codingame/monaco-vscode-theme-modern-icons-default-extension':
         specifier: 41.0.0
         version: 41.0.0
       '@codingame/monaco-vscode-theme-service-override':
@@ -228,12 +249,24 @@ importers:
         specifier: ^12.0.0
         version: 12.0.0
     devDependencies:
+      '@joaomoreno/unique-names-generator':
+        specifier: ^5.2.0
+        version: 5.2.0
       '@jspm/core':
         specifier: 2.1.0
         version: 2.1.0
+      byline:
+        specifier: ^5.0.0
+        version: 5.0.0
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+      file-type:
+        specifier: 21.3.2
+        version: 21.3.2
+      picomatch:
+        specifier: ^2.3.2
+        version: 2.3.2
       playwright:
         specifier: 1.64.1
         version: 1.64.1
@@ -243,8 +276,14 @@ importers:
       vite:
         specifier: ^8.4.6
         version: 8.4.6(esbuild@0.28.2)
+      which:
+        specifier: ^4.0.0
+        version: 4.0.0
 
 packages:
+
+  '@borewit/text-codec@1.0.0':
+    resolution: {integrity: sha512-pUdMADLizaWPvHsfdzbbOSjVwUoc6giqbMJlqXKNfWL9BlZ6ylKVDtHyb+AexhtlweGIsbobALKvhaBqbcq7fA==}
 
   '@codingame/monaco-vscode-accessibility-service-override@41.0.0':
     resolution: {integrity: sha512-eFL8CZ1W71OrVKnF33BAW+cbBbWlpEc1N/JKL3GgHdTpT1WVdK3nTYovdY8wQaQFyCMX9SyaeGvLm+Cey8pOJw==}
@@ -372,6 +411,9 @@ packages:
   '@codingame/monaco-vscode-ini-default-extension@41.0.0':
     resolution: {integrity: sha512-omk15R2WZVva3d3LfgENpDvdNLP183Mq2T8B5fBH411igZicogJHnVChw0h1hzNxkukh1hN/tbHUOyViGSFn0g==}
 
+  '@codingame/monaco-vscode-ipynb-default-extension@41.0.0':
+    resolution: {integrity: sha512-S9tW10+k3L+kypdArWW3p5eF1QT8msTbEJZEqt0KcKMs/wBH43dJmj1UMvZI/GoomHKvhUTxaIsHi4Gb2UKJCw==}
+
   '@codingame/monaco-vscode-java-default-extension@41.0.0':
     resolution: {integrity: sha512-UCv9KGqXW3RYxcarptIk4JDhagsYqSwIrBUncr5bI7QsyvSdyFd0SFyIH2fd19qgkDcNe4jo1XgYNWE0yl0gZA==}
 
@@ -435,11 +477,20 @@ packages:
   '@codingame/monaco-vscode-markers-service-override@41.0.0':
     resolution: {integrity: sha512-Ns+barlP61Q/BA1BRXl/rCG8xE/gi/viIxZXFtWuySZUsGRJmIB2O0HRe03ciD21DxqIkhi19p+fYkjxQxjMvg==}
 
+  '@codingame/monaco-vscode-merge-conflict-default-extension@41.0.0':
+    resolution: {integrity: sha512-D+W35+Ragwya8XJbY+FzL6dLnFmb0ZLiWC8Lw4QmMJwZMalFLHdYP2dhEe9ib7lSOrOPx0puXXsmuchFZgYvbg==}
+
+  '@codingame/monaco-vscode-mermaid-markdown-features-default-extension@41.0.0':
+    resolution: {integrity: sha512-6B/H4fcf+4df1u1N+0Qeuyb3cOf6Fm4b+VAbYDbJx2HlLmKr8vkEkFdRioTKYb05RjxdFPxxtuZ3q9oGYNTq5g==}
+
   '@codingame/monaco-vscode-model-service-override@41.0.0':
     resolution: {integrity: sha512-WlsFdf6wSRF/x/MvM69fhZZGbLl+ObiBCfw+WbmYvmOLFmX3GiLl0zdXYUc/6A7TF7R6O4Nfa4OeKDVO+ue/ug==}
 
   '@codingame/monaco-vscode-multi-diff-editor-service-override@41.0.0':
     resolution: {integrity: sha512-Q6TNmuKt0d7Z87f/aiG1Wapgp+NIf1Sgq5e1VQ4FVVzzmF22NUJCujH0KAGbcgMkFN0QKIY7YaBN/w+JbppQ2A==}
+
+  '@codingame/monaco-vscode-notebook-renderers-default-extension@41.0.0':
+    resolution: {integrity: sha512-vLw5MkQmuNfSUl4P3/NzbSTmPT84r/zPp8LzyBkSzSY3y87lZ2f5HbyBNsurbhBelIkh5iMuUUVQXEwSh2vZ0g==}
 
   '@codingame/monaco-vscode-notebook-service-override@41.0.0':
     resolution: {integrity: sha512-GviXzzKbzJD3gIF7QBHeqXY3KQYTUyPChwpZ2oN5PBDg2TFc+Z/Ku/z26M5pGcb85ePFIsy9sb8pjsW2r9UCpQ==}
@@ -522,6 +573,9 @@ packages:
   '@codingame/monaco-vscode-shellscript-default-extension@41.0.0':
     resolution: {integrity: sha512-zKsUaP9ARWBS1c6GbAngPxQi4Dp/HJQlOFsG/lKKJ24mVbS9FUVHyI9dUKpJIUwWQpawvMxB87a7OQZAhIatHA==}
 
+  '@codingame/monaco-vscode-simple-browser-default-extension@41.0.0':
+    resolution: {integrity: sha512-XODJYbnknmBeu+tP5oPHKJ5D13YMj36cO4QBy6E4dvV2uLCR34i15xgmJ+XidjBQrLVNwpD7OENmxGRaTiAAKQ==}
+
   '@codingame/monaco-vscode-snippets-service-override@41.0.0':
     resolution: {integrity: sha512-en2LOklfW3B1Pp9t9F6xN4QP9yIKWimFk91FGF5q+m/huyQqWoO9uenqRqHBBEgAPrQY0C9Ff6djZ2XbyBJLSw==}
 
@@ -548,6 +602,9 @@ packages:
 
   '@codingame/monaco-vscode-theme-defaults-default-extension@41.0.0':
     resolution: {integrity: sha512-Oxcsps9jy/X+KrbHWQNHkIc1nRdtT1aW79CVSY73zcMVZRPGNrCUTFOYJVy/03bM+g1vjcneBxjdpuUsCxIx0Q==}
+
+  '@codingame/monaco-vscode-theme-modern-icons-default-extension@41.0.0':
+    resolution: {integrity: sha512-eP2imkYe3jVNyIbduDHD70OQ9w5j9MmrP6SpIgnMlIza0Ljxu+gD/9jXX29XHv7XJ0qZ1UwU495JIQ4HF2KPIw==}
 
   '@codingame/monaco-vscode-theme-service-override@41.0.0':
     resolution: {integrity: sha512-7/wz9uVFglIR84fOAT1UYv8lHzO2+YqhOLtij/VtR4wPomcJ34+l+8YGH4Lep8JbeJE3H2fV7Gf+7m4RHDQ9sQ==}
@@ -772,6 +829,10 @@ packages:
   '@isaacs/nonrecursive-glob-match@1.1.13':
     resolution: {integrity: sha512-ap2HdFYRGVOtvlEWco4U6rroKG8eFIjVCZPggbCBzctGQ/b/U6AFpfYiQazEkpo7aHxf6e7rJjjuRttbcgCylQ==}
 
+  '@joaomoreno/unique-names-generator@5.2.0':
+    resolution: {integrity: sha512-JEh3qZ85Z6syFvQlhRGRyTPI1M5VticiiP8Xl8EV0XfyfI4Mwzd6Zw28BBrEgUJCYv/cpKCQClVj3J8Tn0KFiA==}
+    engines: {node: '>=8'}
+
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
 
@@ -895,6 +956,13 @@ packages:
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
+  '@tokenizer/inflate@0.4.1':
+    resolution: {integrity: sha512-2mAv+8pkG6GIZiF1kNg1jAjh27IDxEPKwdGul3snfztFerfPGI1LjDezZp3i7BElXompqEtPmoPx6c2wgtWsOA==}
+    engines: {node: '>=18'}
+
+  '@tokenizer/token@1.0.0':
+    resolution: {integrity: sha512-Tjk9lFJpKHumVDx+AnOG4JZcdIiD2gbuJxDxaaS+5RJc3uM7vlxrH8UxTMehO1wg6JARkcohRqaECQ3vyw39gw==}
+
   '@types/trusted-types@2.0.7':
     resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
 
@@ -1005,6 +1073,10 @@ packages:
   buffer@6.0.3:
     resolution: {integrity: sha512-FTiCpNxtwiZZHEZbcbTIcZjERVICn9yq/pDFkTl95/AxzD1naBctN7YO68riM/gLSDY7sdrMby8hofADYuuqOA==}
 
+  byline@5.0.0:
+    resolution: {integrity: sha512-s6webAy+R4SR8XVuJWt2V2rGvhnrhxN+9S15GNuTK3wKPOXFF6RNc+8ug2XhH+2s4f+uudG4kUVYmYOQWL2g0Q==}
+    engines: {node: '>=0.10.0'}
+
   call-bind-apply-helpers@1.0.2:
     resolution: {integrity: sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ==}
     engines: {node: '>= 0.4'}
@@ -1045,6 +1117,15 @@ packages:
   crypto-browserify@3.12.1:
     resolution: {integrity: sha512-r4ESw/IlusD17lgQi1O20Fa3qNnsckR126TdUuBgAu7GBYSIPvdNyONd3Zrxh0xCwA4+6w/TDArBPsMvhur+KQ==}
     engines: {node: '>= 0.10'}
+
+  debug@4.4.3:
+    resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
+    engines: {node: '>=6.0'}
+    peerDependencies:
+      supports-color: '*'
+    peerDependenciesMeta:
+      supports-color:
+        optional: true
 
   define-data-property@1.1.4:
     resolution: {integrity: sha512-rBMvIzlpA8v6E+SJZoo++HAYqsLrkg7MSfIinMPFhmkorw7X+dOXVJQs+QT69zGkzMyfDnIMN2Wid1+NbL3T+A==}
@@ -1098,6 +1179,10 @@ packages:
     peerDependenciesMeta:
       picomatch:
         optional: true
+
+  file-type@21.3.2:
+    resolution: {integrity: sha512-DLkUvGwep3poOV2wpzbHCOnSKGk1LzyXTv+aHFgN2VFl96wnp8YA9YjO2qPzg5PuL8q/SW9Pdi6WTkYOIh995w==}
+    engines: {node: '>=20'}
 
   for-each@0.3.5:
     resolution: {integrity: sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg==}
@@ -1187,6 +1272,10 @@ packages:
 
   isarray@2.0.5:
     resolution: {integrity: sha512-xHjhDr3cNBK0BzdUJSPXZntQUx/mwMS5Rw4A7lPJ90XGAO6ISP/ePDNuo0vhqOZU+UD5JoodwCAAoZQd3FeAKw==}
+
+  isexe@3.1.5:
+    resolution: {integrity: sha512-6B3tLtFqtQS4ekarvLVMZ+X+VlvQekbe4taUkf/rhVO3d/h0M2rfARm/pXLcPEsjjMsFgrFgSrhQIxcSVrBz8w==}
+    engines: {node: '>=18'}
 
   jschardet@3.1.4:
     resolution: {integrity: sha512-/kmVISmrwVwtyYU40iQUOp3SUPk2dhNCMsZBQX0R1/jZ8maaXJ/oZIzUOiyOqcgtLnETFKYChbJ5iDC/eWmFHg==}
@@ -1303,6 +1392,9 @@ packages:
     resolution: {integrity: sha512-HQaSFmoT5Cy7s1cXEk2XeYHHywac41rzs7TKboATQgUyaXmgEt+V+MEBknUdMkDTSaEdjUm4UPmOCrWUafR9/Q==}
     engines: {node: 20 || >=22}
 
+  ms@2.1.3:
+    resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
+
   mz@2.7.0:
     resolution: {integrity: sha512-z81GNO7nnYMEhrGh9LeymoE4+Yr0Wn5McHIZMK5cfQCl+NDX08sCZgUc9/6MHni9IWuFLm1Z3HTCXu2z9fN62Q==}
 
@@ -1341,6 +1433,10 @@ packages:
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
+
+  picomatch@2.3.2:
+    resolution: {integrity: sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA==}
+    engines: {node: '>=8.6'}
 
   picomatch@4.0.7:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
@@ -1433,6 +1529,10 @@ packages:
   string_decoder@1.4.0:
     resolution: {integrity: sha512-r8azg21Y67ckRmeG0hHol5CeDXMs4ZFkFT6eXMO39hX7khvJcopBcYTCeWZ0rQXkMoPh8lVdbjmsOMGL8krxRQ==}
 
+  strtok3@10.11.0:
+    resolution: {integrity: sha512-ptaGBJqEqycXA16kl4C/uJMfGQS/zfg0mMOmkBUUS4yFf8R5m98aZNkvStLS1EhF/B2bEHFLnxFuZGPo7PRVZQ==}
+    engines: {node: '>=18'}
+
   sucrase@3.35.1:
     resolution: {integrity: sha512-DhuTmvZWux4H1UOnWMB3sk0sbaCVOoQZjv8u1rDoTV0HTdGem9hkAZtl4JZy8P2z4Bg0nT+YMeOFyVr4zcG5Tw==}
     engines: {node: '>=16 || 14 >=14.17'}
@@ -1453,12 +1553,20 @@ packages:
     resolution: {integrity: sha512-db0E3UJjcFhpDhAF4tLo03oli3pwl3dbnzXOUIlRKrp+ldk/VUxzpWYZENsw2SZiuBjHAk7DfB0VU7NKdpb6sw==}
     engines: {node: '>= 0.4'}
 
+  token-types@6.2.2:
+    resolution: {integrity: sha512-NKp83p861xYP2DLeZ64ZLr2sAge8ihIGMyt6f1Z5StZO52URrNN094/jATTFRWxJ/sIHnV2hhfitEZ83kgHYdA==}
+    engines: {node: '>=14.16'}
+
   ts-interface-checker@0.1.13:
     resolution: {integrity: sha512-Y/arvbn+rrz3JCKl9C4kVNfTfSm2/mEp5FSz5EsZSANGPSlQrpRI5M4PKF+mJnE52jOO90PnPSc3Ur3bTQw0gA==}
 
   typed-array-buffer@1.0.3:
     resolution: {integrity: sha512-nAYYwfY3qnzX30IkA6AQZjVbtK6duGontcQm1WSG1MD94YLqK0515GNApXkoxKOWMusVssAHWLh9SeaoefYFGw==}
     engines: {node: '>= 0.4'}
+
+  uint8array-extras@1.6.0:
+    resolution: {integrity: sha512-8iAasVS4wUx0gPLjH8Xtz2PeDzTSiy8QiLGu2DT3X5GU+egFEQhpnbtkehbAwjvDcxIERmCYcysiODFmE3Ud0Q==}
+    engines: {node: '>=18'}
 
   unkernel@0.3.0-261211-8c60aa6:
     resolution: {integrity: sha512-jT9F0JIsmmdXmi2217tgIWDaE5HtquEUkrlj8mhFLBdKhTqlXebkZUqVgoavG6YUThvKMOQB9dnZreEOrpn+8g==}
@@ -1552,7 +1660,14 @@ packages:
     resolution: {integrity: sha512-wk4Mf4pR5mRP7eYuuTBCIQ9d0ud2Fv2jRLQpfgnRjbOxAFHmjKFValgTpitVKzJJS8ajnYQV2Du1SZ8j6b/EUQ==}
     engines: {node: '>= 0.4'}
 
+  which@4.0.0:
+    resolution: {integrity: sha512-GlaYyEb07DPxYCKhKzplCWBJtvxZcZMrL+4UkrTSJHHPyZU4mYYTv3qaOe77H7EODLSSopAUFAc6W8U4yqvscg==}
+    engines: {node: ^16.13.0 || >=18.0.0}
+    hasBin: true
+
 snapshots:
+
+  '@borewit/text-codec@1.0.0': {}
 
   '@codingame/monaco-vscode-accessibility-service-override@41.0.0':
     dependencies:
@@ -1790,6 +1905,10 @@ snapshots:
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
 
+  '@codingame/monaco-vscode-ipynb-default-extension@41.0.0':
+    dependencies:
+      '@codingame/monaco-vscode-api': 41.0.0
+
   '@codingame/monaco-vscode-java-default-extension@41.0.0':
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
@@ -1880,11 +1999,23 @@ snapshots:
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
 
+  '@codingame/monaco-vscode-merge-conflict-default-extension@41.0.0':
+    dependencies:
+      '@codingame/monaco-vscode-api': 41.0.0
+
+  '@codingame/monaco-vscode-mermaid-markdown-features-default-extension@41.0.0':
+    dependencies:
+      '@codingame/monaco-vscode-api': 41.0.0
+
   '@codingame/monaco-vscode-model-service-override@41.0.0':
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
 
   '@codingame/monaco-vscode-multi-diff-editor-service-override@41.0.0':
+    dependencies:
+      '@codingame/monaco-vscode-api': 41.0.0
+
+  '@codingame/monaco-vscode-notebook-renderers-default-extension@41.0.0':
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
 
@@ -1998,6 +2129,10 @@ snapshots:
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
 
+  '@codingame/monaco-vscode-simple-browser-default-extension@41.0.0':
+    dependencies:
+      '@codingame/monaco-vscode-api': 41.0.0
+
   '@codingame/monaco-vscode-snippets-service-override@41.0.0':
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
@@ -2041,6 +2176,10 @@ snapshots:
       '@codingame/monaco-vscode-files-service-override': 41.0.0
 
   '@codingame/monaco-vscode-theme-defaults-default-extension@41.0.0':
+    dependencies:
+      '@codingame/monaco-vscode-api': 41.0.0
+
+  '@codingame/monaco-vscode-theme-modern-icons-default-extension@41.0.0':
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
 
@@ -2230,6 +2369,8 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.13': {}
 
+  '@joaomoreno/unique-names-generator@5.2.0': {}
+
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -2299,6 +2440,15 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.1.2': {}
+
+  '@tokenizer/inflate@0.4.1':
+    dependencies:
+      debug: 4.4.3
+      token-types: 6.2.2
+    transitivePeerDependencies:
+      - supports-color
+
+  '@tokenizer/token@1.0.0': {}
 
   '@types/trusted-types@2.0.7':
     optional: true
@@ -2427,6 +2577,8 @@ snapshots:
       base64-js: 1.5.1
       ieee754: 1.2.1
 
+  byline@5.0.0: {}
+
   call-bind-apply-helpers@1.0.2:
     dependencies:
       es-errors: 1.3.0
@@ -2492,6 +2644,10 @@ snapshots:
       public-encrypt: 4.0.3
       randombytes: 2.1.0
       randomfill: 1.0.4
+
+  debug@4.4.3:
+    dependencies:
+      ms: 2.1.3
 
   define-data-property@1.1.4:
     dependencies:
@@ -2577,6 +2733,15 @@ snapshots:
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
+
+  file-type@21.3.2:
+    dependencies:
+      '@tokenizer/inflate': 0.4.1
+      strtok3: 10.11.0
+      token-types: 6.2.2
+      uint8array-extras: 1.6.0
+    transitivePeerDependencies:
+      - supports-color
 
   for-each@0.3.5:
     dependencies:
@@ -2680,6 +2845,8 @@ snapshots:
 
   isarray@2.0.5: {}
 
+  isexe@3.1.5: {}
+
   jschardet@3.1.4: {}
 
   katex@0.16.47:
@@ -2763,6 +2930,8 @@ snapshots:
       '@isaacs/nonrecursive-glob-match': 1.1.13
       brace-expansion: 5.1.6
 
+  ms@2.1.3: {}
+
   mz@2.7.0:
     dependencies:
       any-promise: 1.3.0
@@ -2800,6 +2969,8 @@ snapshots:
       to-buffer: 1.2.2
 
   picocolors@1.1.1: {}
+
+  picomatch@2.3.2: {}
 
   picomatch@4.0.7: {}
 
@@ -2924,6 +3095,10 @@ snapshots:
     dependencies:
       safe-buffer: 5.2.1
 
+  strtok3@10.11.0:
+    dependencies:
+      '@tokenizer/token': 1.0.0
+
   sucrase@3.35.1:
     dependencies:
       '@jridgewell/gen-mapping': 0.3.13
@@ -2953,6 +3128,12 @@ snapshots:
       safe-buffer: 5.2.1
       typed-array-buffer: 1.0.3
 
+  token-types@6.2.2:
+    dependencies:
+      '@borewit/text-codec': 1.0.0
+      '@tokenizer/token': 1.0.0
+      ieee754: 1.2.1
+
   ts-interface-checker@0.1.13: {}
 
   typed-array-buffer@1.0.3:
@@ -2960,6 +3141,8 @@ snapshots:
       call-bound: 1.0.4
       es-errors: 1.3.0
       is-typed-array: 1.1.15
+
+  uint8array-extras@1.6.0: {}
 
   unkernel@0.3.0-261211-8c60aa6: {}
 
@@ -3027,3 +3210,7 @@ snapshots:
       get-proto: 1.0.1
       gopd: 1.2.0
       has-tostringtag: 1.0.2
+
+  which@4.0.0:
+    dependencies:
+      isexe: 3.1.5

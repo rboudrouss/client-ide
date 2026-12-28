@@ -1,6 +1,8 @@
 import { createKernel } from 'unkernel/web';
 import { serveWasiPrograms } from 'client-ide-wasi';
 import { PROJECT } from './environment.js';
+import { builtInExtensionFiles } from './extensions/built-in.js';
+import { BUILT_IN_EXTENSIONS } from './extensions/paths.js';
 import { createHttpNetwork } from './network/backend.js';
 import { answerFromBrowser } from './network/fetch.js';
 import { TRUST } from './network/trust.js';
@@ -11,6 +13,7 @@ const DISK_LOCK = 'client-ide-disk';
 const PREPARE = `
   cp /opt/wasm/unkernel/kwwasi /usr/lib/kw/kwwasi
   ln -sf /usr/bin/node /usr/lib/client-ide/node
+  mkdir -p /usr/lib/client-ide/extensions
   ${TRUST}
 `;
 
@@ -22,7 +25,7 @@ const ownDisk = () => new Promise((resolve) => {
 });
 
 export async function startGuest(project) {
-  const [persistent, network] = await Promise.all([ownDisk(), createHttpNetwork(answerFromBrowser, { log: (error) => console.warn(error.message) })]);
+  const [persistent, network, extensions] = await Promise.all([ownDisk(), createHttpNetwork(answerFromBrowser, { log: (error) => console.warn(error.message) }), builtInExtensionFiles()]);
   const vm = await createKernel({
     distro: new URL('/files/image.erofs', location).href,
     disks: [{ ...DISK, mode: persistent ? 'persistent' : 'snapshot' }],
@@ -32,7 +35,7 @@ export async function startGuest(project) {
   serveWasiPrograms(vm.vsock, { log: console.error });
   const { exitCode, stderr } = await vm.exec('sh', ['-c', PREPARE], { user: 'root', input: network.certificate });
   if (exitCode !== 0) throw new Error(stderr);
-  await vm.mount(PROJECT, project);
+  await Promise.all([vm.mount(PROJECT, project), vm.mount(BUILT_IN_EXTENSIONS, extensions, { readOnly: true })]);
   addEventListener('visibilitychange', () => document.hidden && vm.exec('sync').catch(() => {}));
   return Object.assign(vm, { persistent });
 }

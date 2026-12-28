@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { defineConfig } from 'vite';
 import { ISOLATION, serveFile } from './files.mjs';
 import { proxy } from './proxy.mjs';
@@ -24,6 +25,7 @@ const files = {
 
 const serveOut = (middlewares) => {
   middlewares.use('/files', (request, response) => serveFile(OUT, new URL(request.url, 'http://localhost').pathname, request, response));
+  middlewares.use('/extensions', (request, response) => serveFile(BUILT, new URL(request.url, 'http://localhost').pathname, request, response));
   middlewares.use('/proxy', (request, response) => proxy(request, response).catch((error) => response.writeHead(502).end(error.message)));
 };
 
@@ -32,6 +34,27 @@ const serviceWorker = {
   apply: 'build',
   buildStart() {
     this.emitFile({ type: 'chunk', id: join(import.meta.dirname, 'src/service-worker/index.js'), fileName: 'service-worker.js' });
+  },
+};
+
+const BUILT = join(OUT, 'extensions');
+const extensionFiles = (name) => readdirSync(join(BUILT, name), { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile())
+  .map((entry) => relative(join(BUILT, name), join(entry.parentPath, entry.name)));
+
+const MODULE = 'virtual:machine-extensions';
+const machineExtensions = {
+  name: 'machine-extensions',
+  resolveId: (id) => (id === MODULE ? `\0${MODULE}` : undefined),
+  load(id) {
+    if (id !== `\0${MODULE}`) return undefined;
+    const extensions = readdirSync(BUILT).map((name) => ({ name, manifest: JSON.parse(readFileSync(join(BUILT, name, 'package.json'))), files: extensionFiles(name) }));
+    return `export default ${JSON.stringify(extensions)};`;
+  },
+  generateBundle() {
+    for (const name of readdirSync(BUILT)) {
+      for (const file of extensionFiles(name)) this.emitFile({ type: 'asset', fileName: `extensions/${name}/${file}`, source: readFileSync(join(BUILT, name, file)) });
+    }
   },
 };
 
@@ -55,7 +78,7 @@ const machinePlatform = {
 
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [vscodeStyles, files, serviceWorker, machinePlatform],
+  plugins: [vscodeStyles, files, serviceWorker, machineExtensions, machinePlatform],
   resolve: { alias: { 'client-ide-wasi': join(OUT, 'unkernel/web/wasi.mjs'), 'ocaml-platform': join(SRC, 'ocaml-platform') }, dedupe: ['vscode'] },
   worker: { format: 'es' },
   build: { target: 'esnext', outDir: process.env.SITE_OUT ?? join(OUT, 'site'), emptyOutDir: true },
