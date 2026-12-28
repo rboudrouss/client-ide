@@ -393,6 +393,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/git.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/node.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/projects.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/space.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/languages.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
 	node tests/network.mjs $(OUT)
