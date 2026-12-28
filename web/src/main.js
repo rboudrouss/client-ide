@@ -48,7 +48,7 @@ installExtensionsInMachine(guest);
 const nodeHost = new NodeHost(guest, machineFiles);
 serveNodePrograms(guest, machineFiles);
 await initUserConfiguration(JSON.stringify({
-  'workbench.colorTheme': 'Default Dark Modern',
+  'workbench.colorTheme': 'Dark Modern',
   'workbench.iconTheme': 'vs-seti',
   'workbench.startupEditor': 'none',
   'files.autoSave': 'afterDelay',
