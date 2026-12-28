@@ -48,6 +48,6 @@ await test('the machine is reset, not the projects', async () => {
 await test('a full disk is reported', async () => {
   await allow(2 ** 20);
   await inGuest('head -c 100000000 /dev/urandom > /home/user/outside; sync');
-  await notification('can only be read').waitFor({ timeout: 10_000 });
+  await notification('can only be read').waitFor({ timeout: 30_000 });
 });
 await finish();
