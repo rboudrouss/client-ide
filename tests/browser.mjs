@@ -4,7 +4,7 @@ import { preview } from 'vite';
 
 export async function openIde({ screenshots, ignored } = {}) {
   const server = process.env.SITE ? undefined : await preview({ configFile: join(import.meta.dirname, '../web/vite.config.mjs'), preview: { port: 0 } });
-  const url = process.env.SITE ?? server.resolvedUrls.local[0];
+  const url = process.env.SITE ?? server.resolvedUrls.local[0].replace('localhost', 'ide.localhost');
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
   let failures = 0;

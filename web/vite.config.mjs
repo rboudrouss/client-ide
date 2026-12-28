@@ -29,11 +29,11 @@ const serveOut = (middlewares) => {
   middlewares.use('/proxy', (request, response) => proxy(request, response).catch((error) => response.writeHead(502).end(error.message)));
 };
 
-const serviceWorker = {
-  name: 'service-worker',
+const serviceWorkers = {
+  name: 'service-workers',
   apply: 'build',
   buildStart() {
-    this.emitFile({ type: 'chunk', id: join(import.meta.dirname, 'src/service-worker/index.js'), fileName: 'service-worker.js' });
+    for (const name of ['service', 'ports']) this.emitFile({ type: 'chunk', id: join(import.meta.dirname, `src/service-worker/${name}.js`), fileName: `${name}-worker.js` });
   },
 };
 
@@ -82,11 +82,11 @@ const machinePlatform = {
 
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [vscodeStyles, files, serviceWorker, machineFiles, machinePlatform],
+  plugins: [vscodeStyles, files, serviceWorkers, machineFiles, machinePlatform],
   resolve: { alias: { 'client-ide-wasi': join(OUT, 'unkernel/web/wasi.mjs'), 'ocaml-platform': join(SRC, 'ocaml-platform') }, dedupe: ['vscode'] },
   worker: { format: 'es' },
-  build: { target: 'esnext', outDir: process.env.SITE_OUT ?? join(OUT, 'site'), emptyOutDir: true },
+  build: { target: 'esnext', outDir: process.env.SITE_OUT ?? join(OUT, 'site'), emptyOutDir: true, rolldownOptions: { input: ['index.html', 'ports.html'].map((page) => join(import.meta.dirname, page)) } },
   optimizeDeps: { exclude: ['unkernel'] },
   server: { headers: { ...ISOLATION, 'Service-Worker-Allowed': '/' }, fs: { allow: ['..', OUT, SRC] } },
-  preview: { headers: ISOLATION },
+  preview: { headers: { ...ISOLATION, 'Cross-Origin-Resource-Policy': 'cross-origin' } },
 });

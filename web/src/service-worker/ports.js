@@ -1,11 +1,11 @@
 import { addressOf, parseAddress } from '../ports/address.js';
+import './lifecycle.js';
 
 const ANSWER_DELAY = 5000;
-const HEADERS = { 'Cross-Origin-Embedder-Policy': 'credentialless', 'Cross-Origin-Resource-Policy': 'same-origin' };
+const HEADERS = { 'Cross-Origin-Embedder-Policy': 'credentialless', 'Cross-Origin-Resource-Policy': 'cross-origin' };
 
-const parentOf = ({ referrer }) => referrer && new URL(referrer).origin === self.location.origin && parseAddress(new URL(referrer).pathname);
-
-export const concernsPort = (request) => Boolean(parseAddress(new URL(request.url).pathname) ?? parentOf(request));
+const redirect = (location) => new Response(null, { status: 307, headers: { ...HEADERS, location } });
+const parentOf = ({ referrer }) => (referrer && new URL(referrer).origin === self.location.origin ? parseAddress(new URL(referrer).pathname) : undefined);
 
 const ask = (client, request, transfer) => new Promise((resolve, reject) => {
   const { port1, port2 } = new MessageChannel();
@@ -20,15 +20,15 @@ const ask = (client, request, transfer) => new Promise((resolve, reject) => {
   client.postMessage({ request, answer: port2 }, [port2]);
 });
 
-export async function answerFromPort(request) {
+async function answerFromPort(request) {
   const url = new URL(request.url);
   const address = parseAddress(url.pathname);
   if (!address) {
     const { machine, port } = parentOf(request);
-    return Response.redirect(addressOf(machine, port, url.pathname) + url.search, 307);
+    return redirect(addressOf(machine, port, url.pathname) + url.search);
   }
   const { machine, port, path } = address;
-  if (!path) return Response.redirect(`${url.pathname}/${url.search}`, 307);
+  if (!path) return redirect(`${url.pathname}/${url.search}`);
   const body = ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer();
   const asked = { machine, port, path: path + url.search, method: request.method, headers: [...request.headers], body };
   const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -39,3 +39,8 @@ export async function answerFromPort(request) {
     return new Response('This machine is not running any more.', { status: 502, headers: HEADERS });
   }
 }
+
+addEventListener('fetch', (event) => {
+  const { origin, pathname } = new URL(event.request.url);
+  if (origin === self.location.origin && (parseAddress(pathname) ?? parentOf(event.request))) event.respondWith(answerFromPort(event.request));
+});

@@ -39,6 +39,11 @@ await test('its pages, styles, scripts and data are shown', async () => {
   const colour = await found.evaluate((element) => getComputedStyle(element).color);
   if (colour !== 'rgb(1, 2, 3)') throw new Error(colour);
 });
+await test('they cannot reach the IDE', async () => {
+  const { frame } = await preview('h1');
+  const answer = await frame.evaluate(() => { try { return typeof window.top.vm; } catch (error) { return error.name; } });
+  if (answer !== 'SecurityError') throw new Error(answer);
+});
 await test('a form is sent', async () => {
   await (await preview('button')).found.click();
   await preview('body', 'received a=b');

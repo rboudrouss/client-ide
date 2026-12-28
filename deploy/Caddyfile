@@ -6,6 +6,25 @@
 :8080 {
 	import proxied-hosts.caddy
 
+	@ports header_regexp Host ^[^.]+-ports\.
+	handle @ports {
+		header {
+			Cross-Origin-Embedder-Policy credentialless
+			Cross-Origin-Resource-Policy cross-origin
+			X-Content-Type-Options nosniff
+			Cache-Control no-cache
+			-Server
+		}
+		@served path /ports.html /ports-worker.js /assets/*
+		handle @served {
+			root * /srv
+			file_server {
+				precompressed br gzip
+			}
+		}
+		respond "This machine is not running any more." 404
+	}
+
 	handle @proxied {
 		header {
 			>Content-Security-Policy "sandbox; default-src 'none'"

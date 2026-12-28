@@ -11,7 +11,6 @@ import 'vscode/localExtensionHost';
 import './default-extensions.js';
 import { GALLERY, installExtensionsInMachine, restoreExtensions } from './extensions/gallery.js';
 import { NODE_PORT } from './extensions/paths.js';
-import { startServiceWorker } from './extensions/service-worker.js';
 import { HOME } from './environment.js';
 import { startPorts } from './ports/ports.js';
 import { registerProjectCommands } from './projects/commands.js';
@@ -29,12 +28,13 @@ import './extensions/restart.js';
 import './ocaml.js';
 import { watchSpace } from './space.js';
 import { startSearch } from './search.js';
+import { startWorker } from './service-worker/start.js';
 import { services } from './services.js';
 import { GuestTerminals } from './terminal.js';
 
 await followLink();
 document.title = NAME;
-const [project] = await Promise.all([openCurrentProject(), startServiceWorker()]);
+const [project] = await Promise.all([openCurrentProject(), startWorker('service')]);
 const guest = startGuest(project.fs).then(restoreExtensions);
 guest.then((vm) => { window.vm = vm; });
 

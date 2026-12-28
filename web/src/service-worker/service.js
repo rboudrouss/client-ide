@@ -1,6 +1,6 @@
 import { archivePath, EXTENSIONS, EXTENSIONS_CACHE } from '../extensions/paths.js';
 import { ZipArchive } from '../zip.js';
-import { answerFromPort, concernsPort } from './ports.js';
+import './lifecycle.js';
 
 const TYPES = {
   css: 'text/css', gif: 'image/gif', html: 'text/html', jpg: 'image/jpeg', js: 'text/javascript', json: 'application/json', md: 'text/markdown',
@@ -27,11 +27,7 @@ async function serveExtensionFile(pathname) {
   return new Response(content, { headers: { ...HEADERS, 'Content-Type': type } });
 }
 
-addEventListener('install', () => skipWaiting());
-addEventListener('activate', (event) => event.waitUntil(clients.claim()));
 addEventListener('fetch', (event) => {
   const { origin, pathname } = new URL(event.request.url);
-  if (origin !== location.origin) return;
-  if (concernsPort(event.request)) event.respondWith(answerFromPort(event.request));
-  else if (pathname.startsWith(`${EXTENSIONS}/`)) event.respondWith(serveExtensionFile(pathname));
+  if (origin === location.origin && pathname.startsWith(`${EXTENSIONS}/`)) event.respondWith(serveExtensionFile(pathname));
 });
