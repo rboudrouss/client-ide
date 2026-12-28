@@ -1,0 +1,13 @@
+.cover {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #1f1f1f;
+  color: #ccc;
+  font: 13px system-ui, sans-serif;
+}
+.cover header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #333; }
+.cover header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cover button { padding: 5px 16px; border: 0; border-radius: 4px; background: #0078d4; color: white; font: inherit; font-weight: 600; cursor: pointer; }
+.cover a { color: #4daafc; }
+.cover pre { flex: 1; margin: 0; padding: 12px; overflow: auto; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }

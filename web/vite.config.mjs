@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { defineConfig } from 'vite';
 import { ISOLATION, serveFile } from './files.mjs';
+import { createShares } from '../server/shares.mjs';
 import { proxy } from './proxy.mjs';
 
 const { OUT, SRC } = process.env;
@@ -24,6 +25,7 @@ const files = {
 };
 
 const serveOut = (middlewares) => {
+  middlewares.use('/api/shares', createShares(join(OUT, 'shares')));
   middlewares.use('/files', (request, response) => serveFile(OUT, new URL(request.url, 'http://localhost').pathname, request, response));
   for (const directory of DELIVERED) middlewares.use(`/${directory}`, (request, response) => serveFile(join(OUT, directory), new URL(request.url, 'http://localhost').pathname, request, response));
   middlewares.use('/proxy', (request, response) => proxy(request, response).catch((error) => response.writeHead(502).end(error.message)));

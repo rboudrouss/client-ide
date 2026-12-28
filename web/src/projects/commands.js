@@ -2,16 +2,14 @@ import { MenuId } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/
 import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
 import { ENVIRONMENT } from '../environment.js';
+import { openSharePanel } from '../share/panel.js';
 import { listProjects } from '../storage.js';
-import { createZip } from '../zip.js';
+import { download } from './download.js';
 import { addressOf, isValidName, NAME, PROJECT } from './current.js';
-import { linkTo, parseRepository } from './links.js';
+import { parseRepository } from './links.js';
 import { addressOfRepository } from './open.js';
 
 const FILE_MENU_GROUP = '2_open';
-const LARGEST_LINK = 60_000;
-const NOT_SHARED = ['.git', '.venv', '__pycache__', '_build', 'node_modules', 'target'];
-const COMPILED = [[0x7f, 0x45, 0x4c, 0x46], [0x00, 0x61, 0x73, 0x6d], [0x21, 0x3c, 0x61, 0x72]];
 
 const IMPORT = `
   set -e
@@ -27,12 +25,6 @@ const IMPORT = `
   if [ "$(ls -A "$work" | wc -l)" = 1 ] && [ -d "$work/$(ls -A "$work")" ]; then root=$work/$(ls -A "$work"); fi
   cp -R "$root/." .
 `;
-
-function save(blob, name) {
-  const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-}
 
 const pickFile = (accept) => new Promise((resolve) => {
   const input = Object.assign(document.createElement('input'), { type: 'file', accept });
@@ -82,15 +74,9 @@ export function registerProjectCommands(guest) {
     if (exitCode !== 0) throw new Error(`${file.name}: ${stderr}`);
   }, 13);
 
-  command('download', 'Download Project', async () => save(await createZip(await (await guest).projectFiles(['_build'])), `${NAME}.zip`), 14);
+  command('download', 'Download Project', async () => download(await (await guest).projectFiles(['_build'])), 14);
 
-  command('share', 'Copy Link to Share', async () => {
-    const files = (await (await guest).projectFiles(NOT_SHARED)).filter(({ content }) => !COMPILED.some((magic) => magic.every((byte, i) => content[i] === byte)));
-    const link = await linkTo(files);
-    if (link.length > LARGEST_LINK) throw new Error('This project is too large for a link. Push it to a Git repository and share ?open=owner/repository instead.');
-    await navigator.clipboard.writeText(link);
-    vscode.window.showInformationMessage(`A link that contains the ${files.length} files of the project is in the clipboard.`);
-  }, 15);
+  command('share', 'Share...', openSharePanel, 15);
 
   command('delete', 'Delete Project...', async () => {
     const name = await vscode.window.showQuickPick(await listProjects(), { title: 'Delete a project' });

@@ -428,7 +428,7 @@ COOLIFY_APP ?=
 TAG = $(shell git rev-parse --short HEAD)
 
 container: image site
-	docker build --build-context out=$(OUT) --build-context web=web -t $(CONTAINER):$(TAG) deploy
+	docker build --build-context out=$(OUT) --build-context web=web --build-context server=server -t $(CONTAINER):$(TAG) deploy
 
 deploy: container
 	docker push $(CONTAINER):$(TAG)

@@ -37,17 +37,6 @@ await test('the project is downloaded as an archive', async () => {
   const { stdout, stderr } = await page.evaluate((content) => window.vm.exec('sh', ['-c', 'base64 -d > /tmp/out.zip && unzip -t /tmp/out.zip && unzip -q -o /tmp/out.zip -d /tmp/out && cat /tmp/out/sub/b.sh'], { input: content }), archive.toString('base64'));
   if (!stdout.includes('two')) throw new Error(stdout + stderr);
 });
-await test('a link carries the project', async () => {
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
-  await palette('Project: Copy Link to Share');
-  await page.getByText('is in the clipboard').first().waitFor({ timeout: 10_000 });
-  const link = await page.evaluate(() => navigator.clipboard.readText());
-  await page.goto('about:blank');
-  await page.goto(link);
-  await page.waitForURL('**/?project=shared-*');
-  await page.getByRole('button', { name: /^Trust Folder/ }).click({ timeout: 30_000 });
-  await page.getByRole('treeitem', { name: 'a.txt' }).waitFor({ timeout: 30_000 });
-});
 await test('an address opens a GitHub repository', async () => {
   await page.goto(`${origin}/?open=octocat/Hello-World`);
   await page.waitForURL('**/?project=Hello-World');

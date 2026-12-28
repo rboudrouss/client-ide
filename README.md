@@ -21,7 +21,8 @@ The compilers produce the same files as Alpine's.
 - **Extensions** come from [Open VSX](https://open-vsx.org). Those written for the desktop run too: Node's modules are implemented over the guest, where they find their files and start their servers. What only exists for Linux, as `ms-python.python`, `golang.go` or `redhat.java` need, runs in the guest.
 - **Debugging.** F5 on a C, C++, Rust or Zig file compiles it and starts gdb, without any configuration. Python is debugged with `ms-python.python`, and Go with `golang.go`, whose delve is installed at the first use. JavaScript uses `ms-vscode.js-debug`, with Alpine's Node. The other adapters of extensions start in the guest.
 - **Node.** `node` and `npm` run in workers of the browser, on the files of the guest. `CLIENT_IDE_NODE=linux` runs Alpine's instead, which is also what happens for the options and the native packages that need it.
-- **Projects** are kept in IndexedDB. The *File* menu creates, imports, downloads and deletes them. `?project=name` opens one, `?open=owner/repo` or `?open=owner/repo@branch` a repository of GitHub, and *Copy Link to Share* puts the files themselves in the address. A project from a link is opened without trust: its tasks and most extensions wait for an answer.
+- **Projects** are kept in IndexedDB. The *File* menu creates, imports, downloads and deletes them. `?project=name` opens one, `?open=owner/repo` or `?open=owner/repo@branch` a repository of GitHub, A project from a link is opened without trust: its tasks and most extensions wait for an answer.
+- **Sharing.** The *Share* panel makes a link of the project, of chosen files or of the open one, at the current line. The files are in the link itself. For a repository, the link only has its address, its commit and what changed since. It can also ask the visitor to install the same packages and extensions, run a command and show its port. *Shorten* keeps the same content on the server for a chosen time, encrypted with a key that only the link has. The panel also gives a QR code, a badge for a README, and an `<iframe>` that runs in any page of Chromium browsers.
 - **Git** is the extension of VS Code with Alpine's `git`. *Clone* and *Publish to GitHub* sign in with a personal access token, kept in IndexedDB.
 - **Previews.** *Ports: Open Preview...* shows a server of the guest, in the IDE or in a tab. Its pages are on another origin, so they cannot read the IDE or its projects. Cookies, WebSockets, routers and hot reloads (Vite) work there.
 - **Network.** Programs of the guest reach HTTP and HTTPS addresses only. The page sends their requests: directly when the site allows it, else through a proxy that accepts the package registries and Git hosts of `web/proxied-hosts.json`. These requests, with the credentials of a `git push`, then pass through the server of the IDE.
@@ -57,15 +58,16 @@ SITE=https://ide.rboud.com/ node tests/ide.mjs   # drive a deployed IDE in Chrom
 
 An untracked `config.mk` may set the variables at the top of the `Makefile` (`BUILD`, `JOBS`, `EXTRA_PATH`, `COOLIFY_APP`…).
 
-The server sends static files and passes the requests to the proxied hosts on (`deploy/`): everything runs in the browser. It needs two names: previews of `ide.example.com` are served at `ide-ports.example.com`, by the same container. On `localhost`, use `http://ide.localhost:4173`, whose previews are at `ports.ide.localhost`.
+The server sends static files, passes the requests to the proxied hosts on (`deploy/`) and keeps the short links in `/data/shares`, which needs a volume (`server/`): everything else runs in the browser. It needs two names: previews of `ide.example.com` are served at `ide-ports.example.com`, by the same container. On `localhost`, use `http://ide.localhost:4173`, whose previews are at `ports.ide.localhost`.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `web/` | the IDE: the workbench, its terminals, the machine and its files (`machine/`, all in a worker), its network (`network/`), Node (`node/`), the hosts of the extensions (`extensions/`) and the previews (`ports/`) |
+| `web/` | the IDE: the workbench, its terminals, the machine and its files (`machine/`, all in a worker), its network (`network/`), Node (`node/`), the hosts of the extensions (`extensions/`), the previews (`ports/`) and the links (`share/`) |
 | `guest/` | what the guest needs besides its packages: `node.c` and `relay.c` connect its processes to the page |
 | `extensions/` | the extensions written for this IDE |
+| `server/` | the service that keeps the encrypted content of short links |
 | `deploy/` | the container that serves the IDE |
 | `vm/` | starts the guest in Node, and makes the image of the browser's with its packages and programs installed, which the page fetches by parts as they are read |
 | `posix/` | what WASI lacks (processes, file modes, working directory…), on the guest's own system calls: `posix.c` for wasi-sdk, `emscripten.c` for 64-bit programs built with emscripten |

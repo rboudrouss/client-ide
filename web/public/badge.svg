@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="146" height="24" viewBox="0 0 146 24" role="img" aria-label="Open in client-ide">
+  <rect width="146" height="24" rx="5" fill="#1f1f1f"/>
+  <path d="M10 8l4 4-4 4M16 16h5" fill="none" stroke="#4daafc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="29" y="16" fill="#fff" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">Open in client-ide</text>
+</svg>

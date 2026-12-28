@@ -16,8 +16,8 @@ import { ORIGIN } from './ports/connection.js';
 import './ports/attributes.js';
 import { startPorts } from './ports/ports.js';
 import { registerProjectCommands } from './projects/commands.js';
-import { addressOf, NAME, PROJECT } from './projects/current.js';
-import { cloneIfAsked, followLink, isFromElsewhere } from './projects/open.js';
+import { addressOf, IS_EMBEDDED, NAME, PROJECT } from './projects/current.js';
+import { cloneIfAsked, followLink, isFromElsewhere, reportBrokenLink } from './projects/open.js';
 import { GuestFiles } from './files.js';
 import { addLanguageIfAsked, registerLanguageCommands } from './languages/commands.js';
 import { startLanguageServers } from './language-servers.js';
@@ -28,6 +28,9 @@ import './ocaml.js';
 import { announceNewVersion, watchVersion } from './new-version.js';
 import { watchSpace } from './space.js';
 import { startSearch } from './search.js';
+import { arrangeEmbedded } from './share/arrange-embedded.js';
+import { finishOpening } from './share/opened.js';
+import { registerSharePanel } from './share/panel.js';
 import { startWorker } from './service-worker/start.js';
 import { secrets } from './secrets.js';
 import { services } from './services.js';
@@ -61,6 +64,8 @@ const openNodePort = () => {
   guest.then((vm) => vm.serveNode(port2));
   return port1;
 };
+registerSharePanel(guest);
+
 const openWorkspace = async (workspace) => {
   const { path } = workspace?.folderUri ?? {};
   if (path && dirname(path) !== HOME) return false;
@@ -71,7 +76,7 @@ const readme = (await machine.files.readdir(PROJECT)).map(({ name }) => name).fi
 
 await initialize(services(new GuestTerminals(guest)), document.querySelector('#workbench'), {
   workspaceProvider: { trusted: true, workspace: { folderUri: vscode.Uri.file(PROJECT) }, open: openWorkspace },
-  enableWorkspaceTrust: isFromElsewhere(),
+  enableWorkspaceTrust: isFromElsewhere() && !IS_EMBEDDED,
   secretStorageProvider: secrets,
   enabledExtensionProposedApi: [],
   productConfiguration: { nameShort: 'client-ide', nameLong: 'client-ide', extensionsGallery: GALLERY, linkProtectionTrustedDomains: ['https://github.com', 'https://open-vsx.org', ORIGIN] },
@@ -87,7 +92,9 @@ registerProjectCommands(guest);
 startPorts(guest);
 watchSpace(guest, machine, files);
 watchVersion();
+reportBrokenLink();
+if (IS_EMBEDDED) arrangeEmbedded();
 registerLanguageCommands(guest);
 if (!vscode.workspace.isTrusted) await (await getService(ILifecycleService)).when(LifecyclePhase.Eventually);
 vscode.commands.executeCommand('workbench.action.terminal.focus');
-await Promise.all([addLanguageIfAsked(guest, machine), cloneIfAsked(guest, machine)]);
+await Promise.all([addLanguageIfAsked(guest, machine), cloneIfAsked(guest, machine), finishOpening(guest)]);

@@ -1,9 +1,11 @@
 import * as vscode from 'vscode';
 import { ENVIRONMENT } from '../environment.js';
 import { languageNamed } from '../languages/list.js';
-import { listProjects, openProject } from '../storage.js';
+import { readLink } from '../share/link.js';
+import { SHARED, storeOpened } from '../share/opened.js';
+import { listProjects } from '../storage.js';
 import { addressOf, isValidName, NAME, PROJECT } from './current.js';
-import { parseRepository, readLink, SHARED } from './links.js';
+import { parseRepository } from './links.js';
 
 const ORIGINS = 'client-ide.origins';
 const readOrigins = () => JSON.parse(localStorage.getItem(ORIGINS) ?? '{}');
@@ -30,16 +32,16 @@ export const addressOfRepository = async (repository) => {
 
 const projectFor = ({ name }) => name.toLowerCase().replace('#', '-sharp').replace(/[^\w.@+-]+/g, '-');
 
+let brokenLink;
+export const reportBrokenLink = () => brokenLink && vscode.window.showErrorMessage(`The link could not be opened: ${brokenLink}`);
+
 export async function followLink() {
-  const shared = await readLink(window.location.hash);
-  if (shared) {
-    const { fs, isNew, markChanged, flush } = await openProject(shared.name);
-    if (isNew) {
-      for (const { path, mode, content } of shared.files) writeInto(fs, `/${path}`, content, mode);
-      for (const name of fs.list('/')) markChanged(`/${name}`);
-      await flush();
-    }
-    return leaveFor(addressOf(shared.name));
+  try {
+    const shared = await readLink(window.location.hash);
+    if (shared) return leaveFor(addressOf(await storeOpened(shared)));
+  } catch (error) {
+    window.history.replaceState(undefined, '', addressOf(NAME));
+    brokenLink = error.message;
   }
   const parameters = new URLSearchParams(window.location.search);
   const language = !parameters.has('project') && languageNamed(parameters.get('language'));
@@ -47,11 +49,6 @@ export async function followLink() {
   const requested = parameters.get('open');
   const repository = requested && parseRepository(requested);
   return repository && leaveFor(await addressOfRepository(repository));
-}
-
-function writeInto(fs, path, content, mode) {
-  fs.mkdirp(path.slice(0, path.lastIndexOf('/')) || '/');
-  fs.writeFile(path, content, { mode });
 }
 
 function leaveFor(address) {

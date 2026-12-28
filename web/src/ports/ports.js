@@ -13,6 +13,7 @@ const LOCAL_ADDRESS = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])
 const LOCAL_ADDRESS_START = new RegExp(`^${LOCAL_ADDRESS.source}`);
 const STYLE = /\x1b\[[\d;]*m/g;
 const LISTENING = '0A';
+const MOST_ATTEMPTS = 600;
 const LISTENING_PORTS = 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null';
 
 const previewAddress = (port, path) => new URL(addressOf(MACHINE, port, path), ORIGIN).href;
@@ -56,8 +57,8 @@ async function listeningPorts(guest) {
 
 const openPreview = (port, path = '/') => vscode.commands.executeCommand('simpleBrowser.api.open', vscode.Uri.parse(previewAddress(port, path)), { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
 
-const isListening = async (guest, port) => {
-  for (let attempt = 0; attempt < 10; attempt++) {
+const isListening = async (guest, port, attempts = 10) => {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     if ((await listeningPorts(guest)).includes(port)) return true;
     await new Promise((resolve) => { setTimeout(resolve, 500); });
   }
@@ -76,6 +77,13 @@ async function announce(guest, port) {
   const chosen = await vscode.window.showInformationMessage(`A program is listening on port ${port}.`, 'Open Preview', 'Open in New Tab');
   if (chosen === 'Open Preview') openPreview(port);
   if (chosen === 'Open in New Tab') window.open(previewAddress(port, '/'));
+}
+
+export async function openPort(guest, port) {
+  announced.add(port);
+  if (!await isListening(guest, port, MOST_ATTEMPTS)) return;
+  await connect(guest);
+  await openPreview(port);
 }
 
 export function announcePorts(guest, output) {

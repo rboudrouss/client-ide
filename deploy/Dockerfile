@@ -4,9 +4,12 @@ COPY --from=web proxied-hosts.json /proxied-hosts.json
 COPY --from=out site /site
 RUN node /build.mjs /site /proxied-hosts.json /proxied-hosts.caddy
 
-FROM caddy:2-alpine
+FROM node:26-alpine
+COPY --from=caddy:2-alpine /usr/bin/caddy /usr/bin/caddy
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY --from=site /proxied-hosts.caddy /etc/caddy/proxied-hosts.caddy
 RUN caddy validate --config /etc/caddy/Caddyfile
+COPY --from=server . /server
 COPY --from=out image.erofs /srv/files/image.erofs
 COPY --from=site /site /srv
+CMD ["node", "/server/server.mjs", "/data/shares", "caddy", "run", "--config", "/etc/caddy/Caddyfile"]

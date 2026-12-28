@@ -1,0 +1,61 @@
+.share {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 16px 24px;
+  font-size: 13px;
+  line-height: 1.5;
+  user-select: text;
+}
+.share h3 {
+  margin: 18px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-foreground));
+}
+.share p { margin: 6px 0; }
+.share .detail, .share .note { color: var(--vscode-descriptionForeground); }
+.share .note { font-size: 12px; }
+.share .warning { color: var(--vscode-editorWarning-foreground); }
+.share .error { color: var(--vscode-errorForeground); }
+.share label { display: flex; gap: 6px; align-items: center; padding: 2px 0; cursor: pointer; }
+.share label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share input[type=checkbox] { flex: none; margin: 0; accent-color: var(--vscode-button-background); }
+.share input:not([type=checkbox]), .share select, .share textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 4px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font: inherit;
+}
+.share textarea { resize: vertical; font-family: var(--monaco-monospace-font); font-size: 12px; word-break: break-all; }
+.share button {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  font: inherit;
+  cursor: pointer;
+}
+.share button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.share button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.share button.primary:hover { background: var(--vscode-button-hoverBackground); }
+.share button:disabled { opacity: .5; cursor: default; }
+.share button.link { padding: 0; background: none; color: var(--vscode-textLink-foreground); }
+.share :is(button, input, select, textarea, summary):focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.share .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.share .row select { width: auto; }
+.share .tabs { display: flex; margin: 8px 0; border-radius: 4px; background: var(--vscode-input-background); }
+.share .tabs button { flex: 1; padding: 4px 2px; background: none; color: var(--vscode-foreground); }
+.share .tabs button[aria-selected=true] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.share summary { padding: 2px 0; cursor: pointer; }
+.share summary label { display: inline-flex; vertical-align: middle; max-width: calc(100% - 20px); }
+.share .items { max-height: 240px; margin: 0 0 6px 18px; overflow: auto; }
+.share .created { display: flex; gap: 8px; align-items: baseline; }
+.share .created span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share .qr { width: 100%; max-width: 220px; margin: 8px 0; padding: 8px; box-sizing: border-box; border-radius: 4px; background: white; }
+.share .qr svg { display: block; width: 100%; height: auto; }
