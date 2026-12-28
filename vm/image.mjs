@@ -3,7 +3,7 @@ import { nodeFs } from 'unkernel';
 import { startVm } from './vm.mjs';
 
 const [out, guest, tar] = process.argv.slice(2);
-const PACKAGES = ['bash', 'clang22', 'lld22', 'curl', 'dune', 'font-dejavu', 'g++', 'gcompat', 'git', 'libdecor', 'libxcursor', 'libxi', 'libxinerama', 'libxkbcommon', 'libxrandr', 'libxrender', 'make', 'mesa-dri-gallium', 'mesa-egl', 'mesa-gl', 'mesa-gles', 'musl-dev', 'nodejs', 'npm', 'ocaml', 'py3-pip', 'python3', 'python3-pyc', 'wayland-libs-cursor', 'wayland-libs-egl', 'xkeyboard-config', 'xwayland', 'xwayland-satellite'];
+const PACKAGES = ['bash', 'clang22', 'lld22', 'curl', 'dune', 'font-dejavu', 'g++', 'gcompat', 'git', 'libdecor', 'libxcursor', 'libxi', 'libxinerama', 'libxkbcommon', 'libxrandr', 'libxrender', 'make', 'mesa-dri-gallium', 'mesa-egl', 'mesa-gl', 'mesa-gles', 'musl-dev', 'nil', 'nix', 'nodejs', 'npm', 'ocaml', 'py3-pip', 'python3', 'python3-pyc', 'wayland-libs-cursor', 'wayland-libs-egl', 'xkeyboard-config', 'xwayland', 'xwayland-satellite'];
 const NEVER_TRIMMED = '2100-01-01';
 const EXCLUDED = ['dev', 'mnt', 'proc', 'run', 'sys', 'tmp', 'var/cache/apk'];
 
@@ -34,6 +34,11 @@ await check(`
   install -D /opt/wasm/guest/wlandr /tmp/root/usr/lib/client-ide/wlandr
   install -D /opt/wasm/guest/libgallium.so /tmp/root/usr/lib/client-ide/mesa/$(basename /usr/lib/libgallium-*.so)
   install -D -m 755 /mnt/guest/apk /tmp/root/usr/local/bin/apk
+  install -D -m 755 /mnt/guest/nix /tmp/root/usr/local/bin/nix
+  for name in nix-build nix-env nix-instantiate nix-shell; do ln -s nix /tmp/root/usr/local/bin/$name; done
+  install -D -m 644 /mnt/guest/nix.conf /tmp/root/etc/nix/nix.conf
+  rm -f /tmp/root/etc/profile.d/nix-*.sh
+  install -d -o user -g user /tmp/root/nix /tmp/root/nix/store /tmp/root/nix/var /tmp/root/nix/var/nix
   install -D -m 644 /mnt/guest/profile.sh /tmp/root/etc/profile.d/zz-client-ide.sh
   cp /etc/apk/world /tmp/root/usr/lib/client-ide/world
   date -u +%Y%m%d%H%M%S > /tmp/root/usr/lib/kw-image

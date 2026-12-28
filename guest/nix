@@ -1,0 +1,80 @@
+#!/bin/sh
+program=/usr/bin/$(basename "$0")
+host=http://nix.client-ide.internal
+export NIX_CACHE_HOME="${NIX_CACHE_HOME:-$HOME/.local/state/nix/cache}"
+
+directory=$PWD
+for argument; do
+  path=${argument#path:}
+  path=${path%%[#?]*}
+  [ -n "$path" ] && [ -f "$path/flake.nix" ] && directory=$(cd "$path" && pwd)
+done
+while [ ! -f "$directory/flake.nix" ] && [ "$directory" != / ]; do directory=$(dirname "$directory"); done
+
+interrupted=
+trap 'interrupted=yes' INT
+finished() {
+  while :; do
+    wait "$1"
+    code=$?
+    kill -0 "$1" 2> /dev/null || return $code
+  done
+}
+
+channel=$(mktemp -u)
+tell_and_stop() {
+  while read -r word rest; do
+    case $word in
+      stop) kill -9 "$1" ;;
+      again | alone | only) echo "$word $rest" > "$channel.verdict" ;;
+      *) echo "$word $rest" >&2 ;;
+    esac
+  done
+}
+clean() {
+  rm -f "$channel" "$channel.verdict"
+}
+
+watched=yes
+while :; do
+  ready=
+  if [ -n "$watched" ]; then
+    read -r token < /proc/sys/kernel/random/uuid
+    mkfifo "$channel"
+    updating=
+    [ "$1 $2" = 'flake update' ] && updating=$(shift 2 && echo "all $*")
+    curl -sfNG --data-urlencode "directory=$directory" --data-urlencode "updating=$updating" "$host/$token" > "$channel" 2> /dev/null &
+    asking=$!
+    exec 3< "$channel"
+    read -r ready <&3
+  fi
+  if [ -z "$ready" ]; then
+    clean
+    trap - INT
+    exec "$program" "$@"
+  fi
+  "$program" --option user-agent-suffix "client-ide-$token" "$@" <&0 3<&- &
+  nix=$!
+  tell_and_stop $nix <&3 &
+  telling=$!
+  exec 3<&-
+  finished $nix 2> /dev/null
+  code=$?
+  if [ $code != 137 ]; then
+    kill $asking $telling 2> /dev/null
+    clean
+    exit $code
+  fi
+  finished $telling
+  read -r verdict names < "$channel.verdict"
+  clean
+  [ -n "$interrupted" ] && exit 130
+  case $verdict in
+    again) ;;
+    only)
+      [ -n "$names" ] || exit 0
+      set -- flake update $names
+      ;;
+    *) watched= ;;
+  esac
+done

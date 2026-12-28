@@ -80,6 +80,7 @@
     "@codingame/monaco-vscode-workbench-service-override": "41.0.0",
     "@codingame/monaco-vscode-working-copy-service-override": "41.0.0",
     "@codingame/monaco-vscode-workspace-trust-service-override": "41.0.0",
+    "@noble/hashes": "2.5.1",
     "browser-basedpyright": "1.40.3",
     "es-module-lexer": "3.0.6",
     "monaco-editor": "npm:@codingame/monaco-vscode-editor-api@41.0.0",

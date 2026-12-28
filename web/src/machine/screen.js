@@ -1,3 +1,4 @@
+import { OPENGL_DRIVER } from '../environment.js';
 import startRelay from './screen.sh?raw';
 
 const FIRST_PORT = 1100;
@@ -13,6 +14,7 @@ export const prepareScreens = ({ hasGpu }) => `
   install -d -m 755 /run/user
   install -d -m 700 -o user -g user ${DIRECTORY}
   install -d -m 1777 /tmp/.X11-unix
+  ln -sfn ${OPENGL_DRIVER} /run/opengl-driver
   ${hasGpu ? `echo ${GPU_LIBRARIES}:/lib:/usr/local/lib:/usr/lib > ${LIBRARY_PATHS}` : `rm -f ${LIBRARY_PATHS}`}
 `;
 

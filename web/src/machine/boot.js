@@ -1,8 +1,9 @@
 import { clearMovedDataDisk, createKernel, dataDiskInfo, migrateDataDisk, resetDataDisk } from 'unkernel/web';
 import { laneSetup, serveWasiPrograms } from 'client-ide-wasi';
 import { createHttpNetwork } from '../network/backend.js';
-import { answerFromBrowser } from '../network/fetch.js';
 import { TRUST } from '../network/trust.js';
+import { Nix } from './nix/nix.js';
+import { forgetSources } from './nix/sources.js';
 import { DELIVERED, mountDelivered } from './delivered.js';
 import { compile } from './programs.js';
 import { prepareScreens } from './screen.js';
@@ -45,8 +46,11 @@ async function chooseBackend(isReset, announce) {
 }
 
 export async function bootMachine({ isReset, announce, sound }) {
+  if (isReset) await forgetSources();
+  const machine = Promise.withResolvers();
+  const nix = new Nix(machine.promise);
   const runner = download(runnerAddress);
-  const [backend, network] = await Promise.all([chooseBackend(isReset, announce), createHttpNetwork(answerFromBrowser, { log: (error) => console.warn(error.message) })]);
+  const [backend, network] = await Promise.all([chooseBackend(isReset, announce), createHttpNetwork(nix.answer, { log: (error) => console.warn(error.message) })]);
   const vm = await createKernel({
     onDiskError: () => announce('diskFailed'),
     distro: new URL('/files/image.erofs', self.location.origin).href,
@@ -65,5 +69,6 @@ export async function bootMachine({ isReset, announce, sound }) {
   const { exitCode, stderr } = await vm.exec('sh', ['-c', prepare(vm), 'prepare', '/run/kw-lower/kw/distro', '/data/client-ide', '/data/distros/alpine/history', String(program.length)], { user: 'root', input: await input.bytes() });
   if (exitCode !== 0) throw new Error(stderr);
   await mountDelivered(vm, () => announce('otherVersion'));
+  machine.resolve(vm);
   return vm;
 }
