@@ -9,7 +9,7 @@ export const GUEST_SERVERS = [
     languages: ['c', 'cpp'],
   },
   { name: 'gopls', command: '/opt/wasm/bin/gopls', languages: ['go', 'go.mod'] },
-  { name: 'nil', command: '/usr/bin/nil', languages: ['nix'] },
+  { name: 'nil', command: '/usr/local/bin/nil', languages: ['nix'] },
   {
     name: 'ocamllsp',
     command: '/opt/wasm/bin/ocamllsp',

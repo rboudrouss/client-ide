@@ -37,7 +37,7 @@ Emulated programs that compute a lot are slow: the server of `redhat.java` takes
 
 ## Usage
 
-Needs Node 26+, pnpm, cmake, ninja and rsync, and for the OCaml tools [emsdk](https://github.com/emscripten-core/emsdk) in `~/tools/emsdk` and an opam switch:
+Needs Node 26+, pnpm, cmake, ninja, rsync and rustup, and for the OCaml tools [emsdk](https://github.com/emscripten-core/emsdk) in `~/tools/emsdk` and an opam switch:
 
 ```sh
 opam switch create client-ide --no-switch ocaml-base-compiler.4.14.4
@@ -174,7 +174,7 @@ The image comes with the standard library compiled, and with gopls's analysis of
 
 ## Download size
 
-The guest's image is an erofs file system compressed with zstd, which the guest's kernel reads by itself: 300 MB instead of 1100. `vm/pack.mjs` starts it once uncompressed, records the files that each language reads, and puts them side by side, so that the page fetches few and large parts. The native programs are not in it: the page downloads the module of each one, compressed with brotli, when it first runs. The browser keeps everything.
+The guest's image is an erofs file system compressed with zstd, which the guest's kernel reads by itself: 340 MB instead of 1200. `vm/pack.mjs` starts it once uncompressed, records the files that each language reads, and puts them side by side, so that the page fetches few and large parts. The native programs are not in it: the page downloads the module of each one, compressed with brotli, when it first runs. The browser keeps everything.
 
 `make bench-download`, from this machine to itself (Chromium 156, 2026-12-28):
 

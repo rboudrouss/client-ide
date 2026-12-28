@@ -88,6 +88,11 @@ sqlite_SHA := 1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
 mesa_URL := https://archive.mesa3d.org/mesa-26.1.6.tar.xz
 mesa_SHA := 5296b88a0f1e012e2cb9ada150a2bbadf728ca81e5a4fb2ab43c83a4d2158606
 
+rust_VERSION := 1.98.1
+
+nil_URL := https://github.com/oxalica/nil/archive/refs/tags/2025-06-13.tar.gz
+nil_SHA := 8c4123717827d6e386925a40bacfeb9ee9bc619c6a09edf92c20582ad2d09663
+
 nix-ide_URL := https://open-vsx.org/api/jnoortheen/nix-ide/0.5.13/file/jnoortheen.nix-ide-0.5.13.vsix
 nix-ide_SHA := e49a78b25c0815499bbac4d994ec3cb435cb1339e45574bb6f3671991a22b58d
 
@@ -436,6 +441,21 @@ $(OUT)/guest/libgallium.so: vm/mesa.mjs $(SRC)/mesa/.fetched $(OUT)/bin/llvm $(O
 	mkdir -p $(BUILD)/mesa $(@D)
 	$(NICE) node vm/mesa.mjs $(OUT) $(SRC)/mesa $(BUILD)/mesa $@
 
+$(BUILD)/nil/bin/nix: vm/nix-answers.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
+	mkdir -p $(@D)
+	$(NICE) node vm/nix-answers.mjs $(OUT) $@
+
+$(OUT)/guest/nil: export RUSTUP_HOME := $(BUILD)/rust/rustup
+$(OUT)/guest/nil: export CARGO_HOME := $(BUILD)/rust/cargo
+$(OUT)/guest/nil: export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER := rust-lld
+$(OUT)/guest/nil: export CARGO_PROFILE_RELEASE_STRIP := true
+$(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
+	mkdir -p $(@D)
+	rustup toolchain install $(rust_VERSION) --profile minimal --target aarch64-unknown-linux-musl --no-self-update
+	cd $(SRC)/nil
+	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
+	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
+
 $(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm
 	$(NICE) node vm/stubs.mjs $(OUT)
 
@@ -443,7 +463,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
