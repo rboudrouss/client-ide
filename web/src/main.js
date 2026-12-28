@@ -71,6 +71,7 @@ await initialize(services(new GuestTerminals(guest)), document.querySelector('#w
   workspaceProvider: { trusted: true, workspace: { folderUri: vscode.Uri.file(PROJECT) }, open: openWorkspace },
   enableWorkspaceTrust: isFromElsewhere(),
   secretStorageProvider: secrets,
+  enabledExtensionProposedApi: [],
   productConfiguration: { nameShort: 'client-ide', nameLong: 'client-ide', extensionsGallery: GALLERY, linkProtectionTrustedDomains: ['https://github.com', 'https://open-vsx.org', ORIGIN] },
   get messagePorts() { return new Map([[NODE_PORT, nodeHost.openPort()]]); },
   defaultLayout: { editors: readme ? [{ uri: vscode.Uri.file(`${PROJECT}/${readme}`), viewColumn: 1 }] : [], force: false },
