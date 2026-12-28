@@ -1,10 +1,11 @@
 import { clearMovedDataDisk, createKernel, dataDiskInfo, migrateDataDisk, resetDataDisk } from 'unkernel/web';
-import { serveWasiPrograms } from 'client-ide-wasi';
+import { laneSetup, serveWasiPrograms } from 'client-ide-wasi';
 import { createHttpNetwork } from '../network/backend.js';
 import { answerFromBrowser } from '../network/fetch.js';
 import { TRUST } from '../network/trust.js';
 import { DELIVERED, mountDelivered } from './delivered.js';
 import { compile } from './programs.js';
+import runnerAddress from 'client-ide-guest/kwwasi?url';
 import updatePackages from './update-packages.sh?raw';
 
 const DISK_NAME = 'client-ide';
@@ -14,12 +15,17 @@ const MOST_MODULES = 64;
 
 const PREPARE = `
   (${updatePackages})
-  cp /opt/wasm/unkernel/kwwasi /usr/lib/kw/kwwasi
+  dd of=/usr/lib/kw/kwwasi.new bs=$4 count=1 iflag=fullblock status=none
+  chmod 755 /usr/lib/kw/kwwasi.new
+  mv /usr/lib/kw/kwwasi.new /usr/lib/kw/kwwasi
   ln -sf /usr/bin/node /usr/lib/client-ide/node
   ln -sf ${DELIVERED}/programs/node /opt/wasm/bin/node
   mkdir -p ${DELIVERED}
+  ${laneSetup}
   ${TRUST}
 `;
+
+const download = async (address) => (await fetch(address)).bytes();
 
 async function chooseBackend(isReset, announce) {
   const [inFiles, inDatabase] = ['opfs', 'idb'].map((backend) => ({ name: DISK_NAME, backend }));
@@ -37,17 +43,21 @@ async function chooseBackend(isReset, announce) {
 }
 
 export async function bootMachine({ isReset, announce }) {
+  const runner = download(runnerAddress);
   const [backend, network] = await Promise.all([chooseBackend(isReset, announce), createHttpNetwork(answerFromBrowser, { log: (error) => console.warn(error.message) })]);
   const vm = await createKernel({
     onDiskError: () => announce('diskFailed'),
     distro: new URL('/files/image.erofs', self.location.origin).href,
     disks: [{ kind: 'data', template: 'bundled', name: DISK_NAME, size: DISK_SIZE, mode: 'persistent', backend }],
     net: network.backend,
+    shm: true,
     memoryMiB: 2048,
     cpus: Math.max(1, Math.min(MOST_CPUS, navigator.hardwareConcurrency >> 1)),
   });
-  serveWasiPrograms(vm.vsock, { log: console.error, compile, moduleCache: { count: MOST_MODULES } });
-  const { exitCode, stderr } = await vm.exec('sh', ['-c', PREPARE, 'prepare', '/run/kw-lower/kw/distro', '/data/client-ide', '/data/distros/alpine/history'], { user: 'root', input: network.certificate });
+  serveWasiPrograms(vm.vsock, { log: console.error, compile, shm: vm.shm, moduleCache: { count: MOST_MODULES } });
+  const program = await runner;
+  const input = new Blob([program, network.certificate]);
+  const { exitCode, stderr } = await vm.exec('sh', ['-c', PREPARE, 'prepare', '/run/kw-lower/kw/distro', '/data/client-ide', '/data/distros/alpine/history', String(program.length)], { user: 'root', input: await input.bytes() });
   if (exitCode !== 0) throw new Error(stderr);
   await mountDelivered(vm, () => announce('otherVersion'));
   return vm;

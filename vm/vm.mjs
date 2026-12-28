@@ -12,15 +12,17 @@ const ENVIRONMENT = { PATH, DUNE_JOBS: String(availableParallelism()), GOFLAGS: 
 
 export async function startVm({ out, apkCache = join(out, '../apk-cache'), mounts = {}, packages = [], certificate, ...options }) {
   mkdirSync(apkCache, { recursive: true });
-  const { serveWasiPrograms } = await import(pathToFileURL(join(out, 'unkernel/node/wasi.mjs')));
+  const { laneSetup, serveWasiPrograms } = await import(pathToFileURL(join(out, 'unkernel/node/wasi.mjs')));
   const vm = await createKernel({
     distro: await fetchDistro('alpine'),
     net: policyBackend(directBackend(), ({ transport, name, port }) =>
       transport === 'udp' ? port === 53 : ALLOWED_HOSTS.has(name)),
     memoryMiB: 2048,
+    cpus: 2,
+    shm: true,
     ...options,
   });
-  const wasi = serveWasiPrograms(vm.vsock, { log: console.error });
+  const wasi = serveWasiPrograms(vm.vsock, { log: console.error, shm: vm.shm });
   await vm.mount('/mnt/apk-cache', nodeFs(apkCache));
   await vm.mount(TOOLS, nodeFs(out), { readOnly: true });
   for (const [path, dir] of Object.entries(mounts)) await vm.mount(path, nodeFs(dir), { readOnly: true });
@@ -36,7 +38,7 @@ export async function startVm({ out, apkCache = join(out, '../apk-cache'), mount
     return result;
   };
   await check(`sed -n 's|/main$|/community|p' /etc/apk/repositories > /tmp/community && cat /tmp/community >> /etc/apk/repositories`, { user: 'root' });
-  await check(`rm /usr/lib/kw/kwwasi && cp ${TOOLS}/unkernel/kwwasi /usr/lib/kw/kwwasi && echo 'export PATH=${PATH}' > /etc/profile.d/wasm.sh`, { user: 'root' });
+  await check(`${laneSetup} && rm /usr/lib/kw/kwwasi && cp ${TOOLS}/unkernel/kwwasi /usr/lib/kw/kwwasi && echo 'export PATH=${PATH}' > /etc/profile.d/wasm.sh`, { user: 'root' });
   if (certificate) await check(TRUST, { user: 'root', input: certificate });
   if (packages.length) await check(`sudo apk add --cache-dir /mnt/apk-cache ${packages.join(' ')}`);
   return { vm, wasi, run, check };

@@ -1,0 +1,589 @@
+--- a/guest/src/kwwasi.c
++++ b/guest/src/kwwasi.c
+@@ -269,6 +269,7 @@
+ #include <netinet/in.h>
+ #include <poll.h>
+ #include <pthread.h>
++#include <sched.h>
+ #include <semaphore.h>
+ #include <signal.h>
+ #include <spawn.h>
+@@ -282,6 +283,7 @@
+ #include <sys/eventfd.h>
+ #include <sys/file.h>
+ #include <sys/ioctl.h>
++#include <sys/mman.h>
+ #include <sys/socket.h>
+ #include <sys/stat.h>
+ #include <sys/statfs.h>
+@@ -317,6 +319,7 @@
+ 
+ enum {
+ 	OP_START = 1,
++	OP_LANE = 10, /* host to guest, u32 index: LANE_NAME, requests and replies in shared memory (struct lane) */
+ 	OP_REPLY = 2,
+ 	OP_EXIT = 3,
+ 	OP_MODULE = 4,
+@@ -505,6 +508,81 @@
+ 	exit(126);
+ }
+ 
++/*
++ * Requests and replies without the connection: a file of /dev/shm that the
++ * host sees in place. A thread that has answered LISTENs for LANE_SPIN_NS;
++ * the program turns that into REQUESTED, or, finding it ASLEEP, sends its
++ * request over the connection (LANE_REPLY). A program tired of polling `rep`
++ * sets `want` and gets the reply over the connection as well.
++ */
++#define LANE_NAME "/dev/shm/kwwasi-lane-%u"
++#define LANE_SIZE (128 << 10)
++#define LANE_SPIN_NS 300000
++#define LANE_POLLS 200
++enum { LANE_ASLEEP, LANE_LISTENING, LANE_REQUESTED };
++#define LANE_BY_FRAME UINT32_MAX
++/* In the op of a request that came over the connection: answer it in the lane. */
++#define LANE_REPLY (1u << 31)
++
++struct lane {
++	_Atomic uint32_t state, rep, want, len, seq;
++	uint32_t reserved[11];
++	uint8_t data[LANE_SIZE - 64];
++};
++_Static_assert(sizeof(struct lane) == LANE_SIZE, "layout");
++
++static __thread struct lane *lane;
++static _Atomic int sig_rang;
++
++static void lane_open(uint32_t index)
++{
++	char name[64];
++	void *p;
++	int fd;
++
++	snprintf(name, sizeof(name), LANE_NAME, index);
++	fd = open(name, O_RDWR | O_CLOEXEC);
++	if (fd < 0)
++		return;
++	p = mmap(NULL, LANE_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++	close(fd);
++	if (p != MAP_FAILED)
++		lane = p;
++}
++
++static void lane_listen(void)
++{
++	if (lane)
++		lane->state = sig_rang ? LANE_ASLEEP : LANE_LISTENING;
++}
++
++/* The request the program puts in the lane within LANE_SPIN_NS; NULL: it will come over the connection. */
++static uint8_t *lane_request(uint32_t h[2])
++{
++	uint32_t listening = LANE_LISTENING;
++	int64_t end = 0;
++
++	if (!lane || lane->state == LANE_ASLEEP)
++		return NULL;
++	while (lane->state != LANE_REQUESTED) {
++		struct timespec ts;
++		int64_t now;
++
++		for (int i = 0; i < LANE_POLLS && lane->state != LANE_REQUESTED; i++)
++			__asm__ volatile("yield");
++		clock_gettime(CLOCK_MONOTONIC, &ts);
++		sched_yield();
++		now = ts.tv_sec * 1000000000ll + ts.tv_nsec;
++		if (!end)
++			end = now + LANE_SPIN_NS;
++		else if (now >= end && atomic_compare_exchange_strong(&lane->state, &listening, LANE_ASLEEP))
++			return NULL;
++		listening = LANE_LISTENING;
++	}
++	memcpy(h, lane->data, HDR);
++	return lane->data + HDR;
++}
++
+ /* Has the host sent more than the frames taken so far? */
+ static int rx_pending(void)
+ {
+@@ -619,6 +697,7 @@
+ 		if (sig_fd >= 0)
+ 			(void)!write(sig_fd, &one, sizeof(one));
+ 	}
++	sig_rang = 1;
+ 	(void)!write(sig_ev, &one, sizeof(one));
+ 	errno = e;
+ }
+@@ -646,6 +725,7 @@
+ {
+ 	uint64_t n;
+ 
++	sig_rang = 0;
+ 	(void)!read(sig_ev, &n, sizeof(n));
+ 	if (sig_pending)
+ 		send_all((uint32_t[2]){ EV_SIGNAL, 0 }, HDR);
+@@ -856,6 +936,21 @@
+ 	send_all(b->p, b->len);
+ }
+ 
++/* The reply begun in b, to a request that came in the lane. */
++static void lane_reply(struct buf *b)
++{
++	size_t n = b->len - HDR;
++	int fits = n <= sizeof(lane->data);
++
++	if (fits)
++		memcpy(lane->data, b->p + HDR, n);
++	lane->len = fits ? n : LANE_BY_FRAME;
++	lane_listen();
++	lane->rep = lane->seq;
++	if (atomic_exchange(&lane->want, 0) || !fits)
++		send_frame(OP_REPLY, b);
++}
++
+ /* A request's payload, read front to back. */
+ struct req {
+ 	const uint8_t *p, *end;
+@@ -2733,10 +2828,17 @@
+ 
+ 	for (;;) {
+ 		uint32_t h[2];
+-		uint8_t *payload = recv_frame(h);
++		uint8_t *payload = lane_request(h);
++		int in_lane = payload != NULL;
+ 		struct req r;
+ 		int e;
+ 
++		if (!in_lane) {
++			payload = recv_frame(h);
++			in_lane = lane && (h[0] & LANE_REPLY);
++			h[0] &= ~LANE_REPLY;
++		}
++
+ 		if (h[0] == OP_EXIT)
+ 			host_exit(payload, h[1]);
+ 		if (h[0] == OP_MODULE && !thread_conn) {
+@@ -2747,6 +2849,11 @@
+ 			linux_enter();
+ 			continue;
+ 		}
++		if (h[0] == OP_LANE) {
++			if (h[1] >= 4)
++				lane_open(*(uint32_t *)payload);
++			continue;
++		}
+ 		r = (struct req){ payload, payload + h[1], 0 };
+ 		bframe(&out);
+ 		bu32(&out, 0);
+@@ -2754,8 +2861,12 @@
+ 		if (e)
+ 			out.len = HDR + 4; /* the errno alone */
+ 		memcpy(out.p + HDR, &e, 4);
+-		if (!host_spoke)
++		if (in_lane && !host_spoke) {
++			lane_reply(&out);
++		} else if (!host_spoke) {
++			lane_listen();
+ 			send_frame(OP_REPLY, &out);
++		}
+ 		host_spoke = 0;
+ 		btrim(&out);
+ 	}
+--- a/js/core/wasi-exec.ts
++++ b/js/core/wasi-exec.ts
+@@ -59,11 +59,12 @@
+ // restored kernel resets kwwasi's connection like any other the host does
+ // not keep, and kwwasi exits with an error (126).
+ 
++import type { Shm } from "./shm.ts";
+ import type { Vsock, VsockConnection, VsockListener } from "./vsock.ts";
+ import {
+-	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, CH_SIGNAL, CH_SPAWNED, channelRoom, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, EV_SIGNAL, H_CPU, hostClockNs,
+-	LINUX_FUNCTIONS, LINUX_MODULE, OP_DATA, OP_END, OP_EXIT, OP_LINUX, OP_MODULE, OP_REPLY, OP_START, OP_THREAD, type ProgramClock, WASI_MEMORY, WASI_MODULES, WASI_PROTOCOL_VERSION, WASI_THREAD_SPAWN, WASI_TOKEN_BYTES,
+-	type WasiFromProgram, type WasiProgramEndpoint, type WasiToProgram,
++	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, CH_SIGNAL, CH_SPAWNED, channelRoom, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, EV_SIGNAL, H_CPU, H_REPLY, hostClockNs, LANE_BYTES, LANE_REPLY, laneControl,
++	LINUX_FUNCTIONS, LINUX_MODULE, OP_DATA, OP_END, OP_EXIT, OP_LANE, OP_LINUX, OP_MODULE, OP_REPLY, OP_START, OP_THREAD, type ProgramClock, WASI_MEMORY, WASI_MODULES, WASI_PROTOCOL_VERSION, WASI_THREAD_SPAWN, WASI_TOKEN_BYTES,
++	type WasiFromProgram, type WasiLane, type WasiProgramEndpoint, type WasiToProgram,
+ } from "./wasi-program.ts";
+ import { sharedMemoryAvailable } from "./worker-shared.ts";
+ import { errorText } from "./output.ts";
+@@ -110,6 +111,11 @@
+ 	 * import or memory section still has to be the module's own.
+ 	 */
+ 	compile?: (bytes: Uint8Array) => Promise<WebAssembly.Module> | undefined;
++	/**
++	 * The machine's shm: requests go through its memory while kwwasi listens
++	 * there (kwwasi.c, struct lane), once laneSetup ran in the guest.
++	 */
++	shm?: Shm;
+ }
+ 
+ /**
+@@ -259,7 +265,8 @@
+ 			throw new TypeError(`serveWasiPrograms: the import module ${mod} is the host's own`);
+ 		imports.set(mod, new URL(url).href);
+ 	}
+-	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, imports, programs: new Map() };
++	const lanes = shared && opts.shm ? new LanePool(opts.shm) : undefined;
++	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, imports, lanes, programs: new Map() };
+ 	const listener: VsockListener = vsock.listen(port, (conn) => {
+ 		void accept(conn, ctx).catch((e) => log(`[wasi] ${errorText(e)}`));
+ 	});
+@@ -273,6 +280,50 @@
+ 	return { port, shared, stats, close };
+ }
+ 
++const LANES_AT_FIRST = 8;
++const MOST_LANES = 48;
++/** The shell commands, for root, that make the lanes' files. */
++export const laneSetup = `(umask 0; i=0; lanes=; while [ $i -lt ${MOST_LANES} ]; do lanes="$lanes /dev/shm/kwwasi-lane-$i"; i=$((i + 1)); done; truncate -s ${LANE_BYTES} $lanes)`;
++/** How long a terminated worker may still run (ms). */
++const LANE_REST_MS = 5000;
++
++interface PooledLane extends WasiLane {
++	index: number;
++}
++
++class LanePool {
++	#shm: Shm;
++	#free: PooledLane[] = [];
++	#made = 0;
++
++	constructor(shm: Shm) {
++		this.#shm = shm;
++	}
++
++	#make(): void {
++		if (this.#made >= MOST_LANES) return;
++		const index = this.#made++;
++		this.#shm.open(`kwwasi-lane-${index}`).then((file) => {
++			if (!file.inPlace) return;
++			const views = file.views();
++			const memory = views[0]!.buffer;
++			if (memory instanceof SharedArrayBuffer) this.#free.push({ index, memory, runs: views.map(({ byteOffset, length }) => ({ offset: byteOffset, length })) });
++		}).catch(() => {});
++	}
++
++	take(): PooledLane | undefined {
++		const lane = this.#free.pop();
++		if (!lane) do this.#make(); while (this.#made < LANES_AT_FIRST);
++		else laneControl(lane).fill(0);
++		return lane;
++	}
++
++	release(lane: PooledLane, isIdle: boolean): void {
++		if (isIdle) this.#free.push(lane);
++		else setTimeout(() => this.#free.push(lane), LANE_REST_MS);
++	}
++}
++
+ /** WasiExecStats.busyMs: the threads that ended (their totals) and those running now (Link.busyMs()). */
+ class Busy {
+ 	#done = 0;
+@@ -303,6 +354,7 @@
+ 	shared: boolean;
+ 	/** The embedder's import modules (WasiExecOptions.imports): their URLs. */
+ 	imports: Map<string, string>;
++	lanes: LanePool | undefined;
+ 	/** Running programs by their token (MODULE gave it to kwwasi; its THREAD frames bring it back). */
+ 	programs: Map<string, Program>;
+ 	/** The best guest-minus-host monotonic offset of recent STARTs (programClock()). */
+@@ -819,7 +871,7 @@
+ 	 * The thread waits meanwhile; it computes again once the body is handed
+ 	 * back (the caller does that at once).
+ 	 */
+-	async request(frame: Uint8Array, place?: (len: number) => Uint8Array | undefined): Promise<Uint8Array | null> {
++	async request(frame: Uint8Array | undefined, place?: (len: number) => Uint8Array | undefined): Promise<Uint8Array | null> {
+ 		if (this.stopped) return null;
+ 		this.running(false);
+ 		try {
+@@ -828,9 +880,9 @@
+ 			this.running(true);
+ 		}
+ 	}
+-	async #request(frame: Uint8Array, place?: (len: number) => Uint8Array | undefined): Promise<Uint8Array | null> {
++	async #request(frame: Uint8Array | undefined, place?: (len: number) => Uint8Array | undefined): Promise<Uint8Array | null> {
+ 		this.#ctx.stats.requests++;
+-		this.send(frame);
++		if (frame) this.send(frame);
+ 		const { h, len } = await (this.#next ?? this.#head());
+ 		let body: Uint8Array | null = null;
+ 		if (len >= 4) {
+@@ -917,7 +969,15 @@
+ 				seen = seq;
+ 				const len = Atomics.load(ctl, CH_LEN);
+ 				let n: number;
+-				if (this.cpu && len === 8 && op[0] === H_CPU) {
++				if (op[0]! >= LANE_REPLY) {
++					this.#ctx.stats.requests++;
++					this.send(new Uint8Array(channel, CH_DATA, len).slice());
++					n = 0;
++				} else if (len === 8 && op[0] === H_REPLY) {
++					const body = await this.request(undefined, (n) => channelRoom(channel, n) ? new Uint8Array(channel, CH_DATA, n) : undefined);
++					if (!body) return;
++					n = body.length;
++				} else if (this.cpu && len === 8 && op[0] === H_CPU) {
+ 					const ns = await this.cpu();
+ 					if (this.stopped) return;
+ 					const dv = new DataView(channel, CH_DATA, 12);
+@@ -957,6 +1017,8 @@
+ 	tid: number;
+ 	/** A thread whose wasi_thread_start returned. */
+ 	done: boolean;
++	/** Its worker runs nothing of this program any more. */
++	returned?: boolean;
+ 	/** A threaded program's: the channel's CH_CPU0 (the thread's start), the CPU time (ns) its last sample gave, and its total once it returned. */
+ 	cpu0?: BigInt64Array;
+ 	seen: bigint;
+@@ -1064,6 +1126,11 @@
+ 		}
+ 		const channel = ctx.shared ? link.channel() : undefined;
+ 		if (this.#start.linux && !thread) link.watch();
++		const lane = channel && ctx.lanes?.take();
++		if (lane) {
++			link.send(new Enc().u32(lane.index).frame(OP_LANE));
++			void link.conn.closed.then(() => ctx.lanes!.release(lane, part.returned === true));
++		}
+ 		if (channel && this.#cpu) {
+ 			// Counted before its worker starts (CPU_LIVE), from its start on (CH_CPU0, the worker writes it).
+ 			part.cpu0 = new BigInt64Array(channel, 0, CH_DATA / 8);
+@@ -1106,7 +1173,7 @@
+ 			this.end();
+ 		});
+ 		const { module, memory: mem } = this.#compiled;
+-		const start: Extract<WasiToProgram, { t: "start" }> = { t: "start", module, name: this.name, ...this.#start, channel, thread, cpu: this.#cpu };
++		const start: Extract<WasiToProgram, { t: "start" }> = { t: "start", module, name: this.name, ...this.#start, channel, lane: lane && { memory: lane.memory, runs: lane.runs }, thread, cpu: this.#cpu };
+ 		if (this.#memory) start.memory = this.#memory;
+ 		else if (mem && !mem.own) start.memoryType = { initial: mem.initial, maximum: mem.maximum };
+ 		const go = () => {
+@@ -1133,7 +1200,7 @@
+ 	/** A thread returned (`cpu`: its CPU time, ns): its connection ends (and kwwasi's pthread for it), its worker can run something else. */
+ 	#threadDone(part: Part, cpu?: bigint): void {
+ 		if (this.ended || part.done) return;
+-		part.done = true;
++		part.done = part.returned = true;
+ 		if (part.cpu0) {
+ 			part.final = cpu ?? part.seen;
+ 			Atomics.add(this.#cpuDone!, CPU_DONE, part.final);
+@@ -1174,6 +1241,7 @@
+ 		if (status) this.#main?.link.exit(status.code, status.msg);
+ 		for (const part of this.#parts) {
+ 			part.link.stop();
++			part.returned = part.worker === by;
+ 			if (part !== this.#main) {
+ 				part.link.closeWrite();
+ 				ctx.stats.threads--;
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -75,6 +75,7 @@
+ export const OP_THREAD = 7;
+ export const OP_LINUX = 8;
+ export const EV_SIGNAL = 9;
++export const OP_LANE = 10;
+ /** @internal The token in MODULE and THREAD frames (kwwasi.c TOKEN). */
+ export const WASI_TOKEN_BYTES = 16;
+ const R_READ = 16;
+@@ -178,6 +179,88 @@
+  * the caller's (u64 ns), the finished ones' and the running ones' now.
+  */
+ export const H_CPU = 256;
++/** @internal As H_CPU: hand over the reply that kwwasi sends to a request made in the lane. */
++export const H_REPLY = 257;
++/** @internal In the op of a request to pass on without waiting for the reply, which kwwasi gives in the lane. */
++export const LANE_REPLY = 2 ** 31;
++
++/** @internal A program's lane: a /dev/shm file in the kernel's shared memory, by runs of consecutive pages (kwwasi.c, struct lane). */
++export interface WasiLane {
++	memory: SharedArrayBuffer;
++	runs: Array<{ offset: number; length: number }>;
++}
++export const LANE_BYTES = 128 << 10;
++const LANE_DATA = 64, LANE_ROOM = LANE_BYTES - LANE_DATA;
++const LANE_STATE = 0, LANE_REP = 1, LANE_WANT = 2, LANE_LEN = 3, LANE_SEQ = 4;
++const LANE_LISTENING = 1, LANE_REQUESTED = 2;
++const LANE_BY_FRAME = -1;
++
++/** @internal The lane's control words. */
++export const laneControl = ({ memory, runs }: WasiLane): Int32Array => new Int32Array(memory, runs[0]!.offset, LANE_DATA / 4);
++
++class Lane {
++	#ctl: Int32Array;
++	#runs: Uint8Array[];
++	#gathered: Uint8Array | undefined;
++	#seq = 0;
++
++	constructor(lane: WasiLane) {
++		this.#ctl = laneControl(lane);
++		this.#runs = lane.runs.map(({ offset, length }, i) => new Uint8Array(lane.memory, i ? offset : offset + LANE_DATA, i ? length : length - LANE_DATA));
++	}
++
++	#put(parts: Uint8Array[]): void {
++		let run = 0, at = 0;
++		for (let part of parts) {
++			while (part.length) {
++				const room = this.#runs[run]!.length - at;
++				const now = part.length > room ? part.subarray(0, room) : part;
++				this.#runs[run]!.set(now, at);
++				at += now.length;
++				part = part.subarray(now.length);
++				if (at === this.#runs[run]!.length) {
++					run++;
++					at = 0;
++				}
++			}
++		}
++	}
++
++	#take(length: number): Uint8Array {
++		if (length <= this.#runs[0]!.length) return this.#runs[0]!.subarray(0, length);
++		const out = this.#gathered ??= new Uint8Array(LANE_ROOM);
++		let at = 0;
++		for (const run of this.#runs) {
++			if (at >= length) break;
++			out.set(length - at < run.length ? run.subarray(0, length - at) : run, at);
++			at += run.length;
++		}
++		return out.subarray(0, length);
++	}
++
++	/** Expect the reply to a request, made here if kwwasi listens: false if it does not, or for too much. */
++	ask(parts: Uint8Array[]): boolean {
++		const seq = this.#seq = this.#seq + 1 | 0;
++		Atomics.store(this.#ctl, LANE_SEQ, seq);
++		if (Atomics.load(this.#ctl, LANE_STATE) !== LANE_LISTENING) return false;
++		if (parts.reduce((total, { length }) => total + length, 0) > LANE_ROOM) return false;
++		this.#put(parts);
++		return Atomics.compareExchange(this.#ctl, LANE_STATE, LANE_LISTENING, LANE_REQUESTED) === LANE_LISTENING;
++	}
++
++	/** The reply, valid until the next request; undefined: it comes over the connection. */
++	reply(): Uint8Array | undefined {
++		const answered = () => Atomics.load(this.#ctl, LANE_REP) === this.#seq;
++		const start = performance.now();
++		while (!answered() && performance.now() - start < SPIN_MS) pause?.();
++		if (!answered()) {
++			Atomics.store(this.#ctl, LANE_WANT, 1);
++			if (!answered() || Atomics.compareExchange(this.#ctl, LANE_WANT, 1, 0) === 0) return undefined;
++		}
++		const length = Atomics.load(this.#ctl, LANE_LEN);
++		return length === LANE_BY_FRAME ? undefined : this.#take(length);
++	}
++}
+ /**
+  * @internal A threaded program's CPU words ("start"'s `cpu`, 16 bytes):
+  * BigInt64 CPU_DONE, the CPU time of its threads that returned (ns), and
+@@ -435,6 +518,7 @@
+ 		t: "start"; module: WebAssembly.Module; name: string; args: Uint8Array[]; env: Uint8Array[]; preopens: Array<[number, Uint8Array]>;
+ 		/** The shared channel (CH_*): requests go through it, not as messages, and the imports block instead of suspending. */
+ 		channel?: SharedArrayBuffer;
++		lane?: WasiLane;
+ 		/** env.memory when the module imports a shared one (the owner made it; every thread gets it). */
+ 		memory?: WebAssembly.Memory;
+ 		/** env.memory's limits when the module imports one that is not shared (made here). */
+@@ -514,7 +598,7 @@
+ 	let prog: Program | undefined;
+ 	port.listen((msg) => {
+ 		if (msg.t === "start" && !prog) {
+-			const p = prog = new Program(port, msg.args, msg.env, new Map(msg.preopens), msg.channel);
++			const p = prog = new Program(port, msg.args, msg.env, new Map(msg.preopens), msg.channel, msg.lane);
+ 			void p.run(msg).finally(() => {
+ 				if (prog === p) prog = undefined;
+ 			});
+@@ -544,6 +628,7 @@
+ 	/** The shared channel, its control words and the last request's number (the shared path). */
+ 	#ch: SharedArrayBuffer | undefined;
+ 	#ctl: Int32Array | undefined;
++	#lane: Lane | undefined;
+ 	#seq = 0;
+ 	#clock: ProgramClock = { real: 0n, mono: 0n, start: 0n };
+ 	/** The guest's clocks less performance.now() (ns): realtime's, and monotonic's as a number (exact below 2^53 ns). */
+@@ -564,12 +649,13 @@
+ 	/** This thread sees kwwasi's EV_SIGNAL in CH_SIGNAL (the shared path, the program's own thread); else #sigtake() asks. */
+ 	#sigHint = false;
+ 
+-	constructor(port: WasiProgramPort, args: Uint8Array[], env: Uint8Array[], preopens: Map<number, Uint8Array>, channel?: SharedArrayBuffer) {
++	constructor(port: WasiProgramPort, args: Uint8Array[], env: Uint8Array[], preopens: Map<number, Uint8Array>, channel?: SharedArrayBuffer, lane?: WasiLane) {
+ 		this.#port = port;
+ 		this.#args = args;
+ 		this.#env = env;
+ 		this.#preopens = preopens;
+ 		this.#ch = channel;
++		this.#lane = lane && new Lane(lane);
+ 		this.#ctl = channel && new Int32Array(channel, 0, CH_DATA / 4);
+ 		this.#wait = channel && new BigInt64Array(channel, 0, CH_DATA / 8);
+ 	}
+@@ -683,9 +769,30 @@
+ 				this.#port.post({ t: "request", frame, at: hostClockNs(), slept: this.#slept }, [frame.buffer as ArrayBuffer]);
+ 			}).then(toReply);
+ 		}
+-		const more = tail ? tail.reduce((n, t) => n + t.length, 0) : 0;
+-		const head = req.frame(op, more);
++		let more = tail ? tail.reduce((n, t) => n + t.length, 0) : 0;
++		let head = req.frame(op, more);
++		const lane = this.#lane;
++		if (lane) {
++			if (CH_DATA + head.length + more > CH_MAX) return { err: E.NAMETOOLONG, linux: EBIG, data: new Uint8Array() };
++			if (!lane.ask(tail ? [head, ...tail] : [head])) {
++				new DataView(head.buffer, head.byteOffset).setUint32(0, op + LANE_REPLY, true);
++				this.#post(ch, ctl, head, more, tail);
++			}
++			const body = lane.reply();
++			if (body) return toReply(body);
++			head = new Enc().frame(H_REPLY);
++			tail = undefined;
++			more = 0;
++		}
+ 		if (!channelRoom(ch, head.length + more)) return { err: E.NAMETOOLONG, linux: EBIG, data: new Uint8Array() };
++		this.#post(ch, ctl, head, more, tail);
++		this.#answered(ctl);
++		return toReply(new Uint8Array(ch, CH_DATA, Atomics.load(ctl, CH_LEN)));
++	}
++	/** Give the owner a request, once it has taken the one before. */
++	#post(ch: SharedArrayBuffer, ctl: Int32Array, head: Uint8Array, more: number, tail?: Uint8Array[]): void {
++		this.#answered(ctl);
++		channelRoom(ch, head.length + more);
+ 		const area = new Uint8Array(ch, CH_DATA, head.length + more);
+ 		area.set(head);
+ 		if (tail) {
+@@ -696,9 +803,11 @@
+ 			}
+ 		}
+ 		Atomics.store(ctl, CH_LEN, area.length);
+-		const seq = ++this.#seq | 0;
+-		Atomics.store(ctl, CH_REQ, seq);
++		Atomics.store(ctl, CH_REQ, this.#seq = this.#seq + 1 | 0);
+ 		Atomics.notify(ctl, CH_REQ);
++	}
++	#answered(ctl: Int32Array): void {
++		const seq = this.#seq;
+ 		if (Atomics.load(ctl, CH_REP) !== seq) {
+ 			const t = performance.now();
+ 			while (Atomics.load(ctl, CH_REP) !== seq && performance.now() - t < SPIN_MS) pause?.();
+@@ -708,7 +817,6 @@
+ 			for (let rep; (rep = Atomics.load(ctl, CH_REP)) !== seq;) Atomics.wait(ctl, CH_REP, rep);
+ 			this.#waitEnd();
+ 		}
+-		return toReply(new Uint8Array(ch, CH_DATA, Atomics.load(ctl, CH_LEN)));
+ 	}
+ 	/** Sleep `ms` (poll_oneoff with only clocks). */
+ 	#sleep(ms: number): Maybe<void> {
+--- a/js/node/wasi.ts
++++ b/js/node/wasi.ts
+@@ -12,6 +12,7 @@
+ 
+ import { Worker } from "node:worker_threads";
+ import type { Vsock } from "../core/vsock.ts";
++export { laneSetup } from "../core/wasi-exec.ts";
+ import { serveWasiProgramsWith, type WasiExecOptions, type WasiExecServer } from "../core/wasi-exec.ts";
+ import type { WasiFromProgram, WasiProgramEndpoint } from "../core/wasi-program.ts";
+ import { workerExecArgv } from "./exec-argv.ts";
+--- a/js/web/wasi.ts
++++ b/js/web/wasi.ts
+@@ -14,6 +14,7 @@
+ // started.
+ 
+ import type { Vsock } from "../core/vsock.ts";
++export { laneSetup } from "../core/wasi-exec.ts";
+ import { serveWasiProgramsWith, type WasiExecOptions, type WasiExecServer } from "../core/wasi-exec.ts";
+ import type { WasiFromProgram, WasiProgramEndpoint } from "../core/wasi-program.ts";
+ 
