@@ -5,6 +5,7 @@ import { ExtensionManagementService } from '@codingame/monaco-vscode-extension-g
 import { WebExtensionManagementService } from '@codingame/monaco-vscode-extension-gallery-service-override/vscode/vs/workbench/services/extensionManagement/common/webExtensionManagementService';
 import { WebWorkerExtensionHost } from '@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensions/browser/webWorkerExtensionHost';
 import { Uri } from 'vscode';
+import { installLanguagesOf } from '../languages/extensions.js';
 import { APPLICATION, archivePath, BUILT_IN_EXTENSIONS, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA, inMachine } from './paths.js';
 import { chooseVersionsForMachine, MACHINE_PLATFORM } from './versions.js';
 
@@ -96,6 +97,7 @@ export function installExtensionsInMachine(machine) {
     const [readme, changelog] = [extension.assets.readme, extension.assets.changelog].map((asset) => asset && Uri.parse(asset.uri));
     const installed = await this.toWebExtension(location, extension.identifier, undefined, undefined, undefined, readme, changelog, metadata);
     await run(UNPACK, directory, new Uint8Array(await archive.arrayBuffer()));
+    await installLanguagesOf(installed.manifest, await machine);
     return installed;
   };
 

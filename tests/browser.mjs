@@ -67,7 +67,7 @@ export async function openIde({ screenshots, ignored } = {}) {
     const trust = page.getByRole('button', { name: /^Trust Publisher/ });
     await trust.or(installed).first().waitFor({ timeout: 20_000 });
     if (await trust.isVisible()) await trust.click();
-    await installed.waitFor({ timeout: 40_000 });
+    await installed.waitFor({ timeout: 60_000 });
   };
 
   const inGuest = (command, input) => page.evaluate(([command, input]) => window.vm.exec('sh', ['-c', `cd /home/user/project && ${command}`], { input }), [command, input]);
