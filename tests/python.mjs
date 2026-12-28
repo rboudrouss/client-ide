@@ -1,12 +1,17 @@
 import { join } from 'node:path';
+import { createHttpNetwork } from '../web/src/network/backend.js';
 import { startVm } from '../vm/vm.mjs';
 
 const [out] = process.argv.slice(2);
-const { vm, run } = await startVm({
+const { backend, certificate } = await createHttpNetwork(({ method, url, headers }) => fetch(url, { method, headers }), { log: (error) => console.log('tls:', error.message) });
+const { vm, run, check } = await startVm({
   out,
-  mounts: { '/mnt/python': join(import.meta.dirname, 'python') },
-  packages: ['python3', 'python3-pyc'],
+  net: backend,
+  certificate,
+  mounts: { '/mnt/python': join(import.meta.dirname, 'python'), '/mnt/guest': join(import.meta.dirname, '../guest') },
+  packages: ['python3', 'python3-pyc', 'py3-pip'],
 });
+await check('sh /mnt/guest/patch-pip.sh', { user: 'root' });
 
 let failures = 0;
 const report = (name, passed, { ms, exitCode, stdout, stderr }) => {
@@ -16,12 +21,12 @@ const report = (name, passed, { ms, exitCode, stdout, stderr }) => {
 };
 const test = async (name, command, expected) => {
   const result = await run(command);
-  report(name, result.exitCode === 0 && result.stdout === expected, result);
+  report(name, result.exitCode === 0 && (expected instanceof RegExp ? expected.test(result.stdout) : result.stdout === expected), result);
 };
 
 await test('the WASI python comes first', 'command -v python3 && command -v python', '/opt/wasm/bin/python3\n/opt/wasm/bin/python\n');
 await test('python starts', 'python3 -c "print(1)"', '1\n');
-for (const script of ['modules', 'processes']) {
+for (const script of ['modules', 'processes', 'mapped']) {
   const emulated = await run(`/usr/bin/python3 /mnt/python/${script}.py`);
   const wasm = await run(`python3 /mnt/python/${script}.py`);
   report(`${script}.py prints the same as emulated`, wasm.stdout === emulated.stdout && wasm.exitCode === emulated.exitCode && wasm.stdout, wasm);
@@ -30,6 +35,16 @@ for (const script of ['modules', 'processes']) {
 await test('zstd', `python3 -c "from compression import zstd; print(zstd.decompress(zstd.compress(b'text' * 1000)) == b'text' * 1000)"`, 'True\n');
 await test('too deep a recursion is an exception', 'python3 /mnt/python/recursion.py', '50000\n50000\n');
 await test('a virtual environment', 'python3 -m venv --without-pip env && env/bin/python -c "import sys; print(sys.prefix != sys.base_prefix)"', 'True\n');
+await test('HTTPS', 'python3 /mnt/python/https.py', '200 True\nHTTP/1.1 200 True\nrefused\n');
+await test('pip prefers wheels for every platform', 'pip() { python3 -m pip --disable-pip-version-check "$@"; }; pip install -q --user --break-system-packages --no-warn-script-location requests && python3 -c "import requests; print(requests.get(\'https://pypi.org/simple/six/\').status_code)"', '200\n');
+await test('and finds those of Alpine', 'cd /tmp && python3 -m pip download -q --disable-pip-version-check --no-deps markupsafe && ls markupsafe*', /^markupsafe-.*-musllinux_.*_aarch64\.whl\n$/);
+await check('python3 -m pip install -q --user --break-system-packages --no-warn-script-location --disable-pip-version-check numpy');
+await test('a script that needs an extension in C runs on Linux', 'cd /tmp && echo "import sys, numpy; print(numpy.arange(4).sum(), sys.argv[1:])" > sums.py && python3 sums.py a "b c"', "6 ['a', 'b c']\n");
+await test('also in a virtual environment', 'python3 -m venv --without-pip --system-site-packages /tmp/env && . /tmp/env/bin/activate && python -c "import sys, numpy; print(sys.prefix)"', '/tmp/env\n');
+await test('one that can do without it stays', `python3 -c "
+try: import numpy
+except ImportError: print('without')"`, 'without\n');
+await test('and one that has already done something fails', 'python3 -c "print(1, flush=True); import numpy" 2>&1 | grep -oE "^1|use /usr/bin/python3" | sort -u', '1\nuse /usr/bin/python3\n');
 
 await vm.stop();
 process.exit(failures ? 1 : 0);

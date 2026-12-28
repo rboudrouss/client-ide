@@ -239,7 +239,7 @@ $(PYTHON_HOST)/python: $(SRC)/python/.fetched
 	$(NICE) $(MAKE) -j $(JOBS)
 	touch $@
 
-$(OUT)/bin/python3: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(foreach lib,zlib bzip2 xz zstd sqlite,$(PYTHON_LIBS)/$(lib).built)
+$(OUT)/bin/python3: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(wildcard deps/python/modules.c deps/python/modules/*.py) $(foreach lib,zlib bzip2 xz zstd sqlite,$(PYTHON_LIBS)/$(lib).built)
 	mkdir -p $(PYTHON)
 	cd $(PYTHON)
 	PKG_CONFIG=false MODULE_BUILDTYPE=static \
@@ -255,7 +255,11 @@ $(OUT)/bin/python3: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(foreach lib,z
 	  CFLAGS=-DTHREAD_STACK_SIZE=524288 \
 	  CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib READELF=true \
 	  LDFLAGS="-Wl,--import-memory,--export-memory,--initial-memory=41943040,--max-memory=4294967296 -Wl,-z,stack-size=2097152,--stack-first"
-	$(NICE) $(MAKE) -j $(JOBS) -W $(SRC)/python/Programs/python.c python
+	for name in _ssl mmap; do
+	  $(PYTHON_HOST)/python $(SRC)/python/Programs/_freeze_module.py $$name $(CURDIR)/deps/python/modules/$$name.py module_$${name#_}.h
+	done
+	$(THREADS_CC) -O2 -I. -I$(SRC)/python/Include -c $(CURDIR)/deps/python/modules.c -o modules.o
+	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED='modules.o -Wl,--wrap=_Py_read,--wrap=_Py_write,--wrap=_PyImport_FindSharedFuncptr' -W $(SRC)/python/Programs/python.c python
 	$(SRC)/wasi-sdk/bin/llvm-strip python -o $@
 	for name in python python3.14; do ln -sf python3 $(OUT)/bin/$$name; done
 
@@ -291,10 +295,6 @@ $(OUT)/programs/apk: $(foreach name,apk mbedtls zlib zstd,$(SRC)/$(name)/.fetche
 	wait
 	$(WASI_CC) -O2 -Wl,--strip-all,-z,stack-size=1048576,--stack-first $(APK_WRAPPED:%=-Wl,--wrap=%) -o $@ $${objects[@]} -lwasi-emulated-mman
 
-OCAML_TOOLS := ocamlc ocamldep ocamllex ocamlmklib ocamlobjinfo ocamlopt
-WASI_WRAPPED := args_get args_sizes_get clock_res_get clock_time_get environ_get environ_sizes_get \
-  fd_fdstat_get fd_pread fd_pwrite fd_read fd_seek fd_write random_get
-OCAML_PREFIX = $(shell opam var prefix --switch=$(OCAML_SWITCH))
 BUSYBOX := $(SRC)/busybox
 BUSYBOX_FLAGS = -I$(CURDIR)/deps/busybox/include -I$(CURDIR)/posix -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS -Wno-everything
 BUSYBOX_LINK = $(WASI_CC) -O2 -Wl,--strip-all,-z,stack-size=1048576,--stack-first,--undefined=__main_argc_argv -o $$@ linux.o $$(core-y) $$(libs-y) \
@@ -313,6 +313,10 @@ $(OUT)/bin/busybox-wasm: $(BUSYBOX)/.fetched $(POSIX)/.installed $(shell find de
 	  AR=$(SRC)/wasi-sdk/bin/llvm-ar NM=$(SRC)/wasi-sdk/bin/llvm-nm CFLAGS='$(BUSYBOX_FLAGS)' cmd_busybox__='$(BUSYBOX_LINK)' busybox_unstripped
 	cp $(BUSYBOX)/busybox_unstripped $@
 
+OCAML_TOOLS := ocamlc ocamldep ocamllex ocamlmklib ocamlobjinfo ocamlopt
+WASI_WRAPPED := args_get args_sizes_get clock_res_get clock_time_get environ_get environ_sizes_get \
+  fd_fdstat_get fd_pread fd_pwrite fd_read fd_seek fd_write random_get
+OCAML_PREFIX = $(shell opam var prefix --switch=$(OCAML_SWITCH))
 EMSCRIPTEN_ENV = PATH="$(OCAML_PREFIX)/bin:$(EMSDK):$(EMSDK)/upstream/emscripten:$$PATH" EMSDK=$(EMSDK) \
   OPAMSWITCH=$(OCAML_SWITCH) OPAM_SWITCH_PREFIX=$(OCAML_PREFIX) CAML_LD_LIBRARY_PATH=$(OCAML_PREFIX)/lib/stublibs \
   OCAML_EMCC_JOBS=$(JOBS)
@@ -416,7 +420,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk $(OUT)/guest/files $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh $(OUT)/guest/files $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
@@ -455,11 +459,11 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/command-check.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/apk.mjs $(OUT)
+	node tests/busybox.mjs $(OUT)
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/clangd.mjs $(OUT)
 	node tests/build.mjs $(OUT) $(SRC)
 	node tests/ocaml.mjs $(OUT)
-	node tests/busybox.mjs $(OUT)
 	node tests/ocamllsp.mjs $(OUT)
 	node tests/python.mjs $(OUT)
 	node tests/go.mjs $(OUT)

@@ -150,7 +150,9 @@ dune and ocamlformat are built like ocamllsp. dune runs its commands, watches fi
 
 ## Python
 
-CPython is built with wasi-sdk and its threads, for the platform it would have on Alpine, so that it reads the `.pyc` files and the modules of Alpine's package. `subprocess`, `threading`, `socket`, `select`, `signal`, `sqlite3`, `pty` and the compression modules work. What is missing: `os.fork` and all that needs it (`multiprocessing`, `preexec_fn`), `mmap`, `ctypes`, `curses`, `readline`, `ssl`, and packages with extensions in C. `/usr/bin/python3` is still Alpine's, for those.
+CPython is built with wasi-sdk and its threads, for the platform it would have on Alpine, so that it reads the `.pyc` files and the modules of Alpine's package. `subprocess`, `threading`, `socket`, `select`, `signal`, `sqlite3`, `pty` and the compression modules work. What is missing: `os.fork` and all that needs it (`multiprocessing`, `preexec_fn`), `ctypes`, `curses`, `readline`, writing to a file through `mmap`, and packages with extensions in C. `/usr/bin/python3` is still Alpine's, for those.
+
+The page already does the TLS of what leaves the guest, so `ssl` leaves it to do so: it works for requests to port 443, and for nothing else. `pip` runs natively with it, in 1 s instead of 7 for `pip --version`. It takes the wheels for every platform first, then those of Alpine, which only `/usr/bin/python3` can load. A program that stops because it cannot load such an extension, as numpy's, starts again with that one, unless it has already printed, written or started something.
 
 It starts in 0.13 s against 0.3 emulated, and computes 7 to 11 times faster.
 
