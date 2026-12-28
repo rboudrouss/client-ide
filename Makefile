@@ -371,11 +371,15 @@ $(GIT_EXTENSION): $(SRC)/vscode/.fetched deps/vscode/git.mjs deps/vscode/extensi
 TYPESCRIPT_EXTENSION := $(OUT)/extensions/typescript-language-features/package.json
 $(TYPESCRIPT_EXTENSION): $(SRC)/vscode/.fetched deps/vscode/typescript.mjs deps/vscode/extension.mjs $(wildcard deps/vscode/replaced/*) pnpm-lock.yaml
 	node deps/vscode/typescript.mjs $(SRC)/vscode node_modules/typescript $(OUT)/extensions
+GITHUB_EXTENSION := $(OUT)/extensions/github/package.json
+$(GITHUB_EXTENSION): $(SRC)/vscode/.fetched deps/vscode/github.mjs deps/vscode/extension.mjs $(wildcard deps/vscode/replaced/*)
+	node deps/vscode/github.mjs $(SRC)/vscode $(OUT)/extensions
+VSCODE_EXTENSIONS := $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(GITHUB_EXTENSION)
 
-$(OUT)/site/index.html: web/index.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) pnpm-lock.yaml $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
+$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(OUT)/unkernel/node/wasi.mjs
 	$(NICE) $(VITE) build -c web/vite.config.mjs
 
-dev: image $(SRC)/ocaml-platform/.fetched $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(PROGRAMS)
+dev: image $(SRC)/ocaml-platform/.fetched $(VSCODE_EXTENSIONS) $(PROGRAMS)
 	$(VITE) -c web/vite.config.mjs
 
 preview: image site
@@ -394,6 +398,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/git.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/github.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/node.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/projects.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/space.mjs

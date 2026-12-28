@@ -1,21 +1,36 @@
 import { cpSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, parse } from 'node:path';
+import { dirname, join, parse } from 'node:path';
 import { build } from 'esbuild';
 
 const REPLACED = join(import.meta.dirname, 'replaced');
+const REQUIRED_LATER = /createRequire\(import\.meta\.url\)\(/;
 
-export async function buildExtension({ source, out, programs, copied, manifest: changes }) {
+const staticRequires = {
+  name: 'static-requires',
+  setup({ onLoad }) {
+    onLoad({ filter: /\/src\/auth\.ts$/ }, ({ path }) => ({ contents: readFileSync(path, 'utf8').replace(REQUIRED_LATER, 'require('), loader: 'ts', resolveDir: dirname(path) }));
+  },
+};
+const webModules = {
+  name: 'web-modules',
+  setup({ onResolve, resolve }) {
+    onResolve({ filter: /\/node\// }, ({ path, resolveDir, kind }) => (kind === 'import-statement' ? resolve(path.replace('/node/', '/browser/'), { resolveDir, kind }) : undefined));
+  },
+};
+
+export async function buildExtension({ source, out, programs, copied, manifest: changes, isWeb = false }) {
   await build({
     entryPoints: Object.fromEntries(Object.entries(programs).map(([name, path]) => [name, join(source, 'src', path)])),
     outdir: join(out, 'dist'),
     bundle: true,
     minify: true,
-    platform: 'node',
+    platform: isWeb ? 'browser' : 'node',
     mainFields: ['module', 'main'],
     format: 'cjs',
     target: 'esnext',
     external: ['vscode', 'supports-color'],
-    alias: Object.fromEntries(readdirSync(REPLACED).map((file) => [parse(file).name.replaceAll('+', '/'), join(REPLACED, file)])),
+    alias: Object.fromEntries(readdirSync(REPLACED).map((file) => [parse(file).name.replaceAll('+', '/'), join(REPLACED, file)]).concat(isWeb ? [['path', '@jspm/core/nodelibs/path']] : [])),
+    plugins: [staticRequires, ...isWeb ? [webModules] : []],
     nodePaths: [join(import.meta.dirname, '../../node_modules')],
     tsconfigRaw: { compilerOptions: { experimentalDecorators: true, useDefineForClassFields: false } },
   });

@@ -12,6 +12,7 @@ import './default-extensions.js';
 import { GALLERY, installExtensionsInMachine, restoreExtensions } from './extensions/gallery.js';
 import { NODE_PORT } from './extensions/paths.js';
 import { HOME } from './environment.js';
+import { ORIGIN } from './ports/connection.js';
 import { startPorts } from './ports/ports.js';
 import { registerProjectCommands } from './projects/commands.js';
 import { addressOf, NAME, PROJECT } from './projects/current.js';
@@ -29,6 +30,7 @@ import './ocaml.js';
 import { watchSpace } from './space.js';
 import { startSearch } from './search.js';
 import { startWorker } from './service-worker/start.js';
+import { secrets } from './secrets.js';
 import { services } from './services.js';
 import { GuestTerminals } from './terminal.js';
 
@@ -68,7 +70,8 @@ const readme = project.fs.list('/').find((name) => /^readme\.md$/i.test(name));
 await initialize(services(new GuestTerminals(guest)), document.querySelector('#workbench'), {
   workspaceProvider: { trusted: true, workspace: { folderUri: vscode.Uri.file(PROJECT) }, open: openWorkspace },
   enableWorkspaceTrust: isFromElsewhere(),
-  productConfiguration: { nameShort: 'client-ide', nameLong: 'client-ide', extensionsGallery: GALLERY },
+  secretStorageProvider: secrets,
+  productConfiguration: { nameShort: 'client-ide', nameLong: 'client-ide', extensionsGallery: GALLERY, linkProtectionTrustedDomains: ['https://github.com', 'https://open-vsx.org', ORIGIN] },
   get messagePorts() { return new Map([[NODE_PORT, nodeHost.openPort()]]); },
   defaultLayout: { editors: readme ? [{ uri: vscode.Uri.file(`${PROJECT}/${readme}`), viewColumn: 1 }] : [], force: false },
 }, { userHome: vscode.Uri.file(HOME) });

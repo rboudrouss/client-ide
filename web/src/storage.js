@@ -1,10 +1,10 @@
 import { MemoryFs } from 'unkernel/web';
 
-const STORE = 'files';
+export const STORE = 'files';
 const SAVE_DELAY = 300;
 const REBUILT = /\/_build(\/|$)/;
 
-const settled = (request) => new Promise((resolve, reject) => {
+export const settled = (request) => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error);
 });
@@ -13,8 +13,8 @@ const DATABASE = 'client-ide';
 const FIRST_PROJECT = 'project';
 const databaseOf = (name) => (name === FIRST_PROJECT ? DATABASE : `${DATABASE}/${name}`);
 
-function openDatabase(name) {
-  const request = indexedDB.open(databaseOf(name), 1);
+export function openDatabase(name) {
+  const request = indexedDB.open(name, 1);
   request.onupgradeneeded = () => request.result.createObjectStore(STORE);
   return settled(request);
 }
@@ -35,7 +35,7 @@ export function deleteDatabase(name) {
 export const deleteProject = (name) => deleteDatabase(databaseOf(name));
 
 export async function openProject(name, initialFiles) {
-  const database = await openDatabase(name);
+  const database = await openDatabase(databaseOf(name));
   database.onversionchange = () => database.close();
   const store = database.transaction(STORE).objectStore(STORE);
   const [paths, entries] = await Promise.all([settled(store.getAllKeys()), settled(store.getAll())]);

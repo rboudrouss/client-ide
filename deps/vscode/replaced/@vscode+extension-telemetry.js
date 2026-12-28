@@ -1,5 +1,7 @@
-export default class TelemetryReporter {
+export class TelemetryReporter {
   sendTelemetryEvent() {}
   sendTelemetryErrorEvent() {}
   dispose() {}
 }
+
+export default TelemetryReporter;
