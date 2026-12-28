@@ -1,9 +1,11 @@
 import { getService, IOpenerService } from '@codingame/monaco-vscode-api';
 import { MenuId } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/common/actions';
+import { fetchOver } from 'unkernel-source/core/http.ts';
 import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
 import { addressOf } from './address.js';
 import { connectPorts, ORIGIN } from './connection.js';
+import { openSocket } from './socket.js';
 
 const MACHINE = crypto.getRandomValues(new Uint8Array(4)).toHex();
 const EMPTY = new Set([101, 204, 205, 304]);
@@ -17,7 +19,7 @@ const previewAddress = (port, path) => new URL(addressOf(MACHINE, port, path), O
 async function answer(guest, { port, path, method, headers, body }) {
   const vm = await guest;
   try {
-    const response = await vm.fetch(`http://localhost:${port}${path}`, { method, headers: [...headers, ['accept-encoding', 'identity']], body, redirect: 'manual' });
+    const response = await fetchOver((number, options) => vm.connect(number, options), `http://localhost:${port}${path}`, { method, headers: [...headers, ['accept-encoding', 'identity']], body, redirect: 'manual' });
     const received = [...response.headers].map(([name, value]) => (name === 'location' ? [name, value.replace(LOCAL_ADDRESS, (_, other) => previewAddress(other, '')).replace(/^\//, `${previewAddress(port, '')}/`)] : [name, value]));
     return { status: response.status, statusText: response.statusText, headers: received, content: EMPTY.has(response.status) ? null : response.body };
   } catch (error) {
@@ -33,6 +35,11 @@ const connect = (guest) => {
       return;
     }
     channel.postMessage('accepted');
+    if (request.protocols) {
+      const socket = openSocket(await guest, request);
+      channel.postMessage({ socket }, [socket]);
+      return;
+    }
     const response = await answer(guest, request);
     channel.postMessage(response, response.content instanceof ReadableStream ? [response.content] : []);
   });
