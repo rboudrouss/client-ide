@@ -1,16 +1,20 @@
 import './extensions/linux.js';
 import './workers.js';
-import { initialize } from '@codingame/monaco-vscode-api';
+import { getService, ILifecycleService, initialize } from '@codingame/monaco-vscode-api';
+import { LifecyclePhase } from '@codingame/monaco-vscode-api/vscode/vs/workbench/services/lifecycle/common/lifecycle';
 import { initUserConfiguration } from '@codingame/monaco-vscode-configuration-service-override';
 import { createIndexedDBProviders, registerFileSystemOverlay } from '@codingame/monaco-vscode-files-service-override';
+import { basename, dirname } from '@jspm/core/nodelibs/path';
 import * as vscode from 'vscode';
 import 'vscode/localExtensionHost';
 import './default-extensions.js';
-import { EXAMPLE } from './example.js';
 import { GALLERY, installExtensionsInMachine } from './extensions/gallery.js';
 import { NODE_PORT } from './extensions/paths.js';
 import { startServiceWorker } from './extensions/service-worker.js';
-import { PROJECT } from './environment.js';
+import { HOME } from './environment.js';
+import { registerProjectCommands } from './projects/commands.js';
+import { addressOf, NAME, PROJECT } from './projects/current.js';
+import { cloneIfAsked, followLink, isFromElsewhere, openCurrentProject } from './projects/open.js';
 import { GuestFiles } from './files.js';
 import { startGuest } from './guest.js';
 import { startLanguageServers } from './language-servers.js';
@@ -19,10 +23,11 @@ import { NodeHost } from './node/host.js';
 import './ocaml.js';
 import { startSearch } from './search.js';
 import { services } from './services.js';
-import { openProject } from './storage.js';
 import { GuestTerminals } from './terminal.js';
 
-const [project] = await Promise.all([openProject(EXAMPLE), startServiceWorker()]);
+await followLink();
+document.title = NAME;
+const [project] = await Promise.all([openCurrentProject(), startServiceWorker()]);
 const guest = startGuest(project.fs);
 guest.then((vm) => { window.vm = vm; });
 
@@ -44,13 +49,25 @@ await initUserConfiguration(JSON.stringify({
   'terminal.integrated.defaultProfile.linux': 'bash',
 }));
 
+const openWorkspace = async (workspace) => {
+  const { path } = workspace?.folderUri ?? {};
+  if (path && dirname(path) !== HOME) return false;
+  window.location.assign(addressOf(path && basename(path)));
+  return true;
+};
+const readme = project.fs.list('/').find((name) => /^readme\.md$/i.test(name));
+
 await initialize(services(new GuestTerminals(guest)), document.querySelector('#workbench'), {
-  workspaceProvider: { trusted: true, workspace: { folderUri: vscode.Uri.file(PROJECT) }, open: async () => false },
+  workspaceProvider: { trusted: true, workspace: { folderUri: vscode.Uri.file(PROJECT) }, open: openWorkspace },
+  enableWorkspaceTrust: isFromElsewhere(),
   productConfiguration: { nameShort: 'client-ide', nameLong: 'client-ide', extensionsGallery: GALLERY },
   get messagePorts() { return new Map([[NODE_PORT, nodeHost.openPort()]]); },
-  defaultLayout: { editors: [{ uri: vscode.Uri.file(`${PROJECT}/README.md`), viewColumn: 1 }], force: false },
-}, { userHome: vscode.Uri.file('/home/user') });
+  defaultLayout: { editors: readme ? [{ uri: vscode.Uri.file(`${PROJECT}/${readme}`), viewColumn: 1 }] : [], force: false },
+}, { userHome: vscode.Uri.file(HOME) });
 
 await startSearch(files);
-await vscode.commands.executeCommand('workbench.action.terminal.focus');
 startLanguageServers(guest, files);
+registerProjectCommands(guest, project.fs);
+if (!vscode.workspace.isTrusted) await (await getService(ILifecycleService)).when(LifecyclePhase.Eventually);
+vscode.commands.executeCommand('workbench.action.terminal.focus');
+await cloneIfAsked(guest, project);

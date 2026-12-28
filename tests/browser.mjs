@@ -40,6 +40,12 @@ export async function openIde({ screenshots, ignored } = {}) {
     if (stdout !== '[0]\n') throw new Error(`${command}: ${stdout}`);
   };
 
+  const palette = async (command) => {
+    await page.keyboard.press('F1');
+    await page.keyboard.insertText(command);
+    await page.locator('.quick-input-list').getByText(command, { exact: true }).first().click();
+  };
+
   const installExtension = async (id) => {
     const search = page.locator('.extensions-viewlet .monaco-editor').first();
     if (!await search.isVisible()) await page.keyboard.press('Control+Shift+X');
@@ -63,5 +69,5 @@ export async function openIde({ screenshots, ignored } = {}) {
     process.exit(failures ? 1 : 0);
   };
 
-  return { page, openPage, test, run, installExtension, inGuest, guestReady, finish };
+  return { page, openPage, test, run, palette, installExtension, inGuest, guestReady, finish };
 }

@@ -1,5 +1,5 @@
 import { archivePath, EXTENSIONS, EXTENSIONS_CACHE } from '../extensions/paths.js';
-import { ZipArchive } from './zip.js';
+import { ZipArchive } from '../zip.js';
 
 const TYPES = {
   css: 'text/css', gif: 'image/gif', html: 'text/html', jpg: 'image/jpeg', js: 'text/javascript', json: 'application/json', md: 'text/markdown',

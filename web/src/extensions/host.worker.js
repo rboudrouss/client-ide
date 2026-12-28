@@ -1,7 +1,7 @@
 import './linux.js';
 import '@codingame/monaco-vscode-api/workers/extensionHost.worker';
 import { ExtHostExtensionService } from '@codingame/monaco-vscode-api/vscode/vs/workbench/api/worker/extHostExtensionService';
-import { ENVIRONMENT, PROJECT } from '../environment.js';
+import { ENVIRONMENT, HOME } from '../environment.js';
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
 import { inMachine, NODE_PORT } from './paths.js';
 
@@ -20,7 +20,7 @@ self.onmessage = (event) => {
 let runtime;
 async function startRuntime(external) {
   const [{ createRuntime }, port] = await Promise.all([import('../node/runtime.js'), nodePort.promise]);
-  return createRuntime({ port, env: { ...ENVIRONMENT }, cwd: PROJECT, external, Worker: NativeWorker });
+  return createRuntime({ port, env: { ...ENVIRONMENT }, cwd: HOME, external, Worker: NativeWorker });
 }
 
 const { _loadCommonJSModule: loadBrowserModule, $deltaExtensions: changeExtensions } = ExtHostExtensionService.prototype;

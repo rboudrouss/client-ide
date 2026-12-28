@@ -1,5 +1,4 @@
 export const HOME = '/home/user';
-export const PROJECT = `${HOME}/project`;
 const PARALLELISM = String(navigator.hardwareConcurrency);
 
 export const ENVIRONMENT = {

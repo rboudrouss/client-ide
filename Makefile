@@ -384,6 +384,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/git.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/projects.mjs
 	node tests/network.mjs $(OUT)
 
 bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched

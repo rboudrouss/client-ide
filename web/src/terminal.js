@@ -1,6 +1,7 @@
 import { SimpleTerminalBackend, SimpleTerminalProcess } from '@codingame/monaco-vscode-terminal-service-override';
 import * as vscode from 'vscode';
-import { ENVIRONMENT, PROJECT } from './environment.js';
+import { ENVIRONMENT } from './environment.js';
+import { PROJECT } from './projects/current.js';
 
 const SHELL = '/bin/bash';
 const withoutMissing = (env) => Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === 'string'));

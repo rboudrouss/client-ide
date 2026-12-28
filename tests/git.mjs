@@ -1,16 +1,11 @@
 import { openIde } from './browser.mjs';
 
-const { page, test, inGuest, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
+const { page, test, inGuest, palette, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 const changes = page.locator('.scm-view .monaco-list-rows');
 const git = async (command) => {
   const { exitCode, stdout, stderr } = await inGuest(`git ${command}`);
   if (exitCode !== 0) throw new Error(stderr);
   return stdout.trim();
-};
-const palette = async (command) => {
-  await page.keyboard.press('F1');
-  await page.keyboard.insertText(command);
-  await page.locator('.quick-input-list').getByText(command, { exact: true }).first().click();
 };
 
 await test('the guest starts', guestReady);

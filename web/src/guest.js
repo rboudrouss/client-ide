@@ -1,6 +1,6 @@
 import { createKernel } from 'unkernel/web';
 import { serveWasiPrograms } from 'client-ide-wasi';
-import { PROJECT } from './environment.js';
+import { PROJECT } from './projects/current.js';
 import { builtInExtensionFiles } from './extensions/built-in.js';
 import { BUILT_IN_EXTENSIONS } from './extensions/paths.js';
 import { createHttpNetwork } from './network/backend.js';

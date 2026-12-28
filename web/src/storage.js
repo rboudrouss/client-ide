@@ -9,19 +9,35 @@ const settled = (request) => new Promise((resolve, reject) => {
   request.onerror = () => reject(request.error);
 });
 
-function openDatabase() {
-  const request = indexedDB.open('client-ide', 1);
+const DATABASE = 'client-ide';
+const FIRST_PROJECT = 'project';
+const databaseOf = (name) => (name === FIRST_PROJECT ? DATABASE : `${DATABASE}/${name}`);
+
+function openDatabase(name) {
+  const request = indexedDB.open(databaseOf(name), 1);
   request.onupgradeneeded = () => request.result.createObjectStore(STORE);
   return settled(request);
 }
 
 const below = (path) => IDBKeyRange.bound(`${path}/`, `${path}0`, false, true);
 
-export async function openProject(example) {
-  const database = await openDatabase();
+export async function listProjects() {
+  const databases = await indexedDB.databases();
+  const names = databases.filter(({ name }) => name.startsWith(`${DATABASE}/`)).map(({ name }) => name.slice(DATABASE.length + 1));
+  return [FIRST_PROJECT, ...names].sort();
+}
+
+export const deleteProject = (name) => {
+  const request = indexedDB.deleteDatabase(databaseOf(name));
+  return Promise.race([settled(request), new Promise((_, reject) => { request.onblocked = () => reject(new Error(`${name} is open in another tab`)); })]);
+};
+
+export async function openProject(name, initialFiles) {
+  const database = await openDatabase(name);
+  database.onversionchange = () => database.close();
   const store = database.transaction(STORE).objectStore(STORE);
   const [paths, entries] = await Promise.all([settled(store.getAllKeys()), settled(store.getAll())]);
-  const fs = new MemoryFs(paths.length ? undefined : example);
+  const fs = new MemoryFs(paths.length ? undefined : initialFiles);
   paths.forEach((path, i) => {
     const { type, mode, content, target } = entries[i];
     if (type === 'dir') fs.mkdirp(path, { mode });
@@ -52,6 +68,10 @@ export async function openProject(example) {
     const store = database.transaction(STORE, 'readwrite').objectStore(STORE);
     for (const path of changed) save(store, path);
     changed.clear();
+    return new Promise((resolve, reject) => {
+      store.transaction.oncomplete = resolve;
+      store.transaction.onerror = () => reject(store.transaction.error);
+    });
   };
 
   const markChanged = (path) => {
@@ -62,5 +82,5 @@ export async function openProject(example) {
 
   if (!paths.length) for (const name of fs.list('/')) markChanged(`/${name}`);
   addEventListener('pagehide', () => timer && flush());
-  return { fs, markChanged };
+  return { fs, markChanged, flush, isNew: !paths.length };
 }

@@ -4,6 +4,29 @@ const END_SIZE = 22;
 const MAX_COMMENT = 65_535;
 const LOCAL_HEADER_SIZE = 30;
 const STORED = 0;
+const DEFLATED = 8;
+const LOCAL_ENTRY = 0x04034b50;
+const VERSION = 20;
+const UTF8 = 0x0800;
+const MADE_ON_UNIX = 3 << 8;
+const REGULAR_FILE = 0o100000;
+
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => {
+  let value = n;
+  for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+  return value;
+});
+const checksum = (bytes) => ~bytes.reduce((crc, byte) => CRC[(crc ^ byte) & 0xff] ^ (crc >>> 8), -1) >>> 0;
+const fields = (...values) => {
+  const view = new DataView(new ArrayBuffer(values.reduce((total, [size]) => total + size, 0)));
+  let offset = 0;
+  for (const [size, value] of values) {
+    if (size === 4) view.setUint32(offset, value, true);
+    else view.setUint16(offset, value, true);
+    offset += size;
+  }
+  return view.buffer;
+};
 
 const view = async (blob) => new DataView(await blob.arrayBuffer());
 
@@ -45,4 +68,21 @@ export class ZipArchive {
     const stream = this.#blob.slice(start, start + entry.size).stream();
     return entry.method === STORED ? stream : stream.pipeThrough(new DecompressionStream('deflate-raw'));
   }
+}
+
+export async function createZip(files) {
+  const contents = [];
+  const directory = [];
+  let offset = 0;
+  for (const { path, mode, content } of files) {
+    const name = new TextEncoder().encode(path);
+    const compressed = await new Response(new Blob([content]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+    const common = [[2, VERSION], [2, UTF8], [2, DEFLATED], [4, 0], [4, checksum(content)], [4, compressed.byteLength], [4, content.length], [2, name.length], [2, 0]];
+    contents.push(fields([4, LOCAL_ENTRY], ...common), name, compressed);
+    directory.push(fields([4, DIRECTORY_ENTRY], [2, MADE_ON_UNIX | VERSION], ...common, [2, 0], [2, 0], [2, 0], [4, ((REGULAR_FILE | mode) << 16) >>> 0], [4, offset]), name);
+    offset += LOCAL_HEADER_SIZE + name.length + compressed.byteLength;
+  }
+  const size = new Blob(directory).size;
+  const end = fields([4, END_OF_DIRECTORY], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, size], [4, offset], [2, 0]);
+  return new Blob([...contents, ...directory, end], { type: 'application/zip' });
 }
