@@ -3,7 +3,8 @@ import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
 import { PROJECT } from '../projects/current.js';
 import { installPackages } from './packages.js';
-import { languageNamed, LANGUAGES } from './list.js';
+import { LANGUAGES } from './list.js';
+import { languageNamed, TOOLKITS } from './toolkits.js';
 
 async function createExample({ file, content, files }) {
   for (const [path, text] of Object.entries({ ...files, [file]: content })) {
@@ -28,12 +29,18 @@ async function addLanguage(guest, language) {
   terminal.sendText(language.run, false);
 }
 
+const askFor = (guest, choices, title, placeHolder) => async () => {
+  const items = choices.map((language) => ({ label: language.name, description: [...language.packages, ...language.extensions].join(', '), language }));
+  const chosen = await vscode.window.showQuickPick(items, { title, placeHolder });
+  if (chosen) await addLanguage(guest, chosen.language);
+};
+
 export function registerLanguageCommands(guest) {
-  registerCommand({ id: 'language.add', category: 'Languages', title: 'Add a Language...', menu: { id: MenuId.MenubarFileMenu, group: '2_open', order: 20 } }, async () => {
-    const items = LANGUAGES.map((language) => ({ label: language.name, description: [...language.packages, ...language.extensions].join(', '), language }));
-    const chosen = await vscode.window.showQuickPick(items, { title: 'Add a language', placeHolder: 'Installs its tools and its extension, and creates an example' });
-    if (chosen) await addLanguage(guest, chosen.language);
-  });
+  const menu = (order) => ({ id: MenuId.MenubarFileMenu, group: '2_open', order });
+  registerCommand({ id: 'language.add', category: 'Languages', title: 'Add a Language...', menu: menu(20) },
+    askFor(guest, LANGUAGES, 'Add a language', 'Installs its tools and its extension, and creates an example'));
+  registerCommand({ id: 'toolkit.add', category: 'Languages', title: 'Add a Graphical Toolkit...', menu: menu(21) },
+    askFor(guest, TOOLKITS, 'Add a graphical toolkit', 'Installs it and creates an example that opens a window'));
 }
 
 export async function addLanguageIfAsked(guest, { isNew }) {

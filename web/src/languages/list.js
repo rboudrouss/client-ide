@@ -167,8 +167,6 @@ export const LANGUAGES = [
   },
 ];
 
-export const languageNamed = (name) => LANGUAGES.find((language) => language.name.toLowerCase() === name?.toLowerCase());
-
 const MOST_LANGUAGES = 4;
 
 export function languagesOf({ publisher, name, contributes, activationEvents = [] }) {

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { ENVIRONMENT } from '../environment.js';
-import { languageNamed } from '../languages/list.js';
+import { languageNamed } from '../languages/toolkits.js';
 import { LIVE_SESSION } from '../live/address.js';
 import { readLink } from '../share/link.js';
 import { SHARED, storeOpened } from '../share/opened.js';
