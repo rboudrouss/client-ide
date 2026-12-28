@@ -43,6 +43,7 @@ const USES = [
   command('clang++ hello.cpp -o hello-cpp && ./hello-cpp'),
   languageServer('clangd', 'hello.cpp', 'cpp'),
   command('python hello.py'),
+  command('pip install --no-index nothing || true'),
   command('dune exec ./hello.exe'),
   languageServer('ocamllsp', 'hello.ml', 'ocaml'),
   command('dune fmt || true'),
