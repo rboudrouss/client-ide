@@ -172,21 +172,19 @@ The image comes with the standard library compiled, and with gopls's analysis of
 
 ## Download size
 
-The guest's image is an erofs file system compressed with zstd, which the guest's kernel reads by itself: 355 MB instead of 1400. `vm/pack.mjs` starts it once uncompressed, records the files that each language reads, and puts them side by side, so that the page fetches few and large parts. The browser keeps them.
+The guest's image is an erofs file system compressed with zstd, which the guest's kernel reads by itself: 300 MB instead of 1100. `vm/pack.mjs` starts it once uncompressed, records the files that each language reads, and puts them side by side, so that the page fetches few and large parts. The native programs are not in it: the page downloads the module of each one, compressed with brotli, when it first runs. The browser keeps everything.
 
-`make bench-download`, from this machine to itself (Chromium 156, 2026-12-27):
+`make bench-download`, from this machine to itself (Chromium 156, 2026-12-28):
 
 | | First visit | Next visit |
 | --- | --- | --- |
-| Opening the page | 14.8 MB | 0 |
-| A first `make` in C | 23.6 MB | 0 |
-| A C file, which starts clangd | 12.6 MB | 0 |
-| A first `python` | 4.2 MB | 0 |
-| A Python file, which starts basedpyright | 3.2 MB | 0 |
-| A first `dune build` | 8.4 MB | 0 |
-| An OCaml file, which starts ocamllsp | 0 | 0 |
-| A first `go run` | 25.4 MB | 0 |
-| A Go file, which starts gopls | 14.9 MB | 0 |
-| All of it | 107 MB | 0 |
-
-It was 564 MB with the image as it is.
+| Opening the page (a real server compresses its JavaScript) | 24.9 MB, 7.1 s | 0, 3.6 s |
+| `make` in C | 23.6 MB, 1.7 s | 0, 1.1 s |
+| A C file, which starts clangd | 7.5 MB, 2.0 s | 0, 2.0 s |
+| `python` | 2.4 MB, 0.3 s | 0, 0.3 s |
+| A Python file, which starts basedpyright | 3.2 MB, 3.3 s | 0, 2.8 s |
+| `dune build` | 5.9 MB, 1.6 s | 0, 1.3 s |
+| An OCaml file, which starts ocamllsp | 2.2 MB, 1.1 s | 0, 1.2 s |
+| `go run` | 22.5 MB, 4.4 s | 0, 1.3 s |
+| A Go file, which starts gopls | 8.4 MB, 9.0 s | 0, 2.9 s |
+| All of it | 101 MB | 0 |

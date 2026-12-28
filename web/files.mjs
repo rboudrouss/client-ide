@@ -1,4 +1,4 @@
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
@@ -6,8 +6,11 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 export const ISOLATION = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless', 'Document-Isolation-Policy': 'isolate-and-credentialless' };
 
 export function serveFile(root, path, request, response, caching = 'no-cache') {
-  const file = join(root, normalize(join('/', path)));
-  const headers = { ...ISOLATION, 'Accept-Ranges': 'bytes', 'Cache-Control': caching, 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' };
+  const named = join(root, normalize(join('/', path)));
+  const compressed = /\bbr\b/.test(request.headers['accept-encoding'] ?? '') && !request.headers.range && existsSync(`${named}.br`);
+  const file = compressed ? `${named}.br` : named;
+  const headers = { ...ISOLATION, 'Accept-Ranges': 'bytes', 'Cache-Control': caching, 'Content-Type': TYPES[extname(named)] ?? 'application/octet-stream' };
+  if (compressed) headers['Content-Encoding'] = 'br';
   const stats = statSync(file, { throwIfNoEntry: false });
   if (!stats?.isFile()) return response.writeHead(404, headers).end();
   headers['Last-Modified'] = stats.mtime.toUTCString();
