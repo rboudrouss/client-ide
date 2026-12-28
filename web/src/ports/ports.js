@@ -1,0 +1,93 @@
+import { getService, IOpenerService } from '@codingame/monaco-vscode-api';
+import { MenuId } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/common/actions';
+import * as vscode from 'vscode';
+import { registerCommand } from '../commands.js';
+import { addressOf } from './address.js';
+
+const MACHINE = crypto.getRandomValues(new Uint8Array(4)).toHex();
+const EMPTY = new Set([101, 204, 205, 304]);
+const LOCAL_ADDRESS = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d+)/g;
+const LOCAL_ADDRESS_START = new RegExp(`^${LOCAL_ADDRESS.source}`);
+const LISTENING = '0A';
+const LISTENING_PORTS = 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null';
+
+const previewAddress = (port, path) => new URL(addressOf(MACHINE, port, path), window.location.origin).href;
+
+async function answer(guest, { port, path, method, headers, body }) {
+  const vm = await guest;
+  try {
+    const response = await vm.fetch(`http://localhost:${port}${path}`, { method, headers: [...headers, ['accept-encoding', 'identity']], body, redirect: 'manual' });
+    const received = [...response.headers].map(([name, value]) => (name === 'location' ? [name, value.replace(LOCAL_ADDRESS, (_, other) => previewAddress(other, '')).replace(/^\//, `${previewAddress(port, '')}/`)] : [name, value]));
+    return { status: response.status, statusText: response.statusText, headers: received, content: EMPTY.has(response.status) ? null : response.body };
+  } catch (error) {
+    return { status: 502, statusText: 'Bad Gateway', headers: [['content-type', 'text/plain']], content: `Port ${port}: ${error.message}` };
+  }
+}
+
+function serveRequests(guest) {
+  navigator.serviceWorker.addEventListener('message', async ({ data: { request, answer: channel } }) => {
+    if (!request) return;
+    if (request.machine !== MACHINE) {
+      channel.postMessage(undefined);
+      return;
+    }
+    channel.postMessage('accepted');
+    const response = await answer(guest, request);
+    channel.postMessage(response, response.content instanceof ReadableStream ? [response.content] : []);
+  });
+  navigator.serviceWorker.startMessages();
+}
+
+async function listeningPorts(guest) {
+  const vm = await guest;
+  const { stdout } = await vm.exec('sh', ['-c', LISTENING_PORTS]);
+  const ports = stdout.split('\n').map((line) => line.trim().split(/\s+/)).filter(([, , , state]) => state === LISTENING);
+  return [...new Set(ports.map(([, local]) => parseInt(local.split(':')[1], 16)))].sort((a, b) => a - b);
+}
+
+const openPreview = (port, path = '/') => vscode.commands.executeCommand('simpleBrowser.api.open', vscode.Uri.parse(previewAddress(port, path)), { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
+
+const isListening = async (guest, port) => {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if ((await listeningPorts(guest)).includes(port)) return true;
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+  }
+  return false;
+};
+
+const announced = new Set();
+async function announce(guest, port) {
+  if (announced.has(port)) return;
+  announced.add(port);
+  if (!await isListening(guest, port)) {
+    announced.delete(port);
+    return;
+  }
+  const chosen = await vscode.window.showInformationMessage(`A program is listening on port ${port}.`, 'Open Preview', 'Open in New Tab');
+  if (chosen === 'Open Preview') openPreview(port);
+  if (chosen === 'Open in New Tab') window.open(previewAddress(port, '/'));
+}
+
+export function announcePorts(guest, output) {
+  for (const [, port] of output.matchAll(LOCAL_ADDRESS)) announce(guest, Number(port));
+}
+
+const resolver = {
+  async resolveExternalUri(uri) {
+    const [, port] = LOCAL_ADDRESS_START.exec(uri.toString(true)) ?? [];
+    if (!port) return undefined;
+    const resolved = vscode.Uri.parse(previewAddress(port, uri.path || '/')).with({ query: uri.query, fragment: uri.fragment });
+    return { resolved, dispose() {} };
+  },
+};
+
+export async function startPorts(guest) {
+  serveRequests(guest);
+  (await getService(IOpenerService)).registerExternalUriResolver(resolver);
+  registerCommand({ id: 'ports.preview', category: 'Ports', title: 'Open Preview...', menu: { id: MenuId.MenubarViewMenu, group: '4_ports', order: 1 } }, async () => {
+    const ports = await listeningPorts(guest);
+    if (!ports.length) throw new Error('No program is listening on a port.');
+    const port = ports.length === 1 ? String(ports[0]) : await vscode.window.showQuickPick(ports.map(String), { title: 'Open the preview of a port' });
+    if (port) await openPreview(port);
+  });
+}

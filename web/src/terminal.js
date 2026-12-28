@@ -1,6 +1,7 @@
 import { SimpleTerminalBackend, SimpleTerminalProcess } from '@codingame/monaco-vscode-terminal-service-override';
 import * as vscode from 'vscode';
 import { ENVIRONMENT } from './environment.js';
+import { announcePorts } from './ports/ports.js';
 import { PROJECT } from './projects/current.js';
 
 const SHELL = '/bin/bash';
@@ -36,9 +37,14 @@ class GuestProcess extends SimpleTerminalProcess {
   }
 
   async #run() {
-    await this.#process.output.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.#data.fire(text) }));
+    await this.#process.output.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.#show(text) }));
     const { code } = await this.#process.ended;
     this.#exit.fire(code);
+  }
+
+  #show(text) {
+    this.#data.fire(text);
+    announcePorts(this.#guest, text);
   }
 
   input(data) {

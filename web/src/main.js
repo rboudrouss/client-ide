@@ -1,4 +1,5 @@
 import './extensions/linux.js';
+import { setAsDefaultApi } from './extension.js';
 import './workers.js';
 import { getService, ILifecycleService, initialize } from '@codingame/monaco-vscode-api';
 import { LifecyclePhase } from '@codingame/monaco-vscode-api/vscode/vs/workbench/services/lifecycle/common/lifecycle';
@@ -12,6 +13,7 @@ import { GALLERY, installExtensionsInMachine } from './extensions/gallery.js';
 import { NODE_PORT } from './extensions/paths.js';
 import { startServiceWorker } from './extensions/service-worker.js';
 import { HOME } from './environment.js';
+import { startPorts } from './ports/ports.js';
 import { registerProjectCommands } from './projects/commands.js';
 import { addressOf, NAME, PROJECT } from './projects/current.js';
 import { cloneIfAsked, followLink, isFromElsewhere, openCurrentProject } from './projects/open.js';
@@ -66,9 +68,11 @@ await initialize(services(new GuestTerminals(guest)), document.querySelector('#w
   defaultLayout: { editors: readme ? [{ uri: vscode.Uri.file(`${PROJECT}/${readme}`), viewColumn: 1 }] : [], force: false },
 }, { userHome: vscode.Uri.file(HOME) });
 
+await setAsDefaultApi();
 await startSearch(files);
 startLanguageServers(guest, files);
 registerProjectCommands(guest, project.fs);
+startPorts(guest);
 registerLanguageCommands(guest, project.fs);
 if (!vscode.workspace.isTrusted) await (await getService(ILifecycleService)).when(LifecyclePhase.Eventually);
 vscode.commands.executeCommand('workbench.action.terminal.focus');
