@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { preview } from 'vite';
@@ -5,9 +6,16 @@ import { preview } from 'vite';
 export async function openIde({ screenshots, ignored } = {}) {
   const server = process.env.SITE ? undefined : await preview({ configFile: join(import.meta.dirname, '../web/vite.config.mjs'), preview: { port: 0 } });
   const url = process.env.SITE ?? server.resolvedUrls.local[0].replace('localhost', 'ide.localhost');
-  const browser = await chromium.launch();
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  const viewport = { width: 1400, height: 900 };
+  const profile = process.env.PROFILES && mkdtempSync(join(process.env.PROFILES, 'profile-'));
+  const browser = profile ? undefined : await chromium.launch();
+  const context = profile ? await chromium.launchPersistentContext(profile, { viewport }) : await browser.newContext({ viewport });
   let failures = 0;
+  const close = async () => {
+    await context.close();
+    await browser?.close();
+    if (profile) rmSync(profile, { recursive: true });
+  };
 
   const openPage = async () => {
     const page = await context.newPage();
@@ -65,7 +73,7 @@ export async function openIde({ screenshots, ignored } = {}) {
   const inGuest = (command, input) => page.evaluate(([command, input]) => window.vm.exec('sh', ['-c', `cd /home/user/project && ${command}`], { input }), [command, input]);
 
   const finish = async () => {
-    await browser.close();
+    await close();
     process.exit(failures ? 1 : 0);
   };
 
