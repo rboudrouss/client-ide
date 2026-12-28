@@ -93,7 +93,18 @@ const asyncHooks = {
 
 const { Stream: stream } = streams;
 for (const [name, property] of Object.entries(Object.getOwnPropertyDescriptors(streams))) if (!(name in stream)) Object.defineProperty(stream, name, property);
-Object.assign(streams.Readable, { fromWeb: readableFrom, toWeb: (readable) => ReadableStream.from(readable) });
+function toWeb(readable) {
+  const chunks = readable[Symbol.asyncIterator]();
+  return new ReadableStream({
+    async pull(controller) {
+      const { done, value } = await chunks.next();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel: () => chunks.return?.(),
+  });
+}
+Object.assign(streams.Readable, { fromWeb: readableFrom, toWeb });
 streams.Writable.fromWeb = writableTo;
 stream.getDefaultHighWaterMark = () => 65536;
 
