@@ -2,7 +2,11 @@ import { getService, IViewsService } from '@codingame/monaco-vscode-api';
 import { registerCustomView, ViewContainerLocation } from '@codingame/monaco-vscode-workbench-service-override';
 import { renderSVG } from 'uqr';
 import * as vscode from 'vscode';
-import { PROJECT } from '../projects/current.js';
+import { registerCommand } from '../commands.js';
+import { LIVE_SESSION } from '../live/address.js';
+import { live } from '../live/live.js';
+import { HostedRoom, ownName, rememberName } from '../live/room.js';
+import { NAME, PROJECT } from '../projects/current.js';
 import { download } from '../projects/download.js';
 import { readable } from '../space.js';
 import { readContents } from './contents.js';
@@ -18,6 +22,7 @@ const LONG = 8 * 2 ** 10;
 const LONGEST = 2 * 2 ** 20;
 const LONGEST_QR = 1200;
 const DURATIONS = [[1, '1 day'], [7, '7 days'], [30, '30 days'], [365, '1 year']];
+const RIGHTS = [['edit', 'They can edit and run'], ['read', 'They can only look']];
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const sizeOf = (bytes) => (bytes < 1e6 ? `${Math.ceil(bytes / 1000)} KB` : readable(bytes));
 const attribute = (text) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
@@ -46,6 +51,7 @@ const report = (action) => async () => {
 
 class SharePanel {
   #guest;
+  #canWrite;
   #contents;
   #choices = new Map();
   #opened = new Set();
@@ -62,21 +68,27 @@ class SharePanel {
   #tools = element('div');
   #link = element('div');
   #created = element('div');
+  #live = element('div');
+  #rights = 'edit';
+  #name = element('input', { id: 'share-name', value: ownName(), placeholder: 'Your name', onchange: ({ target }) => rememberName(target.value.trim()) });
   #run = element('input', { id: 'share-run', placeholder: 'make && ./hello', spellcheck: false, oninput: () => this.#changed() });
   #port = element('input', { id: 'share-port', type: 'number', min: 1, max: 65535, placeholder: '5173', oninput: () => this.#changed() });
   #others = () => element('div', { className: 'row' },
     element('button', { onclick: report(async () => download(this.#files())) }, 'Download as Zip'),
     element('button', { onclick: report(() => vscode.commands.executeCommand('github.publish')) }, 'Publish to GitHub'));
 
-  node = element('div', { className: 'share' }, this.#what, element('h3', {}, 'When it opens'), this.#tools, element('h3', {}, 'Link'), this.#link, element('h3', {}, 'Other ways'), this.#others(), this.#created);
+  node = element('div', { className: 'share' }, this.#what, element('h3', {}, 'When it opens'), this.#tools, element('h3', {}, 'Link'), this.#link, element('h3', {}, 'Other ways'), this.#others(), this.#created, this.#live);
 
-  constructor(guest) {
+  constructor(guest, { canWrite }) {
     this.#guest = guest;
+    this.#canWrite = canWrite;
+    this.#showLive();
     this.#tools.append(element('p', { className: 'note' }, 'Loading…'));
   }
 
   start() {
     const changes = [
+      live.onChange(() => this.#showLive()),
       vscode.window.onDidChangeActiveTextEditor(() => this.#changed()),
       vscode.window.onDidChangeTextEditorSelection(() => this.#changed()),
       vscode.workspace.onDidSaveTextDocument(() => this.refresh()),
@@ -90,6 +102,7 @@ class SharePanel {
     clearTimeout(this.#timer);
     this.#timer = setTimeout(report(async () => {
       if (this.#contents && !this.node.checkVisibility()) return this.#whenVisible();
+      if (!this.#canWrite) return this.#tools.replaceChildren();
       this.#contents = await readContents(await this.#guest);
       this.#showTools();
       return this.#changed();
@@ -234,6 +247,32 @@ class SharePanel {
     this.#showLink();
   }
 
+  #showLive() {
+    const { room, link } = live;
+    const copy = element('button', { className: 'primary', onclick: report(async () => {
+      await navigator.clipboard.writeText(link);
+      copy.textContent = 'Copied';
+    }) }, 'Copy');
+    const people = () => room.people.map(({ id, name, color }) => element('div', { className: 'person' },
+      element('span', { className: 'dot', style: `background: ${color}` }),
+      element('span', {}, name, id === room.id && element('span', { className: 'detail' }, ' you')),
+      id !== room.id && element('button', { className: 'link', onclick: report(() => room.follow(id)) }, 'Go to')));
+    const stopped = () => [
+      element('p', { className: 'note' }, 'Others join from their browser, see the same files as you type, and use this machine: it stops with this tab.'),
+      element('p', {}, element('label', { htmlFor: 'share-name' }, 'Your name'), this.#name),
+      element('div', { className: 'row' },
+        element('select', { ariaLabel: 'What they can do', onchange: ({ target }) => { this.#rights = target.value; this.#showLive(); } }, RIGHTS.map(([rights, label]) => element('option', { value: rights, selected: rights === this.#rights }, label))),
+        element('button', { className: 'primary', onclick: report(async () => live.start(new HostedRoom(await this.#guest, this.#rights === 'edit'), NAME, this.#rights)) }, 'Start')),
+      this.#rights === 'edit' && element('p', { className: 'warning' }, 'They can do all you can here: files of any project, terminals, and Git with your GitHub sign-in. Invite people you trust.'),
+    ];
+    const started = () => [
+      link && element('textarea', { readOnly: true, rows: 3, value: link, ariaLabel: 'Live link', onfocus: ({ target }) => target.select() }),
+      element('div', { className: 'row' }, link && copy, link && element('button', { onclick: () => live.end() }, 'End Session')),
+      ...people(),
+    ];
+    this.#live.replaceChildren(...[element('h3', {}, 'Live session'), ...(room ? started() : LIVE_SESSION ? [] : stopped())].filter(Boolean));
+  }
+
   #showCreated() {
     const links = createdLinks();
     this.#created.replaceChildren(...(links.length ? [element('h3', {}, 'Short links')] : []), ...links.map((link) => element('div', { className: 'created' },
@@ -248,7 +287,19 @@ class SharePanel {
   }
 }
 
-export function registerSharePanel(guest) {
+export function showLiveStatus() {
+  const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 1000);
+  registerCommand({ id: 'share.live', category: 'Share', title: 'Show Live Session' }, openSharePanel);
+  item.command = 'client-ide.share.live';
+  live.onChange(() => {
+    if (!live.room) return item.hide();
+    item.text = `$(broadcast) Live: ${live.room.people.length}`;
+    item.tooltip = live.room.people.map(({ name }) => name).join(', ');
+    return item.show();
+  });
+}
+
+export function registerSharePanel(guest, machine) {
   document.head.append(element('style', {}, styles));
   registerCustomView({
     id: VIEW,
@@ -257,7 +308,7 @@ export function registerSharePanel(guest) {
     order: 6,
     location: ViewContainerLocation.Sidebar,
     renderBody(container) {
-      const panel = new SharePanel(guest);
+      const panel = new SharePanel(guest, machine);
       container.append(panel.node);
       return panel.start();
     },

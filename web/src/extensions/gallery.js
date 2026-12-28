@@ -7,6 +7,7 @@ import { WebWorkerExtensionHost } from '@codingame/monaco-vscode-extensions-serv
 import { basename } from '@jspm/core/nodelibs/path';
 import { Uri } from 'vscode';
 import { installLanguagesOf } from '../languages/extensions.js';
+import { LIVE_SESSION } from '../live/address.js';
 import { tarStream } from '../tar.js';
 import { ZipArchive } from '../zip.js';
 import { APPLICATION, archivePath, BUILT_IN_EXTENSIONS, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA, inMachine } from './paths.js';
@@ -105,6 +106,15 @@ export function installExtensionsInMachine(machine) {
     await Promise.all([unpack(vm, directory, archive), installLanguagesOf(installed.manifest, vm)]);
     return installed;
   };
+
+  if (LIVE_SESSION) {
+    const { scanUserExtensions } = scanner;
+    scanner.scanUserExtensions = async function scanExtensionsOfHost(...args) {
+      const [extensions, { files }] = await Promise.all([scanUserExtensions.apply(this, args), machine]);
+      const present = new Set((await files.readdir(EXTENSIONS).catch(() => [])).map(({ name }) => name));
+      return extensions.filter(({ location }) => present.has(basename(location.path)));
+    };
+  }
 
   const { removeExtension } = scanner;
   scanner.removeExtension = async function removeInstalledExtension(extension, ...rest) {

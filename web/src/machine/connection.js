@@ -3,13 +3,11 @@ const HOST_LOCK = `${MACHINE_LOCK}/`;
 const RESET = 'client-ide.reset';
 const RESTART = 'client-ide.restart';
 
-const forever = new Promise(() => {});
-
 const hold = (name, options = {}) => new Promise((resolve) => {
-  navigator.locks.request(name, options, (lock) => {
-    resolve(Boolean(lock));
-    return lock ? forever : undefined;
-  });
+  navigator.locks.request(name, options, (lock) => new Promise((release) => {
+    resolve(lock ? release : undefined);
+    if (!lock) release();
+  }));
 });
 
 const tellServiceWorker = (message, port) => navigator.serviceWorker.controller.postMessage(message, [port]);
@@ -41,14 +39,22 @@ async function joinMachine() {
   return (page, port) => tellServiceWorker({ host: host.name.slice(HOST_LOCK.length), page }, port);
 }
 
-export async function openMachinePort(name) {
-  const lock = `client-ide-page/${crypto.randomUUID()}`;
+async function findMachine() {
   new BroadcastChannel(RESTART).onmessage = () => window.location.reload();
-  const [isHost] = await Promise.all([hold(MACHINE_LOCK, { ifAvailable: true }), hold(lock)]);
-  const connect = await (isHost ? hostMachine() : joinMachine());
+  return await hold(MACHINE_LOCK, { ifAvailable: true }) ? hostMachine() : joinMachine();
+}
+
+let found;
+
+export function connectToMachine(name, guest) {
+  const lock = `client-ide-page/${crypto.randomUUID()}`;
   const { port1, port2 } = new MessageChannel();
-  connect({ name, lock }, port2);
-  return port1;
+  found ??= findMachine();
+  const connected = Promise.all([found, hold(lock)]).then(([connect, release]) => {
+    connect({ name, lock, guest }, port2);
+    return release;
+  });
+  return { port: port1, close: async () => (await connected)() };
 }
 
 export function resetMachine() {

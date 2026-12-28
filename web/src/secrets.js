@@ -10,3 +10,14 @@ export const secrets = {
   delete: (key) => run('readwrite', (store) => store.delete(key)),
   keys: () => run('readonly', (store) => store.getAllKeys()),
 };
+
+export function temporarySecrets() {
+  const kept = new Map();
+  return {
+    type: 'in-memory',
+    get: async (key) => kept.get(key),
+    set: async (key, value) => void kept.set(key, value),
+    delete: async (key) => void kept.delete(key),
+    keys: async () => [...kept.keys()],
+  };
+}

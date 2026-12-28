@@ -1,5 +1,3 @@
-import { openMachinePort } from './connection.js';
-
 const FILE_OPERATIONS = ['stat', 'lstat', 'readdir', 'read', 'write', 'mkdir', 'rename', 'remove'];
 
 class RemoteProcess {
@@ -29,8 +27,8 @@ export class RemoteMachine {
   #watched = new Map();
   #next = 1;
 
-  static async connect(name) {
-    const machine = new RemoteMachine(await openMachinePort(name));
+  static async connect(port) {
+    const machine = new RemoteMachine(port);
     return Object.assign(machine, await machine.#call('open'));
   }
 

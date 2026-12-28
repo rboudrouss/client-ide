@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { defineConfig } from 'vite';
 import { ISOLATION, serveFile } from './files.mjs';
+import { serveLive } from '../server/live.mjs';
 import { createShares } from '../server/shares.mjs';
 import { proxy } from './proxy.mjs';
 
@@ -20,11 +21,12 @@ const vscodeStyles = {
 
 const files = {
   name: 'files',
-  configureServer: ({ middlewares }) => serveOut(middlewares),
-  configurePreviewServer: ({ middlewares }) => serveOut(middlewares),
+  configureServer: ({ middlewares, httpServer }) => serveOut(middlewares, httpServer),
+  configurePreviewServer: ({ middlewares, httpServer }) => serveOut(middlewares, httpServer),
 };
 
-const serveOut = (middlewares) => {
+const serveOut = (middlewares, server) => {
+  serveLive(server);
   middlewares.use('/api/shares', createShares(join(OUT, 'shares')));
   middlewares.use('/files', (request, response) => serveFile(OUT, new URL(request.url, 'http://localhost').pathname, request, response));
   for (const directory of DELIVERED) middlewares.use(`/${directory}`, (request, response) => serveFile(join(OUT, directory), new URL(request.url, 'http://localhost').pathname, request, response));

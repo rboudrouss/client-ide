@@ -21,6 +21,10 @@ import { cloneIfAsked, followLink, isFromElsewhere, reportBrokenLink } from './p
 import { GuestFiles } from './files.js';
 import { addLanguageIfAsked, registerLanguageCommands } from './languages/commands.js';
 import { startLanguageServers } from './language-servers.js';
+import { LIVE_SESSION } from './live/address.js';
+import { enterSession, showEnd } from './live/guest.js';
+import { joinSession } from './live/session.js';
+import { connectToMachine } from './machine/connection.js';
 import { RemoteMachine } from './machine/remote.js';
 import './extensions/built-in.js';
 import './extensions/restart.js';
@@ -30,17 +34,18 @@ import { watchSpace } from './space.js';
 import { startSearch } from './search.js';
 import { arrangeEmbedded } from './share/arrange-embedded.js';
 import { finishOpening } from './share/opened.js';
-import { registerSharePanel } from './share/panel.js';
+import { registerSharePanel, showLiveStatus } from './share/panel.js';
 import { startWorker } from './service-worker/start.js';
-import { secrets } from './secrets.js';
+import { secrets, temporarySecrets } from './secrets.js';
 import { services } from './services.js';
 import { GuestTerminals } from './terminal.js';
 
 await followLink();
 document.title = NAME;
 await startWorker('service');
-const machine = await RemoteMachine.connect(NAME);
-const guest = machine.ready().then(() => restoreExtensions(machine));
+const session = LIVE_SESSION && await joinSession().catch(({ message }) => showEnd(message));
+const machine = await (session ? Promise.race([RemoteMachine.connect(session.port), session.ended.then(showEnd)]) : RemoteMachine.connect(connectToMachine(NAME).port));
+const guest = machine.ready().then(() => (session ? machine : restoreExtensions(machine)));
 guest.then(() => { window.vm = machine; });
 machine.on('otherVersion', announceNewVersion);
 
@@ -64,7 +69,7 @@ const openNodePort = () => {
   guest.then((vm) => vm.serveNode(port2));
   return port1;
 };
-registerSharePanel(guest);
+registerSharePanel(guest, machine);
 
 const openWorkspace = async (workspace) => {
   const { path } = workspace?.folderUri ?? {};
@@ -76,8 +81,8 @@ const readme = (await machine.files.readdir(PROJECT)).map(({ name }) => name).fi
 
 await initialize(services(new GuestTerminals(guest)), document.querySelector('#workbench'), {
   workspaceProvider: { trusted: true, workspace: { folderUri: vscode.Uri.file(PROJECT) }, open: openWorkspace },
-  enableWorkspaceTrust: isFromElsewhere() && !IS_EMBEDDED,
-  secretStorageProvider: secrets,
+  enableWorkspaceTrust: isFromElsewhere() && !IS_EMBEDDED && !session,
+  secretStorageProvider: session ? temporarySecrets() : secrets,
   enabledExtensionProposedApi: [],
   productConfiguration: { nameShort: 'client-ide', nameLong: 'client-ide', extensionsGallery: GALLERY, linkProtectionTrustedDomains: ['https://github.com', 'https://open-vsx.org', ORIGIN] },
   get messagePorts() { return new Map([[NODE_PORT, openNodePort()]]); },
@@ -87,14 +92,16 @@ await initialize(services(new GuestTerminals(guest)), document.querySelector('#w
 await setAsDefaultApi();
 (await getService(ITaskService)).registerSupportedExecutions(true, true, true);
 await startSearch(files);
-startLanguageServers(guest, files);
+if (machine.canWrite) startLanguageServers(guest, files);
 registerProjectCommands(guest);
 startPorts(guest);
-watchSpace(guest, machine, files);
+showLiveStatus();
+if (session) enterSession(session);
+else watchSpace(guest, machine, files);
 watchVersion();
 reportBrokenLink();
 if (IS_EMBEDDED) arrangeEmbedded();
 registerLanguageCommands(guest);
 if (!vscode.workspace.isTrusted) await (await getService(ILifecycleService)).when(LifecyclePhase.Eventually);
-vscode.commands.executeCommand('workbench.action.terminal.focus');
+if (machine.canWrite) vscode.commands.executeCommand('workbench.action.terminal.focus');
 await Promise.all([addLanguageIfAsked(guest, machine), cloneIfAsked(guest, machine), finishOpening(guest)]);

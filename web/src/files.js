@@ -23,12 +23,13 @@ const fail = (code) => {
 export class GuestFiles {
   #machine;
   #changes = new vscode.EventEmitter();
-  capabilities = FileSystemProviderCapabilities.FileReadWrite | FileSystemProviderCapabilities.PathCaseSensitive;
+  capabilities;
   onDidChangeCapabilities = new vscode.EventEmitter().event;
   onDidChangeFile = this.#changes.event;
 
   constructor(machine) {
     this.#machine = machine;
+    this.capabilities = FileSystemProviderCapabilities.FileReadWrite | FileSystemProviderCapabilities.PathCaseSensitive | (machine.canWrite ? 0 : FileSystemProviderCapabilities.Readonly);
     machine.on('changes', (changes) => this.#changes.fire(changes.map(({ type, path }) => ({ type: PROJECT_CHANGES[type] ?? FileChangeType.UPDATED, resource: vscode.Uri.file(path) }))));
   }
 

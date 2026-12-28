@@ -59,3 +59,6 @@
 .share .created span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share .qr { width: 100%; max-width: 220px; margin: 8px 0; padding: 8px; box-sizing: border-box; border-radius: 4px; background: white; }
 .share .qr svg { display: block; width: 100%; height: auto; }
+.share .person { display: flex; gap: 8px; align-items: center; }
+.share .person span:nth-child(2) { flex: 1; }
+.share .dot { width: 10px; height: 10px; border-radius: 50%; }

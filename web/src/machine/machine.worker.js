@@ -4,6 +4,7 @@ import { serveNodePrograms } from '../node/programs.js';
 import { bootMachine } from './boot.js';
 import { deleteProject as deleteStoredProject } from '../storage.js';
 import { MountedProject } from './project.js';
+import { IDLE_MACHINE, readerOf } from './reader.js';
 import { PageService } from './service.js';
 import { withShortcuts } from './shortcuts.js';
 
@@ -26,14 +27,23 @@ function projectNamed(name) {
   return opening.get(name);
 }
 
+const EVERYTHING = { machine, files, node, deleteProject, canWrite: true };
+
+function rightsOf(guest, project) {
+  if (guest !== 'read') return { ...EVERYTHING, ...(guest && { deleteProject: undefined }) };
+  const readable = readerOf(project, files);
+  return { ready: machine, machine: IDLE_MACHINE, files: readable, node: new NodeHost(IDLE_MACHINE, readable), canWrite: false };
+}
+
 async function deleteProject(name, page) {
   if ([...pages].some((other) => other !== page && other.name === name)) throw new Error(`${name} is open in another tab`);
   await (opening.has(name) ? (await opening.get(name)).delete() : deleteStoredProject(name));
 }
 
-addEventListener('message', ({ data: { start, port, name, lock } }) => {
+addEventListener('message', ({ data: { start, port, name, lock, guest } }) => {
   if (start) return boot(bootMachine({ ...start, announce }));
-  const page = new PageService({ port, name, machine, files, node, project: projectNamed(name), deleteProject });
+  const project = projectNamed(name);
+  const page = new PageService({ port, name, project, ...rightsOf(guest, project) });
   pages.add(page);
   return navigator.locks.request(lock, { mode: 'shared' }, () => {
     pages.delete(page);

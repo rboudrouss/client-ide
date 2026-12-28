@@ -411,7 +411,10 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/debug-go.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/debug-node.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/languages.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/live.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/machine.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/share.mjs
 	node tests/network.mjs $(OUT)
 
 bench: all $(SRC)/lua/.fetched $(SRC)/sqlite/.fetched
@@ -428,7 +431,8 @@ COOLIFY_APP ?=
 TAG = $(shell git rev-parse --short HEAD)
 
 container: image site
-	docker build --build-context out=$(OUT) --build-context web=web --build-context server=server -t $(CONTAINER):$(TAG) deploy
+	node_modules/.bin/esbuild server/server.mjs --bundle --platform=node --format=cjs --log-level=warning --outfile=$(OUT)/server/server.cjs
+	docker build --build-context out=$(OUT) --build-context web=web -t $(CONTAINER):$(TAG) deploy
 
 deploy: container
 	docker push $(CONTAINER):$(TAG)

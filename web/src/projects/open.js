@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ENVIRONMENT } from '../environment.js';
 import { languageNamed } from '../languages/list.js';
+import { LIVE_SESSION } from '../live/address.js';
 import { readLink } from '../share/link.js';
 import { SHARED, storeOpened } from '../share/opened.js';
 import { listProjects } from '../storage.js';
@@ -36,6 +37,7 @@ let brokenLink;
 export const reportBrokenLink = () => brokenLink && vscode.window.showErrorMessage(`The link could not be opened: ${brokenLink}`);
 
 export async function followLink() {
+  if (LIVE_SESSION) return undefined;
   try {
     const shared = await readLink(window.location.hash);
     if (shared) return leaveFor(addressOf(await storeOpened(shared)));

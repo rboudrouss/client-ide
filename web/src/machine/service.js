@@ -10,6 +10,8 @@ export class PageService {
   #node;
   #project;
   #deleteProject;
+  #ready;
+  #canWrite;
   #processes = new Set();
   #watched = new Map();
   #listener = {
@@ -17,7 +19,7 @@ export class PageService {
     onFailure: (error) => this.announce('projectNotSaved', error?.message),
   };
 
-  constructor({ port, name, machine, files, node, project, deleteProject }) {
+  constructor({ port, name, machine, files, node, project, deleteProject, canWrite, ready = machine }) {
     this.#port = port;
     this.#machine = machine;
     this.#files = files;
@@ -25,6 +27,8 @@ export class PageService {
     this.name = name;
     this.#project = project;
     this.#deleteProject = deleteProject;
+    this.#ready = ready;
+    this.#canWrite = canWrite;
     port.onmessage = ({ data: { id, method, args } }) => this.#serve(id, method, args);
   }
 
@@ -45,11 +49,11 @@ export class PageService {
 
   async $open() {
     const { root } = await this.#project;
-    return { result: { root, isNew: (await this.#project).attach(this.#listener) } };
+    return { result: { root, canWrite: this.#canWrite, isNew: (await this.#project).attach(this.#listener) } };
   }
 
   async $ready() {
-    await Promise.all([this.#machine, (await this.#project).mounted]);
+    await Promise.all([this.#ready, (await this.#project).mounted]);
     return NOTHING;
   }
 
@@ -85,6 +89,7 @@ export class PageService {
   }
 
   async $remove(path) {
+    if (!this.#canWrite) await this.#files.unlink(path);
     const { type } = await this.#files.lstat(path);
     if (type !== 'dir') return { result: await this.#files.unlink(path) };
     const project = await this.#project;
@@ -98,6 +103,7 @@ export class PageService {
   }
 
   async $deleteProject(name) {
+    if (!this.#deleteProject) throw new Error('Only the owner of the project deletes it.');
     await this.#deleteProject(name, this);
     return NOTHING;
   }
