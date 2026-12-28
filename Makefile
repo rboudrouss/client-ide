@@ -390,6 +390,7 @@ preview: image site
 	$(VITE) preview -c web/vite.config.mjs
 
 test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
+	node tests/command-check.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/clangd.mjs $(OUT)

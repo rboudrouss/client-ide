@@ -4,6 +4,8 @@ import { installPackages } from '../languages/packages.js';
 import { IS_EMBEDDED, NAME, PROJECT } from '../projects/current.js';
 import { openPort } from '../ports/ports.js';
 import { openDatabase, openProject, settled, STORE } from '../storage.js';
+import { secrets } from '../secrets.js';
+import { doubtsAbout } from './command-check.js';
 
 const DATABASE = 'client-ide-opened-links';
 export const SHARED = 'shared-';
@@ -55,7 +57,7 @@ async function restoreRepository(vm, { url, commit, deleted }, changed) {
 
 const listed = (title, names) => (names.length ? [`${title}: ${names.join(', ')}`] : []);
 
-async function setUp(vm, { packages, extensions, run, port }) {
+async function setUp(vm, { packages, extensions }) {
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Preparing the project' }, async (progress) => {
     if (packages.length) await installPackages(vm, packages, progress);
     for (const extension of extensions) {
@@ -63,16 +65,42 @@ async function setUp(vm, { packages, extensions, run, port }) {
       await vscode.commands.executeCommand('workbench.extensions.installExtension', extension);
     }
   });
-  if (!run) return;
+}
+
+async function runCommand(vm, { run, port }) {
   const terminal = vscode.window.activeTerminal ?? vscode.window.createTerminal();
   terminal.show(true);
   terminal.sendText(run);
   if (port) await openPort(vm, port);
 }
 
-async function isAccepted(detail) {
+async function untilTrusted() {
   if (!vscode.workspace.isTrusted) await new Promise((resolve) => { vscode.workspace.onDidGrantWorkspaceTrust(resolve); });
-  return vscode.window.showInformationMessage('Set up this project?', { modal: true, detail: `Its link asks for this:\n\n${detail.join('\n')}` }, 'Set Up');
+}
+
+const KEYS = 'cd && ls -d .git-credentials .config/gh/hosts.yml .netrc .ssh/id_* 2>/dev/null | head -1';
+
+const GITHUB_SIGN_IN = 'github.auth';
+
+async function hasGitHubSignIn() {
+  const key = (await secrets.keys()).find((name) => name.includes(GITHUB_SIGN_IN));
+  const value = key && await secrets.get(key);
+  return Boolean(value) && value !== '[]';
+}
+
+async function isSignedIn(vm) {
+  const [hasAccount, { stdout }] = await Promise.all([hasGitHubSignIn(), vm.exec('sh', ['-c', KEYS], { env: ENVIRONMENT })]);
+  return hasAccount || stdout !== '';
+}
+
+const isAccepted = (detail) => vscode.window.showInformationMessage('Set up this project?', { modal: true, detail: `Its link asks for this:\n\n${detail.join('\n')}` }, 'Set Up');
+
+async function isCommandAccepted(run, doubts) {
+  const detail = `${run}\n\nIt comes from the link, and you are signed in to GitHub: a program can use your sign-in to read your private repositories and change them.\n\n${doubts.join('\n')}`;
+  const [accept, copy, refuse] = [{ title: 'Run Anyway' }, { title: 'Copy Command' }, { title: "Don't Run", isCloseAffordance: true }];
+  const answer = await vscode.window.showWarningMessage('Run this command?', { modal: true, detail }, accept, copy, refuse);
+  if (answer === copy) await vscode.env.clipboard.writeText(run);
+  return answer === accept;
 }
 
 async function showFile(file, line) {
@@ -80,19 +108,28 @@ async function showFile(file, line) {
   await vscode.window.showTextDocument(vscode.Uri.file(`${PROJECT}/${file}`), { preview: false, selection: new vscode.Range(start, start) });
 }
 
+async function prepare(vm, { packages, extensions, run, port }) {
+  await untilTrusted();
+  const doubts = run && await isSignedIn(vm) ? doubtsAbout(run, await vm.projectFiles(['.git'])) : [];
+  const detail = [...listed('Packages', packages), ...listed('Extensions', extensions), ...(run && !doubts.length ? [`Command: ${run}`] : [])];
+  if (detail.length && !IS_EMBEDDED && !await isAccepted(detail)) return;
+  await setUp(vm, { packages, extensions });
+  if (run && (!doubts.length || await isCommandAccepted(run, doubts))) await runCommand(vm, { run, port });
+}
+
 export async function finishOpening(guest) {
   if (!NAME.startsWith(SHARED)) return;
   const opened = await settings('readonly', (store) => store.get(NAME));
   if (!opened) return;
   const vm = await guest;
-  const { origin, changed, file, line = 1, run, port } = opened;
+  const { origin, changed, file, line = 1, port } = opened;
+  const run = typeof opened.run === 'string' ? opened.run.trim() : '';
   if (origin) {
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Fetching ${origin.url}` }, () => restoreRepository(vm, origin, changed));
   }
   if (file && isInside({ path: file })) await showFile(file, line).catch(console.warn);
   const [packages, extensions] = [(opened.packages ?? []).filter(isPackage), (opened.extensions ?? []).filter(isExtension)];
   await settings('readwrite', (store) => store.put({ packages, extensions, run, port }, NAME));
-  const detail = [...listed('Packages', packages), ...listed('Extensions', extensions), ...(run ? [`Command: ${run}`] : [])];
-  if (detail.length && (IS_EMBEDDED || await isAccepted(detail))) await setUp(vm, { packages, extensions, run, port });
+  if (packages.length || extensions.length || run) await prepare(vm, { packages, extensions, run, port });
   await settings('readwrite', (store) => store.delete(NAME));
 }
