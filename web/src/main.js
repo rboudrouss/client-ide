@@ -17,6 +17,7 @@ import { startLanguageServers } from './language-servers.js';
 import { MachineFiles } from './machine-files.js';
 import { NodeHost } from './node/host.js';
 import './ocaml.js';
+import { startSearch } from './search.js';
 import { services } from './services.js';
 import { openProject } from './storage.js';
 import { GuestTerminals } from './terminal.js';
@@ -50,5 +51,6 @@ await initialize(services(new GuestTerminals(guest)), document.querySelector('#w
   defaultLayout: { editors: [{ uri: vscode.Uri.file(`${PROJECT}/README.md`), viewColumn: 1 }], force: false },
 }, { userHome: vscode.Uri.file('/home/user') });
 
+await startSearch(files);
 await vscode.commands.executeCommand('workbench.action.terminal.focus');
 startLanguageServers(guest, files);

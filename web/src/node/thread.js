@@ -1,10 +1,8 @@
 import THREAD_WORKER from './thread.worker.js?worker&url';
 import { readableFrom, writableTo } from './streams.js';
 
-const NativeWorker = globalThis.Worker;
-
-export function startThread({ bridge }, settings, { message, error, exit }) {
-  const worker = new NativeWorker(new URL(THREAD_WORKER, import.meta.url), { type: 'module', name: settings.script });
+export function startThread({ bridge, Worker }, settings, { message, error, exit }) {
+  const worker = new Worker(new URL(THREAD_WORKER, import.meta.url), { type: 'module', name: settings.script });
   const host = bridge.openPort();
   const { port1, port2 } = new MessageChannel();
   const [stdin, stdout, stderr] = Array.from({ length: 3 }, () => new TransformStream());

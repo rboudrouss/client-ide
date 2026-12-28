@@ -37,6 +37,7 @@ const serviceWorker = {
 
 const COMPATIBLE = `(['web', productTargetPlatform].includes(extensionTargetPlatform)
   || (extensionTargetPlatform === 'linux-arm64' && !allTargetPlatforms.includes('alpine-arm64')))`;
+const UNIVERSAL = 'extensionTargetPlatform === TargetPlatform.UNIVERSAL';
 const machinePlatform = {
   name: 'extensions-for-the-machine',
   transform(code, id) {
@@ -44,7 +45,9 @@ const machinePlatform = {
       return code.replace(/const CURRENT_TARGET_PLATFORM = .*;/, "const CURRENT_TARGET_PLATFORM = 'alpine-arm64';");
     }
     if (/extensionManagement\/common\/extensionManagement\.js/.test(id)) {
-      return code.replace('extensionTargetPlatform === productTargetPlatform', COMPATIBLE);
+      return code
+        .replace('extensionTargetPlatform === productTargetPlatform', COMPATIBLE)
+        .replace(UNIVERSAL, `${UNIVERSAL} && !['alpine-arm64', 'linux-arm64'].some((platform) => allTargetPlatforms.includes(platform))`);
     }
     return undefined;
   },

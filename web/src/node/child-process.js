@@ -1,5 +1,6 @@
 import { Buffer } from '@jspm/core/nodelibs/buffer';
 import EventEmitter from '@jspm/core/nodelibs/events';
+import { newPid } from './process.js';
 import { startThread } from './thread.js';
 import { readableFrom, writableTo } from './streams.js';
 
@@ -7,6 +8,7 @@ const PROMISIFIED = Symbol.for('nodejs.util.promisify.custom');
 const SIGNALS = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 4: 'SIGILL', 6: 'SIGABRT', 7: 'SIGBUS', 8: 'SIGFPE', 9: 'SIGKILL', 11: 'SIGSEGV', 13: 'SIGPIPE', 14: 'SIGALRM', 15: 'SIGTERM' };
 const signalName = (signal = 'SIGTERM') => SIGNALS[signal] ?? signal;
 const environment = (env) => Object.fromEntries(Object.entries(env).filter(([, value]) => value !== undefined).map(([name, value]) => [name, String(value)]));
+export const asJson = (message) => JSON.parse(JSON.stringify(message));
 const asPath = (path) => (path instanceof URL || path?.protocol === 'file:' ? decodeURIComponent(path.pathname) : path);
 
 function normalize(file, args, options) {
@@ -106,7 +108,7 @@ export function createChildProcess(runtime) {
     constructor(script, args, options) {
       super();
       this.connected = true;
-      this.pid = 100_000 + Math.floor(Math.random() * 100_000);
+      this.pid = newPid();
       this.spawnfile = process.execPath;
       this.spawnargs = [process.execPath, script, ...args];
       this.#thread = startThread(runtime, {
@@ -122,7 +124,7 @@ export function createChildProcess(runtime) {
 
     send(message, ...rest) {
       const callback = rest.at(-1);
-      this.#thread.postMessage(message);
+      this.#thread.postMessage(asJson(message));
       if (typeof callback === 'function') process.nextTick(callback, null);
       return true;
     }

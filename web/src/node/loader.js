@@ -143,8 +143,9 @@ export class Loader {
     const require = (request) => this.builtin(request) ?? this.#external(request, filename) ?? this.load(this.resolve(request, filename));
     require.resolve = (request, options) => {
       if (this.builtin(request)) return request;
-      const [from] = options?.paths ?? [];
-      return this.resolve(request, from ? join(from, 'noop.js') : filename);
+      const origins = options?.paths?.map((path) => join(path, 'noop.js')) ?? [filename];
+      const found = origins.map((origin) => this.#find(request, dirname(origin), REQUIRED)).find(Boolean);
+      return found ? this.#fs.realpathSync(found) : this.resolve(request, origins[0] ?? filename);
     };
     require.resolve.paths = (request) => (request.startsWith('.') ? [dirname(filename)] : [...this.#parents(dirname(filename))].map((parent) => join(parent, 'node_modules')));
     require.cache = this.cache;

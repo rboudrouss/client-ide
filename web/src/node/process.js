@@ -3,6 +3,9 @@ import { Writable } from '@jspm/core/nodelibs/stream';
 
 export const EXEC_PATH = '/usr/lib/client-ide/node';
 const VERSION = '24.13.0';
+const FIRST_PAGE_PID = 1_000_000;
+let nextPid = FIRST_PAGE_PID + Math.floor(Math.random() * 1_000_000);
+export const newPid = () => nextPid++;
 const started = performance.now();
 
 const outputTo = (fd, print) => Object.assign(new Writable({
@@ -15,7 +18,7 @@ const outputTo = (fd, print) => Object.assign(new Writable({
 
 export class ExitSignal extends Error {}
 
-export function createProcess({ env, cwd, pid = 1, argv, stdin, parent, bridge }) {
+export function createProcess({ env, cwd, pid = newPid(), argv, stdin, parent, bridge }) {
   let directory = cwd;
   const print = (output) => (bytes) => (parent ? parent.print(output, bytes) : console[output === 'stdout' ? 'log' : 'error'](new TextDecoder().decode(bytes).replace(/\n$/, '')));
   const process = Object.defineProperty(new EventEmitter(), Symbol.toStringTag, { value: 'process' });
@@ -65,9 +68,13 @@ export function createProcess({ env, cwd, pid = 1, argv, stdin, parent, bridge }
     getegid: () => 1000,
     getgroups: () => [1000],
     emitWarning: (warning) => console.warn(String(warning)),
-    binding: () => { throw new Error('process.binding is not available in a browser'); },
+    binding: () => ({}),
     abort: () => process.exit(134),
     kill: (target, signal = 'SIGTERM') => {
+      if (target >= FIRST_PAGE_PID) {
+        if (target === pid && signal !== 0) process.exit(143);
+        return true;
+      }
       const { exitCode } = bridge.callSync('exec', ['sh', ['-c', `kill -${signal === 0 ? 0 : String(signal).replace(/^SIG/, '')} ${Number(target)}`]]);
       if (exitCode !== 0) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH', errno: -3, syscall: 'kill' });
       return true;

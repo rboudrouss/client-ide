@@ -1,9 +1,11 @@
+import { FileAccess } from '@codingame/monaco-vscode-api/vscode/vs/base/common/network';
 import { WebExtensionsScannerService } from '@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensionManagement/browser/webExtensionsScannerService';
 import { ExtensionManifestPropertiesService } from '@codingame/monaco-vscode-api/vscode/vs/workbench/services/extensions/common/extensionManifestPropertiesService';
+import { ExtensionManagementService } from '@codingame/monaco-vscode-extension-gallery-service-override/vscode/vs/workbench/services/extensionManagement/common/extensionManagementService';
 import { WebExtensionManagementService } from '@codingame/monaco-vscode-extension-gallery-service-override/vscode/vs/workbench/services/extensionManagement/common/webExtensionManagementService';
 import { WebWorkerExtensionHost } from '@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensions/browser/webWorkerExtensionHost';
 import { Uri } from 'vscode';
-import { archivePath, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA } from './paths.js';
+import { archivePath, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA, inMachine } from './paths.js';
 
 const OPEN_VSX = 'https://open-vsx.org/vscode';
 const MACHINE_PLATFORM = 'alpine-arm64';
@@ -46,17 +48,24 @@ export function installExtensionsInMachine(machine) {
   };
 
   ExtensionManifestPropertiesService.prototype.getExtensionKind = () => ['web'];
+  ExtensionManagementService.prototype.checkInstallingExtensionOnWeb = async () => {};
   WebExtensionManagementService.prototype.getTargetPlatform = async () => MACHINE_PLATFORM;
 
   const { _createExtHostInitData: createInitData } = WebWorkerExtensionHost.prototype;
   WebWorkerExtensionHost.prototype._createExtHostInitData = async function createInitDataInMachine() {
-    const { environment, ...data } = await createInitData.call(this);
+    const { environment, extensions, ...data } = await createInitData.call(this);
     return {
       ...data,
+      extensions: { ...extensions, allExtensions: inMachine(extensions.allExtensions, Uri.file) },
       logsLocation: Uri.file(`${EXTENSIONS_DATA}/logs`),
       environment: { ...environment, globalStorageHome: Uri.file(`${EXTENSIONS_DATA}/globalStorage`), workspaceStorageHome: Uri.file(`${EXTENSIONS_DATA}/workspaceStorage`) },
     };
   };
+
+  const { uriToBrowserUri } = FileAccess;
+  FileAccess.uriToBrowserUri = (uri) => (uri.scheme === 'file' && uri.path.startsWith(`${EXTENSIONS}/`)
+    ? Uri.parse(window.location.origin).with({ path: uri.path })
+    : uriToBrowserUri.call(FileAccess, uri));
 
   const scanner = WebExtensionsScannerService.prototype;
   scanner.toWebExtensionFromGallery = async function toWebExtensionFromGallery(extension, metadata) {

@@ -46,7 +46,8 @@ export async function openIde({ screenshots, ignored } = {}) {
     await search.click();
     await page.keyboard.press('Control+a');
     await page.keyboard.insertText(`@id:${id}`);
-    const extension = page.locator('.extensions-list .monaco-list-row').first();
+    const extension = page.locator('.extensions-list .monaco-list-row');
+    await page.waitForFunction(() => document.querySelectorAll('.extensions-list .monaco-list-row').length === 1, undefined, { timeout: 20_000 });
     await extension.getByRole('button', { name: /^Install/ }).first().click({ timeout: 20_000 });
     const installed = extension.getByRole('button', { name: /^Manage/ }).first();
     const trust = page.getByRole('button', { name: /^Trust Publisher/ });

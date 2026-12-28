@@ -17,6 +17,20 @@ await test('its server reports an error', async () => {
   await openProblems();
   await page.getByRole('treeitem', { name: /<exp> expected/ }).waitFor({ timeout: 60_000 });
 });
+await test('the server of an extension written for Node runs in a worker', async () => {
+  await inGuest('apk add shellcheck; cat > unused.sh', '#!/bin/sh\nunused=1\n');
+  await installExtension('mads-hartmann.bash-ide-vscode');
+  await page.keyboard.press('Control+p');
+  await page.keyboard.insertText('unused.sh');
+  await page.locator('.quick-input-list').getByText('unused.sh', { exact: true }).first().click();
+  await openProblems();
+  await page.getByRole('treeitem', { name: /unused appears unused/ }).waitFor({ timeout: 60_000 });
+});
+await test('search finds text and respects the files to include', async () => {
+  await page.keyboard.press('Control+Shift+F');
+  await page.keyboard.insertText('unused=1');
+  await page.locator('.search-view').getByText('1 result in 1 file').waitFor({ timeout: 10_000 });
+});
 await test('a second page works on a copy of the disk', async () => {
   const other = await openPage();
   await other.waitForFunction(() => window.vm, undefined, { timeout: 60_000 });

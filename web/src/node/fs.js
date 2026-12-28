@@ -50,6 +50,7 @@ class Dirent extends Typed {
   }
 }
 
+const MISSING = ['ENOENT', 'ENOTDIR'];
 const failure = (code, description, syscall, path) => Object.assign(new Error(`${code}: ${description}, ${syscall} '${path}'`), { code, syscall, path });
 const join = (directory, name) => `${directory === '/' ? '' : directory}/${name}`;
 const optionsOf = (options) => (typeof options === 'string' ? { encoding: options } : options ?? {});
@@ -128,7 +129,7 @@ export function createFs(bridge, process) {
       if (!recursive) return void (yield ['mkdir', wanted, mode ?? undefined]);
       const missing = [];
       for (let directory = wanted; !(yield* exists(directory)); directory = resolve(directory, '..')) missing.unshift(directory);
-      for (const directory of missing) yield* ignoring('EEXIST', ['mkdir', directory, mode ?? undefined]);
+      for (const directory of missing) yield* ignoring(['EEXIST'], ['mkdir', directory, mode ?? undefined]);
       return missing[0];
     },
     * mkdtemp(prefix) {
@@ -145,7 +146,7 @@ export function createFs(bridge, process) {
     },
     * rm(path, { recursive, force } = {}) {
       const wanted = toPath(path);
-      const { type } = force ? (yield* ignoring('ENOENT', ['lstat', wanted])) ?? {} : yield ['lstat', wanted];
+      const { type } = force ? (yield* ignoring(MISSING, ['lstat', wanted])) ?? {} : yield ['lstat', wanted];
       if (!type) return;
       if (type !== 'dir') yield ['unlink', wanted];
       else if (!recursive) throw failure('ERR_FS_EISDIR', 'Path is a directory', 'rm', wanted);
@@ -229,21 +230,21 @@ export function createFs(bridge, process) {
 
   function* status(operation, path, bigint, throwIfNoEntry) {
     const wanted = [operation, toPath(path)];
-    const found = throwIfNoEntry ? yield wanted : yield* ignoring('ENOENT', wanted);
+    const found = throwIfNoEntry ? yield wanted : yield* ignoring(MISSING, wanted);
     return found && new Stats(found, bigint);
   }
 
-  function* ignoring(code, request) {
+  function* ignoring(codes, request) {
     try {
       return yield request;
     } catch (error) {
-      if (error.code !== code) throw error;
+      if (!codes.includes(error.code)) throw error;
       return undefined;
     }
   }
 
   function* exists(path) {
-    return Boolean(yield* ignoring('ENOENT', ['stat', path]));
+    return Boolean(yield* ignoring(MISSING, ['stat', path]));
   }
 
   const runSync = (operation) => {

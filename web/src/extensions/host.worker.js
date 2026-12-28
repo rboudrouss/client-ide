@@ -2,8 +2,10 @@ import './linux.js';
 import '@codingame/monaco-vscode-api/workers/extensionHost.worker';
 import { ExtHostExtensionService } from '@codingame/monaco-vscode-api/vscode/vs/workbench/api/worker/extHostExtensionService';
 import { ENVIRONMENT, PROJECT } from '../environment.js';
-import { NODE_PORT } from './paths.js';
+import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
+import { inMachine, NODE_PORT } from './paths.js';
 
+const NativeWorker = self.Worker;
 const startHost = self.onmessage;
 const nodePort = Promise.withResolvers();
 self.onmessage = (event) => {
@@ -18,11 +20,14 @@ self.onmessage = (event) => {
 let runtime;
 async function startRuntime(external) {
   const [{ createRuntime }, port] = await Promise.all([import('../node/runtime.js'), nodePort.promise]);
-  return createRuntime({ port, env: { ...ENVIRONMENT }, cwd: PROJECT, external });
+  return createRuntime({ port, env: { ...ENVIRONMENT }, cwd: PROJECT, external, Worker: NativeWorker });
 }
 
-const { _loadCommonJSModule: loadBrowserModule } = ExtHostExtensionService.prototype;
+const { _loadCommonJSModule: loadBrowserModule, $deltaExtensions: changeExtensions } = ExtHostExtensionService.prototype;
 Object.assign(ExtHostExtensionService.prototype, {
+  $deltaExtensions(delta) {
+    return changeExtensions.call(this, { ...delta, toAdd: inMachine(delta.toAdd, URI.file) });
+  },
   _getEntryPoint: ({ browser, main }) => browser ?? main,
   async _loadCommonJSModule(extension, module, times) {
     if (!extension || extension.browser) return loadBrowserModule.call(this, extension, module, times);

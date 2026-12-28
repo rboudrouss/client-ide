@@ -17,6 +17,7 @@ self.onmessage = async ({ data: { script, args, env, cwd, pid, isProcess, evalua
   const { process, modules, loader } = runtime;
   const fail = (error) => {
     if (process.emit('uncaughtException', error)) return;
+    console.error(error);
     port.postMessage({ error: failure(error) });
     process.stderr.write(`${error?.stack ?? error}\n`);
     process.exit(1);

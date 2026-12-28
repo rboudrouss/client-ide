@@ -1,14 +1,15 @@
 import { Buffer } from '@jspm/core/nodelibs/buffer';
 import { Bridge } from './bridge.js';
+import { asJson } from './child-process.js';
 import { createFetch } from './http.js';
 import { Loader } from './loader.js';
 import { completeModule, createModules } from './modules.js';
 import { createProcess } from './process.js';
 import { timers } from './timers.js';
 
-export function createRuntime({ port, env, cwd, pid, argv, stdin, parent, thread, external }) {
+export function createRuntime({ port, env, cwd, pid, argv, stdin, parent, thread, external, Worker = globalThis.Worker }) {
   const bridge = new Bridge(port);
-  const runtime = { bridge };
+  const runtime = { bridge, Worker };
   runtime.process = createProcess({ env, cwd, pid, argv, stdin, parent, bridge });
   const { process } = runtime;
   const modules = createModules(runtime, { thread, parent });
@@ -37,7 +38,7 @@ export function createRuntime({ port, env, cwd, pid, argv, stdin, parent, thread
   if (parent && !thread) {
     process.connected = true;
     process.send = (message, ...rest) => {
-      parent.send(message);
+      parent.send(asJson(message));
       const callback = rest.at(-1);
       if (typeof callback === 'function') process.nextTick(callback, null);
       return true;
