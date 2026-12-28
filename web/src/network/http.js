@@ -79,10 +79,15 @@ async function readRequest(incoming, scheme, defaultHost) {
   return { method, url, headers, readBody, hasBody: chunked || length > 0, expectsContinue: /100-continue/i.test(headers.get('expect') ?? ''), keepAlive };
 }
 
+function lengthOf({ body, headers, type }, method) {
+  if (!body && method !== 'HEAD') return '0';
+  const mayBeCompressed = headers.has('content-encoding') || type === 'cors';
+  return mayBeCompressed ? null : headers.get('content-length');
+}
+
 async function writeResponse(output, { method, keepAlive }, response) {
   const bodyless = method === 'HEAD' || BODYLESS.has(response.status) || !response.body;
-  const encoded = response.headers.has('content-encoding');
-  const length = encoded ? null : response.headers.get('content-length') ?? (bodyless ? '0' : null);
+  const length = lengthOf(response, method);
   const chunked = !bodyless && length === null;
   const lines = [`HTTP/1.1 ${response.status} ${response.statusText || 'Status'}`];
   response.headers.forEach((value, name) => { if (!HOP_BY_HOP.has(name)) lines.push(`${name}: ${value}`); });

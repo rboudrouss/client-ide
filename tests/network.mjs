@@ -8,6 +8,8 @@ const GROUPS = {
     ['curl -sS https://test.example/a', /"url":"https:\/\/test.example\/a"/],
     ['curl -sS -d "some data" https://test.example/post https://test.example/again', /"body":"some data".*"body":"some data"/s],
     ['curl -sS https://test.example/big | tr -d a | wc -c && curl -sS https://test.example/big | wc -c', /^0\n20000000\n$/],
+    ['curl -sS https://test.example/compressed | wc -c && curl -sSI https://test.example/compressed', /^1000\n(?!.*content-length)/s],
+    ['curl -sS -X POST https://test.example/empty https://test.example/a', /"method":"POST"/],
     ['wget -qO- https://test.example/a', /test.example/],
     [`/usr/bin/python3 -c 'import urllib.request as r; print(r.urlopen("https://test.example/py").read())'`, /test.example\/py/],
     ['cd /tmp && git clone -q --depth 1 https://github.com/rboudrouss/C_of_ocaml.git && ls C_of_ocaml', /README/],
@@ -26,6 +28,8 @@ const answer = async ({ method, url, headers, body }) => {
   const { hostname, pathname } = new URL(url);
   if (hostname !== 'test.example') return fetch(url, { method, body, headers: ['accept', 'content-type', 'range', 'git-protocol'].flatMap((name) => (headers.has(name) ? [[name, headers.get(name)]] : [])) });
   if (pathname === '/big') return new Response(new Uint8Array(20_000_000).fill(97));
+  if (pathname === '/compressed') return Object.defineProperty(new Response(method === 'HEAD' ? null : 'a'.repeat(1000), { headers: { 'content-length': '20' } }), 'type', { value: 'cors' });
+  if (pathname === '/empty') return new Response(null);
   return Response.json({ method, url, body: body && new TextDecoder().decode(body) });
 };
 const { backend, certificate } = await createHttpNetwork(answer, { log: (error) => console.log('tls:', error.message) });
