@@ -42,7 +42,7 @@ export async function openIde({ screenshots, ignored } = {}) {
 
   const palette = async (command) => {
     await page.keyboard.press('F1');
-    await page.keyboard.insertText(command);
+    await page.locator('.quick-input-widget input.input').fill(`>${command}`);
     await page.locator('.quick-input-list').getByText(command, { exact: true }).first().click();
   };
 
