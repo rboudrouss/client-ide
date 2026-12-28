@@ -75,10 +75,8 @@ export function createProcess({ env, cwd, pid = newPid(), argv, execArgv = [], s
         parent.kill(pid, SIGNALS[name]);
         for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
       }
-      if (target >= FIRST_PAGE_PID) {
-        if (target === pid && signal !== 0) process.exit(143);
-        return true;
-      }
+      if (target === pid && signal !== 0 && !program) process.exit(143);
+      if (target >= FIRST_PAGE_PID) return true;
       const { exitCode } = bridge.callSync('exec', ['sh', ['-c', `kill -${signal === 0 ? 0 : String(signal).replace(/^SIG/, '')} ${Number(target)}`]]);
       if (exitCode !== 0) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH', errno: -3, syscall: 'kill' });
       return true;

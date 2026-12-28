@@ -56,6 +56,10 @@ export class NodeHost {
     return this[`$${method}`] ? this[`$${method}`](...args) : { result: await this.#files[method](...args) };
   }
 
+  async $pid() {
+    return { result: await this.#files.pid };
+  }
+
   async $watch(id, path, port) {
     this.#watched.set(id, await this.#files.watch(path, (event) => port.postMessage(event)));
     return {};

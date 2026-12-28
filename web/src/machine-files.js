@@ -76,8 +76,9 @@ export class MachineFiles {
   #next = 1;
 
   constructor(machine) {
-    this.#writer = machine.then(async (vm) => {
-      const { stdin, stdout } = await vm.spawn(SERVER, [], { pty: false });
+    const server = machine.then((vm) => vm.spawn(SERVER, [], { pty: false }));
+    this.pid = server.then(({ pid }) => pid);
+    this.#writer = server.then(({ stdin, stdout }) => {
       this.#read(stdout);
       return stdin.getWriter();
     });
