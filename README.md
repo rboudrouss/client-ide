@@ -15,6 +15,20 @@ Early prototype, at [ide.rboud.com](https://ide.rboud.com): VS Code's workbench 
 
 The compilers produce the same files as Alpine's.
 
+## What it does
+
+- **Languages.** `apk add` installs any package of Alpine, which runs emulated. *Languages: Add a Language...* installs the tools of one of 23 languages with its extension, and creates an example. Rocq needs no tool: the server of its extension, coq-lsp, is already WebAssembly.
+- **Extensions** come from [Open VSX](https://open-vsx.org). Those written for the desktop run too: Node's modules are implemented over the guest, where they find their files and start their servers. What only exists for Linux, as `ms-python.python`, `golang.go` or `redhat.java` need, runs in the guest.
+- **Debugging.** F5 on a C, C++, Rust or Zig file compiles it and starts gdb, without any configuration. Python is debugged with `ms-python.python`, and Go with `golang.go`, whose delve is installed at the first use. The other adapters of extensions start in the guest. Those for JavaScript do not work yet: they need V8's inspector.
+- **Node.** `node` and `npm` run in workers of the browser, on the files of the guest. `CLIENT_IDE_NODE=linux` runs Alpine's instead, which is also what happens for the options and the native packages that need it.
+- **Projects** are kept in IndexedDB. The *File* menu creates, imports, downloads and deletes them. `?project=name` opens one, `?open=owner/repo` or `?open=owner/repo@branch` a repository of GitHub, and *Copy Link to Share* puts the files themselves in the address. A project from a link is opened without trust: its tasks and most extensions wait for an answer.
+- **Git** is the extension of VS Code with Alpine's `git`. *Clone* and *Publish to GitHub* sign in with a personal access token, kept in IndexedDB.
+- **Previews.** *Ports: Open Preview...* shows a server of the guest, in the IDE or in a tab. Its pages are on another origin, so they cannot read the IDE or its projects. There are no cookies and WebSockets there yet.
+- **Network.** Programs of the guest reach HTTP and HTTPS addresses only. The page sends their requests: directly when the site allows it, else through a proxy that accepts the package registries and Git hosts of `web/proxied-hosts.json`. These requests, with the credentials of a `git push`, then pass through the server of the IDE.
+- **Storage.** *Machine: Free Space...* empties the caches of package managers, and *Machine: Reset Machine...* starts again from a clean system, with the same projects and extensions.
+
+Emulated programs that compute a lot are slow: the server of `redhat.java` takes minutes to start, and GHC needs 2.3 GB.
+
 ## Usage
 
 Needs Node 26+, pnpm, cmake, ninja and rsync, and for the OCaml tools [emsdk](https://github.com/emscripten-core/emsdk) in `~/tools/emsdk` and an opam switch:
@@ -42,13 +56,16 @@ SITE=https://ide.rboud.com/ node tests/ide.mjs   # drive a deployed IDE in Chrom
 
 An untracked `config.mk` may set the variables at the top of the `Makefile` (`BUILD`, `JOBS`, `EXTRA_PATH`, `COOLIFY_APP`…).
 
-The server only sends static files (`deploy/`): everything runs in the browser.
+The server sends static files and passes the requests to the proxied hosts on (`deploy/`): everything runs in the browser. It needs two names: previews of `ide.example.com` are served at `ide-ports.example.com`, by the same container. On `localhost`, use `http://ide.localhost:4173`, whose previews are at `ports.ide.localhost`.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `web/` | the IDE: the workbench, its files (kept in IndexedDB) and its terminals |
+| `web/` | the IDE: the workbench, its files (kept in IndexedDB), its terminals, the network (`network/`), Node (`node/`), the hosts of the extensions (`extensions/`) and the previews (`ports/`) |
+| `guest/` | what the guest needs besides its packages: `node.c` and `relay.c` connect its processes to the page |
+| `extensions/` | the extensions written for this IDE |
+| `deploy/` | the container that serves the IDE |
 | `vm/` | starts the guest in Node, and makes the image of the browser's with its packages and programs installed, which the page fetches by parts as they are read |
 | `posix/` | what WASI lacks (processes, file modes, working directory…), on the guest's own system calls: `posix.c` for wasi-sdk, `emscripten.c` for 64-bit programs built with emscripten |
 | `deps/` | patches to unkernel and to the projects built for WASI. `deps/llvm/patches/0001-wasi.patch` is by Catherine, from [YoWASP](https://github.com/YoWASP/llvm-project), `*-alpine-*` are those of Alpine's own clang |
@@ -114,8 +131,7 @@ What is missing:
 
 - goroutines all run on one thread;
 - cgo, and writable shared `mmap`;
-- `golang.org/x/sys/unix`, whose published versions do not know this target. `deps/go/x-sys.sh` adds it to a vendored copy;
-- in the browser, the network to download modules: vendor them.
+- `golang.org/x/sys/unix`, whose published versions do not know this target. `deps/go/x-sys.sh` adds it to a vendored copy.
 
 The image comes with the standard library compiled, and with gopls's analysis of it: 160 MB, without which a first build takes minutes.
 
