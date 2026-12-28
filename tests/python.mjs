@@ -36,7 +36,7 @@ await test('zstd', `python3 -c "from compression import zstd; print(zstd.decompr
 await test('too deep a recursion is an exception', 'python3 /mnt/python/recursion.py', '50000\n50000\n');
 await test('a virtual environment', 'python3 -m venv --without-pip env && env/bin/python -c "import sys; print(sys.prefix != sys.base_prefix)"', 'True\n');
 await test('HTTPS', 'python3 /mnt/python/https.py', '200 True\nHTTP/1.1 200 True\nrefused\n');
-await test('pip prefers wheels for every platform', 'pip() { python3 -m pip --disable-pip-version-check "$@"; }; pip install -q --user --break-system-packages --no-warn-script-location requests && python3 -c "import requests; print(requests.get(\'https://pypi.org/simple/six/\').status_code)"', '200\n');
+await test('pip prefers wheels for every platform', 'pip install -q --disable-pip-version-check --user --break-system-packages --no-warn-script-location requests && python3 -c "import requests; print(requests.get(\'https://pypi.org/simple/six/\').status_code)"', '200\n');
 await test('and finds those of Alpine', 'cd /tmp && python3 -m pip download -q --disable-pip-version-check --no-deps markupsafe && ls markupsafe*', /^markupsafe-.*-musllinux_.*_aarch64\.whl\n$/);
 await check('python3 -m pip install -q --user --break-system-packages --no-warn-script-location --disable-pip-version-check numpy');
 await test('a script that needs an extension in C runs on Linux', 'cd /tmp && echo "import sys, numpy; print(numpy.arange(4).sum(), sys.argv[1:])" > sums.py && python3 sums.py a "b c"', "6 ['a', 'b c']\n");
