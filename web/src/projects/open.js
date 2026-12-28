@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ENVIRONMENT } from '../environment.js';
 import { EXAMPLE } from '../example.js';
+import { languageNamed } from '../languages/list.js';
 import { listProjects, openProject } from '../storage.js';
 import { addressOf, isValidName, NAME, PROJECT } from './current.js';
 import { parseRepository, readLink, SHARED } from './links.js';
@@ -39,7 +40,10 @@ export async function followLink() {
     }
     return leaveFor(addressOf(shared.name));
   }
-  const requested = new URLSearchParams(window.location.search).get('open');
+  const parameters = new URLSearchParams(window.location.search);
+  const language = !parameters.has('project') && languageNamed(parameters.get('language'));
+  if (language) return leaveFor(`${addressOf(language.name.toLowerCase().replaceAll(' ', '-'))}&language=${encodeURIComponent(language.name)}`);
+  const requested = parameters.get('open');
   const repository = requested && parseRepository(requested);
   return repository && leaveFor(await addressOfRepository(repository));
 }

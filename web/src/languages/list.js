@@ -94,3 +94,5 @@ export const LANGUAGES = [
     content: 'const std = @import("std");\n\npub fn main() void {\n    std.debug.print("Hello from Zig\\n", .{});\n}\n',
   },
 ];
+
+export const languageNamed = (name) => LANGUAGES.find((language) => language.name.toLowerCase() === name?.toLowerCase());

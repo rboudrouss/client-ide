@@ -27,10 +27,20 @@ await test('its language server answers', async () => {
   await page.keyboard.press('Control+Shift+M');
   await page.getByRole('treeitem', { name: /<exp> expected/ }).waitFor({ timeout: 60_000 });
 });
+const goals = page.frameLocator('iframe.webview.ready').frameLocator('iframe').getByText('n + 0 = n');
 await test('Rocq shows the goals of a proof', async () => {
   await addLanguage('Rocq', 'hello.v');
   await page.locator('.editor-instance .view-line').filter({ hasText: 'intros' }).click();
-  const goals = page.frameLocator('iframe.webview.ready').frameLocator('iframe').getByText('n + 0 = n');
   await goals.first().waitFor({ timeout: 60_000 });
+});
+await test('they are still there after a reload', async () => {
+  await page.reload();
+  await page.locator('.editor-instance .view-line').filter({ hasText: 'intros' }).click();
+  await goals.first().waitFor({ timeout: 60_000 });
+});
+await test('an address adds a language to a new project', async () => {
+  await page.goto(new URL('/?language=common%20lisp', page.url()).href);
+  await page.waitForURL('**/?project=common-lisp');
+  await page.getByRole('tab', { name: 'hello.lisp' }).waitFor({ timeout: 60_000 });
 });
 await finish();

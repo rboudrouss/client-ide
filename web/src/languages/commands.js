@@ -4,7 +4,7 @@ import { registerCommand } from '../commands.js';
 import { ENVIRONMENT } from '../environment.js';
 import { PROJECT } from '../projects/current.js';
 import { readable } from '../space.js';
-import { LANGUAGES } from './list.js';
+import { languageNamed, LANGUAGES } from './list.js';
 
 const lastLineOf = (text) => text.trimEnd().split(/[\r\n]+/).at(-1);
 
@@ -65,4 +65,10 @@ export function registerLanguageCommands(guest, fs) {
     const chosen = await vscode.window.showQuickPick(items, { title: 'Add a language', placeHolder: 'Installs its tools and its extension, and creates an example' });
     if (chosen) await addLanguage(guest, fs, chosen.language);
   });
+}
+
+export async function addLanguageIfAsked(guest, { fs, isNew }) {
+  const language = languageNamed(new URLSearchParams(window.location.search).get('language'));
+  if (!language || !isNew) return;
+  await addLanguage(guest, fs, language).catch((error) => vscode.window.showErrorMessage(`Adding ${language.name} failed: ${error.message}`));
 }
