@@ -23,6 +23,7 @@ export const GALLERY = {
 const UNPACK = `
   set -e
   [ ! -d "$1" ] || exit 0
+  rm -rf "$1.new"
   mkdir -p "$1.new"
   cat > "$1.vsix"
   unzip -q -o "$1.vsix" 'extension/*' -d "$1.new"
@@ -55,7 +56,7 @@ export async function restoreExtensions(vm) {
     const directory = decodeURIComponent(request.url).split('/').at(-1).replace(/\.vsix$/, '');
     if (present.has(directory)) return;
     const archive = await cache.match(request);
-    await runIn(vm, UNPACK, directory, new Uint8Array(await archive.arrayBuffer()));
+    await runIn(vm, UNPACK, directory, new Uint8Array(await archive.arrayBuffer())).catch((error) => console.error(`${directory} could not be unpacked: ${error.message}`));
   }));
   return vm;
 }
