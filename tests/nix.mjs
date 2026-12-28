@@ -46,4 +46,18 @@ await test('a change of the flake proposes to reload it', async () => {
   await inGuest('echo "# changed" >> flake.nix');
   await status('Reload Nix Shell').waitFor({ timeout: 10_000 });
 });
+await test('nil reports an error', async () => {
+  await inGuest('echo "{ a = missing; }" > broken.nix');
+  await page.getByRole('treeitem', { name: 'broken.nix' }).dblclick();
+  await page.locator('.squiggly-error').first().waitFor({ timeout: 20_000 });
+});
+await test('the shell is still there after a reload', async () => {
+  await page.reload();
+  await guestReady();
+  await status('Reload Nix Shell').waitFor({ timeout: 10_000 });
+  await inGuest('rm -f /tmp/yeshooked');
+  await terminalSays('echo $FROM_FLAKE$greeting', 'yeshooked');
+  const { exitCode, stderr } = await inGuest('nix flake metadata');
+  if (exitCode || /Downloading/.test(stderr)) throw new Error(stderr);
+});
 await finish();
