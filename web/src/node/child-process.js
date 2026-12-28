@@ -3,7 +3,7 @@ import EventEmitter from '@jspm/core/nodelibs/events';
 import { parseOptions } from './options.js';
 import { EXEC_PATH, newPid } from './process.js';
 import { startThread } from './thread.js';
-import { readableFrom, writableTo } from './streams.js';
+import { duplexFrom, readableFrom, writableTo } from './streams.js';
 
 const PROMISIFIED = Symbol.for('nodejs.util.promisify.custom');
 const SIGNALS = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 4: 'SIGILL', 6: 'SIGABRT', 7: 'SIGBUS', 8: 'SIGFPE', 9: 'SIGKILL', 11: 'SIGSEGV', 13: 'SIGPIPE', 14: 'SIGALRM', 15: 'SIGTERM' };
@@ -23,7 +23,7 @@ function normalize(file, args, options) {
 export function createChildProcess(runtime) {
   const { activity, bridge, process, program } = runtime;
   const { setTimeout, clearTimeout } = runtime.timers;
-  const guestOptions = ({ cwd, env = process.env, detached, stdio }) => ({ cwd: asPath(cwd) ?? process.cwd(), env: environment(env), detached, stdio: program && descriptors(stdio) });
+  const guestOptions = ({ cwd, env = process.env, detached, stdio }) => ({ cwd: asPath(cwd) ?? process.cwd(), env: environment(env), detached, stdio: program && descriptors(stdio).slice(0, 3), pipes: Array.isArray(stdio) ? stdio.slice(3).length : 0 });
   const descriptors = (stdio = 'pipe') => (Array.isArray(stdio) ? stdio : [stdio, stdio, stdio]).map((mode, i) => {
     if (mode === 'inherit') return i;
     if (mode === 'ignore') return mode;
@@ -98,17 +98,23 @@ export function createChildProcess(runtime) {
         return;
       }
       process.nextTick(() => this.emit('spawn'));
-      this.#attach(key, input, outputs);
+      const pipes = Array.isArray(options.stdio) ? options.stdio.slice(3).map(() => ({ input: new TransformStream(), output: new TransformStream() })) : [];
+      this.stdio.push(...pipes.map(({ input: { writable }, output: { readable } }) => duplexFrom(readable, writable, activity)));
+      this.#attach(key, input, outputs, pipes);
       const abort = () => this.kill();
       if (options.signal?.aborted) abort();
       options.signal?.addEventListener('abort', abort);
     }
 
-    async #attach(key, input, outputs) {
-      const { stdin, stdout, stderr } = await bridge.call('attach', [key, this.#control.port2], [this.#control.port2]);
+    async #attach(key, input, outputs, pipes) {
+      const { stdin, stdout, stderr, connections } = await bridge.call('attach', [key, this.#control.port2], [this.#control.port2]);
       input.readable.pipeTo(stdin).catch(() => {});
       stdout.pipeTo(outputs.stdout.writable).catch(() => {});
       stderr.pipeTo(outputs.stderr.writable).catch(() => {});
+      connections.forEach(({ readable, writable }, i) => {
+        readable.pipeTo(pipes[i].output.writable).catch(() => {});
+        pipes[i].input.readable.pipeTo(writable).catch(() => {});
+      });
     }
 
     kill(signal) {

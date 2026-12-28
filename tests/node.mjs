@@ -60,12 +60,15 @@ await test('programs, threads and other Node processes', async () => {
     else {
       console.log(String(execFileSync('uname', ['-m'])).trim());
       console.log((await once(spawn('sh', ['-c', 'cat; exit 3'], { stdio: ['ignore', 'inherit', 'inherit'] }), 'exit'))[0]);
+      const { stdio } = spawn('sh', ['-c', 'read line <&3; echo "$line back" >&3'], { stdio: ['ignore', 'inherit', 'inherit', 'pipe'] });
+      stdio[3].write('there and\\n');
+      console.log(String((await once(stdio[3], 'data'))[0]).trim());
       console.log((await once(new Worker(new URL(import.meta.url), { workerData: 1 }), 'message'))[0]);
       const child = fork(import.meta.filename, ['child']);
       child.send(21);
       console.log((await once(child, 'message'))[0]);
     }
-  `)}`, 'aarch64\n3\n2\n42');
+  `)}`, 'aarch64\n3\nthere and back\n2\n42');
 });
 await test('a server and signals', async () => {
   const server = await script('server.mjs', `

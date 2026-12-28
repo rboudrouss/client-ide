@@ -72,10 +72,23 @@ export class NodeHost {
     return { result: await processes.exec(file, args, { ...options, encoding: 'buffer' }) };
   }
 
-  async $spawn(key, file, args, options) {
+  async #connectionFrom(vsockPort) {
+    const vm = await this.#machine;
+    return new Promise((resolve) => {
+      const listener = vm.vsock.listen(vsockPort, (connection) => {
+        listener.close();
+        resolve(connection);
+      });
+    });
+  }
+
+  async $spawn(key, file, args, { pipes = 0, ...options }) {
     const processes = await this.#processes;
-    const child = await processes.spawn(file, args, { ...options, pty: false });
-    this.#children.set(key, child);
+    const ports = Array.from({ length: pipes }, newVsockPort);
+    const connections = Promise.all(ports.map((port) => this.#connectionFrom(port)));
+    const [program, ...rest] = pipes ? [RELAY, 'run', ports.join(','), file, ...args] : [file, ...args];
+    const child = await processes.spawn(program, rest, { ...options, pty: false });
+    this.#children.set(key, { ...child, kill: (signal) => child.kill(signal), connections });
     return { result: child.pid };
   }
 
@@ -85,7 +98,8 @@ export class NodeHost {
     port.onmessage = ({ data: signal }) => child.kill(signal);
     child.ended.then(({ type, code, signal }) => port.postMessage({ type, code, signal }));
     const { stdin, stdout, stderr } = child;
-    return { result: { stdin, stdout, stderr }, streams: [stdin, stdout, stderr] };
+    const connections = (await child.connections).map(({ readable, writable }) => ({ readable, writable }));
+    return { result: { stdin, stdout, stderr, connections }, streams: [stdin, stdout, stderr, ...connections.flatMap(({ readable, writable }) => [readable, writable])] };
   }
 
   async $connect(port) {

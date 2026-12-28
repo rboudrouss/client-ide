@@ -1,5 +1,6 @@
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <linux/vm_sockets.h>
 #include <poll.h>
 #include <signal.h>
@@ -89,7 +90,23 @@ static void serve(int server, int port) {
   }
 }
 
+static int run_with_descriptors(char *ports, char **command) {
+  int descriptor = 3;
+  for (char *port = strtok(ports, ","); port; port = strtok(NULL, ","), descriptor++) {
+    int host = connect_host(atoi(port));
+    if (host == descriptor) fcntl(descriptor, F_SETFD, 0);
+    else if (host >= 0) {
+      dup2(host, descriptor);
+      close(host);
+    }
+  }
+  execvp(command[0], command);
+  perror(command[0]);
+  return 127;
+}
+
 int main(int count, char **arguments) {
+  if (count >= 4 && !strcmp(arguments[1], "run")) return run_with_descriptors(arguments[2], arguments + 3);
   signal(SIGPIPE, SIG_IGN);
   signal(SIGCHLD, SIG_IGN);
   setvbuf(stdout, NULL, _IOLBF, 0);

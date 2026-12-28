@@ -1,5 +1,5 @@
 import { Buffer } from '@jspm/core/nodelibs/buffer';
-import { Readable, Writable } from '@jspm/core/nodelibs/stream';
+import { Duplex, Readable, Writable } from '@jspm/core/nodelibs/stream';
 
 export function readFrom(stream, activity) {
   const reader = stream.getReader();
@@ -34,3 +34,8 @@ export function readableFrom(stream, activity) {
 }
 
 export const writableTo = (stream) => new Writable(writeTo(stream));
+
+export function duplexFrom(readable, writable, activity) {
+  const { read, cancel } = readFrom(readable, activity);
+  return new Duplex({ read, ...writeTo(writable), destroy: (error, callback) => { cancel(); callback(error); } });
+}
