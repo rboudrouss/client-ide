@@ -1,13 +1,16 @@
 {
-  "name": "gdb",
+  "name": "debuggers",
   "publisher": "client-ide",
-  "displayName": "Debugger for C, C++, Rust and Zig",
-  "description": "Runs gdb in the machine",
+  "displayName": "Debuggers of the machine",
+  "description": "gdb for C, C++, Rust and Zig, and delve for the Go extension",
   "version": "1.0.0",
   "engines": { "vscode": "*" },
   "main": "./main.js",
   "activationEvents": ["onDebugResolve:gdb"],
   "contributes": {
+    "configurationDefaults": {
+      "go.alternateTools": { "dlv": "/usr/lib/client-ide/site/extensions/debuggers/dlv.sh" }
+    },
     "breakpoints": [{ "language": "c" }, { "language": "cpp" }, { "language": "d" }, { "language": "nim" }, { "language": "ocaml" }, { "language": "rust" }, { "language": "zig" }],
     "debuggers": [
       {
