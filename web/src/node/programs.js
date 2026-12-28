@@ -180,7 +180,7 @@ class Program extends NodeHost {
     const args = fields.texts().slice(1);
     const env = Object.fromEntries(fields.texts().map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
     const tty = [0, 1, 2].map((fd) => Boolean(terminals & (1 << fd)));
-    const options = parseOptions(args, env.NODE_OPTIONS);
+    const options = env.VSCODE_INSPECTOR_OPTIONS ? undefined : parseOptions(args, env.NODE_OPTIONS);
     const readsScript = options && options.source === undefined && (options.script === undefined || options.script === '-');
     if (!options || (readsScript && tty[0] && !options.isVersion)) return this.#send(USE_LINUX);
     if (options.isVersion) {
