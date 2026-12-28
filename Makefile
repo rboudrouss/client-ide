@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go apk image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go image site
+all: unkernel llvm ocaml python go apk image site
 
 -include config.mk
 
@@ -63,6 +63,12 @@ python_SHA := 700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335
 
 zlib_URL := https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.xz
 zlib_SHA := 38ef96b8dfe510d42707d9c781877914792541133e1870841463bfa73f883e32
+
+apk_URL := https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.15/apk-tools-v3.0.15.tar.gz
+apk_SHA := 98dc1c6b1dc502e720e8e083e55ec12729e72e218873f0fb1c586b94e6170fa5
+
+mbedtls_URL := https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.5/mbedtls-3.6.5.tar.bz2
+mbedtls_SHA := 4a11f1777bb95bf4ad96721cac945a26e04bf19f57d905f241fe77ebeddf46d8
 
 bzip2_URL := https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
 bzip2_SHA := ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269
@@ -250,6 +256,38 @@ $(OUT)/bin/python3: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(foreach lib,z
 	$(SRC)/wasi-sdk/bin/llvm-strip python -o $@
 	for name in python python3.14; do ln -sf python3 $(OUT)/bin/$$name; done
 
+APK := $(BUILD)/apk
+APK_SOURCES = $(filter-out %/crypto_openssl.c %/io_url_wget.c %/template.c %/apk-static.c,$(wildcard $(SRC)/apk/src/*.c)) \
+  $(addprefix $(SRC)/apk/,libfetch/common.c libfetch/fetch.c libfetch/http.c portability/qsort_r.c) $(CURDIR)/deps/apk/linux.c \
+  $(filter-out %/net_sockets.c %/timing.c %/entropy.c %/entropy_poll.c,$(wildcard $(SRC)/mbedtls/library/*.c)) \
+  $(wildcard $(addprefix $(SRC)/zlib/,adler32.c compress.c crc32.c deflate.c inf*.c trees.c uncompr.c zutil.c) $(addprefix $(SRC)/zstd/lib/,common/*.c compress/*.c decompress/*.c))
+APK_FLAGS = -O2 -std=gnu11 -w -D_GNU_SOURCE -D_WASI_EMULATED_MMAN -include linux_functions.h \
+  -DAPK_VERSION=\"3.0.15\" -DAPK_CONFIG_ARCH=\"aarch64\" -DHAVE_ZSTD -DZSTD_DISABLE_ASM -DHAVE_UNISTD_H \
+  $(addprefix -DNEED_,GETRANDOM MEMFD_CREATE MKNODAT QSORT_R UNSHARE) -DMBEDTLS_CONFIG_FILE=\"$(CURDIR)/deps/apk/mbedtls.h\" \
+  $(addprefix -I,$(APK) deps/apk/include posix $(SRC)/mbedtls/include $(addprefix $(SRC)/apk/,portability libfetch src) $(SRC)/zlib $(SRC)/zstd/lib)
+APK_WRAPPED := fchownat mkdirat mknodat
+
+apk: $(OUT)/programs/apk
+
+$(APK)/lua: $(SRC)/lua/.fetched
+	mkdir -p $(@D)
+	$(CC) -O2 -DLUA_USE_POSIX -o $@ $(filter-out %/luac.c,$(wildcard $(SRC)/lua/src/*.c)) -lm
+
+$(APK)/help.h: $(SRC)/apk/.fetched $(APK)/lua
+	LUA_PATH="$(SRC)/apk/src/?.lua" $(APK)/lua $(SRC)/apk/src/genhelp.lua $(SRC)/apk/doc/apk*.8.scd > $@
+
+$(OUT)/programs/apk: $(foreach name,apk mbedtls zlib zstd,$(SRC)/$(name)/.fetched) $(APK)/help.h $(POSIX)/.installed $(shell find deps/apk -type f)
+	mkdir -p $(APK)/objects $(@D)
+	objects=()
+	for source in $(APK_SOURCES); do
+	  object=$(APK)/objects/$$(basename $$(dirname $$source))-$$(basename $$source .c).o
+	  objects+=($$object)
+	  while (( $$(jobs -rp | wc -l) >= $(JOBS) )); do wait -n; done
+	  $(NICE) $(WASI_CC) $(APK_FLAGS) -c $$source -o $$object &
+	done
+	wait
+	$(WASI_CC) -O2 -Wl,--strip-all,-z,stack-size=1048576,--stack-first $(APK_WRAPPED:%=-Wl,--wrap=%) -o $@ $${objects[@]} -lwasi-emulated-mman
+
 OCAML_TOOLS := ocamlc ocamldep ocamllex ocamlmklib ocamlobjinfo ocamlopt
 WASI_WRAPPED := args_get args_sizes_get clock_res_get clock_time_get environ_get environ_sizes_get \
   fd_fdstat_get fd_pread fd_pwrite fd_read fd_seek fd_write random_get
@@ -395,6 +433,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/clangd.mjs $(OUT)
 	node tests/build.mjs $(OUT) $(SRC)
+	node tests/apk.mjs $(OUT)
 	node tests/ocaml.mjs $(OUT)
 	node tests/ocamllsp.mjs $(OUT)
 	node tests/python.mjs $(OUT)

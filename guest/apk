@@ -1,3 +1,4 @@
 #!/bin/sh
-[ "$(id -u)" = 0 ] && exec /sbin/apk "$@"
-exec sudo /sbin/apk "$@"
+program=/usr/lib/client-ide/site/programs/apk
+[ "$(id -u)" = 0 ] && exec $program "$@"
+exec sudo $program "$@"

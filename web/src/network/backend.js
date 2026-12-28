@@ -60,24 +60,37 @@ class GuestSocket {
   }
 }
 
-function serveHttp(events, host, answer) {
+function serveHttp(events, scheme, host, answer) {
   let server;
   const socket = new GuestSocket(events, (data) => server.receive(data), () => server.end());
-  server = new HttpServer({ scheme: 'http', host, output: socket.output, answer });
+  server = new HttpServer({ scheme, host, output: socket.output, answer });
   return socket.connection();
 }
 
-function serveHttps(events, authority, answer, log) {
+const TLS_HANDSHAKE = 22;
+
+function serveHttps(events, host, authority, answer, log) {
   let server;
-  let tls;
-  const socket = new GuestSocket(events, (data) => tls.receive(data), () => server?.end());
+  let receive;
+  const socket = new GuestSocket(events, (data) => receive(data), () => server?.end());
   const { output } = socket;
-  tls = new TlsServer(authority, { write: (data) => output.write(data).catch(() => {}), end: () => output.end() }, {
-    onHost: (host) => { server = new HttpServer({ scheme: 'https', host, output: { write: (data) => tls.write(data), end: () => tls.end() }, answer }); },
-    onData: (data) => server.receive(data),
-    onEnd: () => server?.end(),
-    onError: log,
-  });
+  const servePlain = () => {
+    server = new HttpServer({ scheme: 'https', host, output, answer });
+    return (data) => server.receive(data);
+  };
+  const serveTls = () => {
+    const tls = new TlsServer(authority, { write: (data) => output.write(data).catch(() => {}), end: () => output.end() }, {
+      onHost: (name) => { server = new HttpServer({ scheme: 'https', host: name, output: { write: (data) => tls.write(data), end: () => tls.end() }, answer }); },
+      onData: (data) => server.receive(data),
+      onEnd: () => server?.end(),
+      onError: log,
+    });
+    return (data) => tls.receive(data);
+  };
+  receive = (data) => {
+    receive = data[0] === TLS_HANDSHAKE ? serveTls() : servePlain();
+    receive(data);
+  };
   return socket.connection();
 }
 
@@ -101,8 +114,8 @@ export async function createHttpNetwork(answer, { log = () => {} } = {}) {
   };
 
   const connect = ({ host, port }, events) => {
-    if (port === 80) return serveHttp(events, names.get(host) ?? host, answer);
-    if (port === 443) return serveHttps(events, authority, answer, log);
+    if (port === 80) return serveHttp(events, 'http', names.get(host) ?? host, answer);
+    if (port === 443) return serveHttps(events, names.get(host) ?? host, authority, answer, log);
     return refuse(events);
   };
 
