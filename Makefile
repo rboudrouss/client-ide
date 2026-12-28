@@ -85,6 +85,9 @@ zstd_SHA := eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
 sqlite_URL := https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz
 sqlite_SHA := 1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
 
+mesa_URL := https://archive.mesa3d.org/mesa-26.1.6.tar.xz
+mesa_SHA := 5296b88a0f1e012e2cb9ada150a2bbadf728ca81e5a4fb2ab43c83a4d2158606
+
 .PRECIOUS: $(SRC)/%/.fetched
 $(SRC)/%/.fetched:
 	mkdir -p $(DL) $(SRC)/$*
@@ -413,6 +416,10 @@ $(OUT)/guest/files: guest/files.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
+$(OUT)/guest/libgallium.so: vm/mesa.mjs $(SRC)/mesa/.fetched $(OUT)/bin/llvm $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
+	mkdir -p $(BUILD)/mesa $(@D)
+	$(NICE) node vm/mesa.mjs $(OUT) $(SRC)/mesa $(BUILD)/mesa $@
+
 $(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm
 	$(NICE) node vm/stubs.mjs $(OUT)
 
@@ -420,7 +427,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh $(OUT)/guest/files $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh $(OUT)/guest/files $(OUT)/guest/libgallium.so $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs

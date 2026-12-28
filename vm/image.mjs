@@ -3,7 +3,7 @@ import { nodeFs } from 'unkernel';
 import { startVm } from './vm.mjs';
 
 const [out, guest, tar] = process.argv.slice(2);
-const PACKAGES = ['bash', 'clang22', 'lld22', 'curl', 'dune', 'g++', 'gcompat', 'git', 'make', 'musl-dev', 'nodejs', 'npm', 'ocaml', 'py3-pip', 'python3', 'python3-pyc'];
+const PACKAGES = ['bash', 'clang22', 'lld22', 'curl', 'dune', 'g++', 'gcompat', 'git', 'make', 'mesa-dri-gallium', 'mesa-egl', 'mesa-gl', 'mesa-gles', 'musl-dev', 'nodejs', 'npm', 'ocaml', 'py3-pip', 'python3', 'python3-pyc'];
 const NEVER_TRIMMED = '2100-01-01';
 const EXCLUDED = ['dev', 'mnt', 'proc', 'run', 'sys', 'tmp', 'var/cache/apk'];
 
@@ -31,6 +31,7 @@ await check(`
   cp -a /opt/wasm/bin /opt/wasm/lib /opt/wasm/go /tmp/root/opt/wasm
   cp -a /opt/wasm/stubs/. /tmp/root/opt/wasm
   install -D /opt/wasm/guest/files /tmp/root/usr/lib/client-ide/files
+  install -D /opt/wasm/guest/libgallium.so /tmp/root/usr/lib/client-ide/mesa/$(basename /usr/lib/libgallium-*.so)
   install -D -m 755 /mnt/guest/apk /tmp/root/usr/local/bin/apk
   install -D -m 644 /mnt/guest/profile.sh /tmp/root/etc/profile.d/zz-client-ide.sh
   cp /etc/apk/world /tmp/root/usr/lib/client-ide/world
