@@ -1,0 +1,34 @@
+--- a/kernel/patches/linux/9p-keep-the-nanoseconds-of-the-times-that-are-set.patch
++++ b/kernel/patches/linux/9p-keep-the-nanoseconds-of-the-times-that-are-set.patch
+@@ -0,0 +1,24 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: client-ide <client-ide@localhost>
++Date: Tue, 29 Dec 2026 23:18:08 +0100
++Subject: [PATCH] 9p: keep the nanoseconds of the times that are set
++
++---
++ fs/9p/vfs_super.c | 1 +
++ 1 file changed, 1 insertion(+)
++
++diff --git a/fs/9p/vfs_super.c b/fs/9p/vfs_super.c
++index aff2b5032..7eabcccc1 100644
++--- a/fs/9p/vfs_super.c
+++++ b/fs/9p/vfs_super.c
++@@ -42,6 +42,7 @@ static int v9fs_fill_super(struct super_block *sb)
++ 	sb->s_magic = V9FS_MAGIC;
++ 	if (v9fs_proto_dotl(v9ses)) {
++ 		sb->s_op = &v9fs_super_ops_dotl;
+++		sb->s_time_gran = 1;
++ 		if (!(v9ses->flags & V9FS_NO_XATTR))
++ 			sb->s_xattr = v9fs_xattr_handlers;
++ 	} else {
++-- 
++2.47.3
++
+--- a/kernel/patches/linux/series
++++ b/kernel/patches/linux/series
+@@ -63,3 +63,4 @@
+ wasm-kwbt-a-Bluetooth-HCI-transport-to-the-JavaScrip.patch
+ wasm-kwusb-a-USB-host-controller-served-by-the-JavaS.patch
+ wasm-add-kw_defconfig.patch
++9p-keep-the-nanoseconds-of-the-times-that-are-set.patch
