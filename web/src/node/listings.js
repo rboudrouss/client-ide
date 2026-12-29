@@ -2,7 +2,7 @@ import { basename, dirname, join } from '@jspm/core/nodelibs/path';
 
 const LINK = 'symlink';
 const nextTask = setTimeout.bind(globalThis);
-const READING = new Set(['stat', 'lstat', 'readdir', 'read', 'readlink', 'realpath', 'access', 'fetch', 'watch', 'unwatch', 'settled']);
+const READING = new Set(['stat', 'lstat', 'readdir', 'read', 'readlink', 'realpath', 'access', 'fetch', 'watch', 'unwatch', 'settled', 'databaseOpen', 'databaseSnapshot', 'databaseCommit', 'databaseClose']);
 
 export class Listings {
   #bridge;

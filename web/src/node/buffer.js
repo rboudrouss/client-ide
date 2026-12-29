@@ -39,6 +39,10 @@ Buffer.from = (value, encoding, length) => {
   }
 };
 Buffer.byteLength = (text, encoding) => (typeof text === 'string' && text.length > LONG && isUtf8(encoding) ? encoder.encode(text).length : byteLength(text, known(encoding)));
+Buffer.prototype.equals = function (other) {
+  if (!(other instanceof Uint8Array)) throw Object.assign(new TypeError('The "otherBuffer" argument must be an instance of Buffer or Uint8Array.'), { code: 'ERR_INVALID_ARG_TYPE' });
+  return this === other || Buffer.compare(this, other) === 0;
+};
 Buffer.isEncoding = (encoding) => isEncoding(known(encoding));
 
 export { Buffer };

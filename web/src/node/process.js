@@ -50,7 +50,7 @@ export function createProcess({ env, cwd, pid = newPid(), argv, execArgv = [], s
     execPath,
     exitCode: undefined,
     version: `v${VERSION}`,
-    versions: { node: VERSION, v8: '13.6', uv: '1.51.0', modules: '137' },
+    versions: { node: VERSION, v8: '13.6', uv: '1.51.0', modules: '137', napi: '10' },
     release: { name: 'node', lts: 'Krypton' },
     config: { variables: {}, target_defaults: {} },
     features: {},

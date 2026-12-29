@@ -1,14 +1,7 @@
 import address from 'client-ide-node/keys.wasm?url';
+import { compiled } from '../compiled.js';
 
 let loaded;
-
-function fetchNow(url) {
-  const request = new XMLHttpRequest();
-  request.open('GET', url, false);
-  request.responseType = 'arraybuffer';
-  request.send();
-  return request.response;
-}
 
 function fillRandomly(bytes) {
   for (let start = 0; start < bytes.length; start += 65536) {
@@ -20,8 +13,7 @@ function fillRandomly(bytes) {
 function load() {
   let exports;
   const view = (start, size) => new Uint8Array(exports.memory.buffer, start, size);
-  const module = new WebAssembly.Module(fetchNow(new URL(address, import.meta.url)));
-  ({ exports } = new WebAssembly.Instance(module, { 'client-ide': { random: (start, size) => fillRandomly(view(start, size)) } }));
+  ({ exports } = new WebAssembly.Instance(compiled(new URL(address, import.meta.url)), { 'client-ide': { random: (start, size) => fillRandomly(view(start, size)) } }));
   exports._initialize();
   return { ...exports, view };
 }

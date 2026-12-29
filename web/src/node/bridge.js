@@ -17,6 +17,7 @@ export class Bridge {
   #shared;
   #activity;
   #hasPosted = false;
+  calls = 0;
   onCall;
 
   constructor(port, activity) {
@@ -40,6 +41,7 @@ export class Bridge {
   }
 
   call(method, args = [], transfer = [], isPosted = undefined) {
+    this.calls++;
     this.onCall?.(method);
     const id = this.#next++;
     return this.#activity.track(new Promise((resolve, reject) => {
@@ -51,6 +53,7 @@ export class Bridge {
   callSync(method, args = []) {
     if (method === 'settled') this.#hasPosted = false;
     else if (STARTING.has(method)) this.settle();
+    this.calls++;
     this.onCall?.(method);
     const shared = this.#shared ??= createSharedAnswer();
     expectSharedAnswer(shared);

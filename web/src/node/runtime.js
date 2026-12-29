@@ -6,10 +6,11 @@ import { hideOwnFrames } from './util.js';
 import { createFetch } from './http.js';
 import { Listings } from './listings.js';
 import { Loader } from './loader.js';
-import { loadWebAssembly } from './native.js';
+import { createAddon } from './native.js';
 import { createModuleModule, createModules } from './modules.js';
 import { completeMessagePorts } from './ports.js';
 import { createProcess } from './process.js';
+import { createSqlite } from './sqlite/index.js';
 import { createTimers } from './timers.js';
 
 const trackedLibrary = (library, names, activity) => {
@@ -27,7 +28,7 @@ const TIMERS = ['setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'cl
 const INHERITED = ['queueMicrotask', 'structuredClone', 'atob', 'btoa', 'performance', 'crypto', 'navigator'];
 const globalTimers = (timers) => Object.fromEntries(TIMERS.map((name) => [name, Object.defineProperties((...args) => timers[name](...args), Object.getOwnPropertyDescriptors({ name, ...Object.fromEntries(Object.getOwnPropertySymbols(timers[name]).map((symbol) => [symbol, timers[name][symbol]])) }))]));
 
-export function createRuntime({ port, env, cwd, pid, argv, execArgv, stdin, parent, hasChannel, serialization, thread, program, tests = {}, conditions = [], external }) {
+export function createRuntime({ port, env, cwd, pid, argv, execArgv, stdin, parent, hasChannel, serialization, thread, program, databaseLocks, tests = {}, conditions = [], external }) {
   const activity = new Activity();
   const bridge = new Bridge(port, activity);
   const timers = createTimers(activity);
@@ -36,7 +37,8 @@ export function createRuntime({ port, env, cwd, pid, argv, execArgv, stdin, pare
     useLinux();
     throw new Error(`${name} is not available in a browser`);
   };
-  const runtime = { activity, bridge, timers, tests, program, useLinux, unavailable };
+  const runtime = { activity, bridge, timers, tests, program, databaseLocks, useLinux, unavailable };
+  runtime.sqlite = createSqlite(runtime);
   runtime.process = createProcess({ env, cwd, pid, argv, execArgv, stdin, parent, bridge, activity, program });
   const { process } = runtime;
   const modules = createModules(runtime, { thread, parent });
@@ -70,7 +72,7 @@ export function createRuntime({ port, env, cwd, pid, argv, execArgv, stdin, pare
       return Reflect.set(target, name, value) || Reflect.defineProperty(target, name, { value, configurable: true, enumerable: true, writable: true });
     },
   });
-  runtime.loader = new Loader({ listings: new Listings(bridge), fs: modules.fs, modules, globals: { ...globals, global, globalThis: global }, conditions, external, useLinux, loadNative: (filename) => program && loadWebAssembly(runtime.loader, bridge, filename) });
+  runtime.loader = new Loader({ listings: new Listings(bridge), fs: modules.fs, modules, globals: { ...globals, global, globalThis: global }, conditions, external, useLinux, loadNative: (filename) => createAddon(runtime, filename) });
   if (program) {
     runtime.loader.replaceConstructors();
     const inherited = Object.fromEntries(INHERITED.map((name) => [name, bind(name, globalThis[name])]));

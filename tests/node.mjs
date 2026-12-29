@@ -246,6 +246,26 @@ await test('keys sign, encrypt and are exchanged', async () => {
   `);
   await prints('node /tmp/keys/tokens.mjs', 'RS256 PS384 ES256 jose a secret 2048');
 });
+await test('SQLite and its packages share a database, with Linux too', async () => {
+  const { exitCode } = await run('mkdir -p /tmp/bases && cd /tmp/bases && npm init -y && npm install --no-audit --no-fund better-sqlite3@12 sqlite3@6');
+  deepStrictEqual(exitCode, 0);
+  await script('/tmp/bases/write.mjs', `
+    import { DatabaseSync } from 'node:sqlite';
+    import Database from 'better-sqlite3';
+    import sqlite3 from 'sqlite3';
+    const [first, second] = [new DatabaseSync('all.db'), new Database('all.db')];
+    first.exec('create table names(name text primary key)');
+    second.function('shout', (text) => text.toUpperCase());
+    second.transaction((names) => { for (const name of names) second.prepare('insert into names values(shout(?))').run(name); })(['a', 'b']);
+    const third = new sqlite3.Database('all.db');
+    third.run('insert into names values(?)', 'c', function () {
+      console.log(process.execPath, this.changes, first.prepare('select group_concat(name) names from names').get().names);
+      third.close();
+    });
+  `);
+  await prints('cd /tmp/bases && node write.mjs', '/opt/wasm/bin/node 1 A,B,c');
+  await prints(`cd /tmp/bases && python3 -c "import sqlite3; print(sqlite3.connect('all.db').execute('select count(*) from names').fetchone())"`, '(3,)');
+});
 await test('node:test and its runner', async () => {
   await script('sums.test.mjs', `
     import assert from 'node:assert/strict';

@@ -25,11 +25,11 @@ self.onmessage = (event) => {
 
 const isInMachine = ({ extensionLocation }) => extensionLocation.scheme === 'file';
 
-const pidOf = (port) => new Promise((resolve) => {
+const ask = (port, method) => new Promise((resolve) => {
   const { port1, port2 } = new MessageChannel();
   port1.onmessage = ({ data }) => resolve(data.result);
   port.postMessage({ adopted: port2 }, [port2]);
-  port1.postMessage({ method: 'pid', args: [] });
+  port1.postMessage({ method, args: [] });
 });
 
 const environmentFrom = (port) => new Promise((resolve) => {
@@ -42,7 +42,8 @@ async function createSharedRuntime() {
   self.Worker = nestedWorker(NativeWorker, self.Worker);
   const [{ createRuntime }, port] = await Promise.all([import('../node/runtime.js'), nodePort.promise]);
   const env = await environmentFrom(port);
-  return createRuntime({ port, pid: await pidOf(port), env, cwd: HOME, external: (request, from) => provided(request, from) });
+  const [pid, databaseLocks] = await Promise.all([ask(port, 'pid'), ask(port, 'databaseLocks')]);
+  return createRuntime({ port, pid, databaseLocks, env, cwd: HOME, external: (request, from) => provided(request, from) });
 }
 const startRuntime = () => (runtime ??= createSharedRuntime());
 installDebugAdapters(startRuntime);

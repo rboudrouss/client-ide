@@ -1,6 +1,8 @@
 import { dirname, join } from '@jspm/core/nodelibs/path';
 
 const FOR_LINUX = /^(.+)-linux-arm64-(?:musl|gnu)$/;
+const INSTALLER = '/prebuild-install/';
+
 function startLightningCss(loader, directory) {
   const from = loader.requireFrom(join(directory, 'index.mjs'));
   const { Environment, napi } = from('napi-wasm');
@@ -25,7 +27,9 @@ const OTHERS = {
   '@rollup/rollup': ['@rollup/wasm-node', (loader, directory) => loader.requireFrom(directory)(join(directory, 'dist/native.js'))],
 };
 
-export function loadWebAssembly(loader, bridge, filename) {
+const isInstalling = ({ main }) => main?.filename.includes(INSTALLER);
+
+function loadWebAssembly(loader, bridge, filename) {
   const from = loader.requireFrom(filename);
   let directory = dirname(filename);
   while (!from('node:fs').existsSync(join(directory, 'package.json')) && directory !== '/') directory = dirname(directory);
@@ -35,4 +39,10 @@ export function loadWebAssembly(loader, bridge, filename) {
   const [replacement, start] = OTHERS[library] ?? [`${library}-wasm32-wasi`, startBinding];
   const found = bridge.callSync('webAssemblyPackage', [replacement, version]);
   return found && start(loader, found);
+}
+
+export function createAddon({ bridge, loader, program, sqlite }, filename) {
+  const own = sqlite.addon(filename);
+  if (own || !program) return own;
+  return isInstalling(loader) ? {} : loadWebAssembly(loader, bridge, filename);
 }

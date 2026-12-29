@@ -10,7 +10,7 @@ const COMMONJS_PARAMETERS = ['exports', 'require', 'module', '__filename', '__di
 const MODULE_PARAMETERS = ['exports', 'require', '$$import', '$$require', '$$importMeta', '$$done'];
 const evaluateGlobally = globalThis.eval;
 const AsyncFunction = (async () => {}).constructor;
-const ON_LINUX = new Set(['node:sqlite', 'node:sea', 'node:inspector/promises']);
+const ON_LINUX = new Set(['node:sea', 'node:inspector/promises']);
 const fromUrl = (url) => decodeURIComponent(new URL(url).pathname);
 const DATA_URL = /^data:([^;,]*)((?:;[^;,]*)*),(.*)$/s;
 const contentOf = (url) => {

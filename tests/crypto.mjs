@@ -1,37 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import reference from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { bundle } from './bundle.mjs';
 
-const [out] = process.argv.slice(2);
-const directory = await mkdtemp(join(tmpdir(), 'crypto-'));
-const compiled = {
-  name: 'compiled',
-  setup(bundler) {
-    bundler.onResolve({ filter: /^client-ide-node\// }, ({ path }) => ({ path: join(out, 'node', path.slice(16).split('?')[0]), namespace: 'compiled' }));
-    bundler.onLoad({ filter: /./, namespace: 'compiled' }, async ({ path }) => ({ contents: await readFile(path), loader: 'dataurl' }));
-  },
-};
-globalThis.XMLHttpRequest = class {
-  open = (method, url) => { this.url = String(url); };
-
-  send() {
-    this.response = Uint8Array.from(Buffer.from(this.url.split(',')[1], 'base64')).buffer;
-  }
-};
-
-let own;
-try {
-  const outfile = join(directory, 'crypto.mjs');
-  await build({ entryPoints: [join(import.meta.dirname, '../web/src/node/crypto/index.js')], bundle: true, format: 'esm', platform: 'browser', outfile, plugins: [compiled], logLevel: 'error' });
-  ({ default: own } = await import(pathToFileURL(outfile)));
-} finally {
-  if (!own) await rm(directory, { recursive: true });
-}
+const { directory, address, remove } = await bundle(process.argv[2], "export { default } from './crypto/index.js';");
+const { default: own } = await import(address);
 
 let failed = 0;
 async function test(name, run) {
@@ -352,7 +327,7 @@ await test('certificates', async () => {
   }
 });
 
-await rm(directory, { recursive: true });
+await remove();
 const lacking = Object.keys(reference).filter((name) => !(name in own));
 console.log('lacking:', lacking.join(' '));
 if (failed) process.exitCode = 1;

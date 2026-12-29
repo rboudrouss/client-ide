@@ -3,6 +3,7 @@ import { concatenate } from '../network/bytes.js';
 import { NodeHost, newVsockPort } from './host.js';
 import { parseOptions } from './options.js';
 import { SIGNALS, VERSION } from './process.js';
+import { databaseLocks } from './sqlite/host.js';
 import THREAD_WORKER from './thread.worker.js?worker&url';
 
 const PORT = 0x4e4f44;
@@ -199,7 +200,7 @@ class Program extends NodeHost {
       script: readsScript ? undefined : options.source ?? options.script,
       evaluated: options.source !== undefined || readsScript, readsScript, isPrinted: options.isPrinted, isModule: options.type === 'module',
       args: options.args, execArgv: options.execArgv, required: options.required, imported: options.imported, conditions: options.conditions, tests: options.tests,
-      env, cwd, pid, program: { tty, rows, columns, ppid, execPath: EXEC_PATH }, host, port: port2,
+      env, cwd, pid, program: { tty, rows, columns, ppid, execPath: EXEC_PATH }, databaseLocks, host, port: port2,
     }, [host, port2]);
     return undefined;
   }

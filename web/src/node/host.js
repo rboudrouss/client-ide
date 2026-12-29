@@ -2,6 +2,7 @@ import { ENVIRONMENT } from '../environment.js';
 import { errorNamed } from '../machine-files.js';
 import { answerFromBrowser } from '../network/fetch.js';
 import { NpmRegistry } from '../network/npm-registry.js';
+import { DatabaseHost, databaseLocks } from './sqlite/host.js';
 import { writeSharedAnswer } from './shared-answer.js';
 import THREAD_WORKER from './thread.worker.js?worker&url';
 
@@ -31,14 +32,17 @@ export class NodeHost {
   #workers = new Set();
   #posted = new Set();
   #failure;
+  #databases;
 
   constructor(machine, files, processes = machine) {
     this.#machine = machine;
     this.#files = files;
     this.#processes = processes;
+    this.#databases = new DatabaseHost(files);
   }
 
   dispose() {
+    this.#databases.dispose();
     for (const stop of this.#watched.values()) stop();
     this.#watched.clear();
     for (const stop of this.#servers) stop();
@@ -86,7 +90,7 @@ export class NodeHost {
       worker.terminate();
       control.close();
     };
-    worker.postMessage(settings, [host, port, stdin, ...transfer]);
+    worker.postMessage({ ...settings, databaseLocks }, [host, port, stdin, ...transfer]);
   }
 
   async #answer(method, args) {
@@ -109,6 +113,12 @@ export class NodeHost {
   async $pid() {
     return { result: await this.#files.pid };
   }
+
+  $databaseOpen = async (path, isCreated) => ({ result: await this.#databases.open(path, isCreated) });
+  $databaseSnapshot = async (path) => ({ result: await this.#databases.snapshot(path) });
+  $databaseCommit = async (path, size, isShorter, parts) => ({ result: await this.#databases.commit(path, size, isShorter, parts) });
+  $databaseClose = async (path, seat) => ({ result: await this.#databases.close(path, seat) });
+  $databaseLocks = async () => ({ result: databaseLocks });
 
   async $watch(id, path, port) {
     this.#watched.set(id, await this.#files.watch(path, (event) => port.postMessage(event)));

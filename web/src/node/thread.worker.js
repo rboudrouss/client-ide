@@ -17,7 +17,7 @@ const describe = (error) => {
 
 self.onmessage = async ({ data: settings }) => {
   self.onmessage = null;
-  const { script, args, execArgv, env, cwd, pid, isProcess, serialization, evaluated, readsScript, isPrinted, isModule, required = [], imported = [], conditions, tests, workerData, threadId, program, host, port, stdin } = settings;
+  const { script, args, execArgv, env, cwd, pid, isProcess, serialization, evaluated, readsScript, isPrinted, isModule, required = [], imported = [], conditions, tests, workerData, threadId, program, databaseLocks, host, port, stdin } = settings;
   const isMain = !stdin;
   const post = isMain ? (message) => host.postMessage({ message }) : (message, transfer) => port.postMessage(message, transfer);
   const parent = {
@@ -32,7 +32,7 @@ self.onmessage = async ({ data: settings }) => {
     },
   };
   const runtime = createRuntime({
-    port: host, env, cwd, pid, argv: [...evaluated || tests?.isRunner ? [] : [resolve(cwd, script)], ...args], execArgv, tests: { ...tests, required, imported }, conditions, stdin: stdin && readableFrom(stdin), parent, hasChannel: isProcess, serialization, thread: isProcess || isMain ? undefined : { workerData, threadId }, program,
+    port: host, env, cwd, pid, argv: [...evaluated || tests?.isRunner ? [] : [resolve(cwd, script)], ...args], execArgv, tests: { ...tests, required, imported }, conditions, stdin: stdin && readableFrom(stdin), parent, hasChannel: isProcess, serialization, thread: isProcess || isMain ? undefined : { workerData, threadId }, program, databaseLocks,
   });
   const { activity, bridge, process, modules, loader } = runtime;
   const fail = (error) => {

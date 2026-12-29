@@ -309,6 +309,21 @@ $(OUT)/node/keys.wasm: deps/node/keys.c deps/node/keys-config.h $(SRC)/mbedtls/.
 	$(UNPACK_CC) -O3 -mexec-model=reactor -DMBEDTLS_CONFIG_FILE='"$(CURDIR)/deps/node/keys-config.h"' -I$(SRC)/mbedtls/include -I$(SRC)/mbedtls/library \
 	  -I$(SRC)/monocypher/src -I$(SRC)/monocypher/src/optional -Wl,--strip-all,--gc-sections,--max-memory=1073741824 $< $(addprefix $(SRC)/,$(KEYS_SOURCES)) -o $@
 
+NODE_SQLITE_OPTIONS := OS_OTHER=1 THREADSAFE=0 TEMP_STORE=3 MAX_MMAP_SIZE=0 DEFAULT_MEMSTATUS=0 DEFAULT_CACHE_SIZE=-16000 OMIT_LOAD_EXTENSION ENABLE_COLUMN_METADATA ENABLE_DBSTAT_VTAB \
+  ENABLE_FTS3 ENABLE_FTS3_PARENTHESIS ENABLE_FTS4 ENABLE_FTS5 ENABLE_GEOPOLY ENABLE_MATH_FUNCTIONS ENABLE_PERCENTILE ENABLE_PREUPDATE_HOOK ENABLE_RBU \
+  ENABLE_RTREE ENABLE_SESSION ENABLE_STAT4 LIKE_DOESNT_MATCH_BLOBS SOUNDEX
+NODE_SQLITE_FUNCTIONS := $(addprefix sqlite3_,open_v2 close close_v2 errcode extended_errcode errmsg errstr extended_result_codes busy_timeout limit exec prepare_v3 step reset finalize \
+  clear_bindings sql expanded_sql stmt_readonly stmt_status changes64 total_changes64 last_insert_rowid get_autocommit db_filename db_readonly interrupt \
+  serialize deserialize malloc64 free column_count column_type column_double column_int64 column_text column_blob column_bytes column_name column_origin_name \
+  column_table_name column_database_name column_decltype bind_parameter_count bind_parameter_name bind_parameter_index bind_null bind_double bind_int64 bind_text bind_blob \
+  value_type value_double value_int64 value_text value_blob value_bytes result_null result_double result_int64 result_text result_blob result_error result_error_code \
+  aggregate_context backup_init backup_step backup_finish backup_remaining backup_pagecount libversion libversion_number sourceid) \
+  $(addprefix sqlite3session_,create attach changeset patchset delete)
+$(OUT)/node/sqlite.wasm: deps/node/sqlite.c $(SRC)/sqlite/.fetched $(SRC)/wasi-sdk/.fetched
+	mkdir -p $(@D)
+	$(UNPACK_CC) -O2 -mexec-model=reactor $(NODE_SQLITE_OPTIONS:%=-DSQLITE_%) -I$(SRC)/sqlite \
+	  -Wl,--strip-all,--gc-sections,--max-memory=4294967296 $(NODE_SQLITE_FUNCTIONS:%=-Wl,--export=%) $< $(SRC)/sqlite/sqlite3.c -o $@
+
 $(OUT)/unkernel/kwwasi: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(SRC)/zig/zig cc -target aarch64-linux-musl -mcpu=generic -static -O2 -s -o $@ $(UNKERNEL)/guest/src/kwwasi.c
@@ -991,7 +1006,7 @@ $(DEBUGGERS): $(wildcard extensions/debuggers/*)
 	cp $^ $(@D)
 VSCODE_EXTENSIONS := $(DEBUGGERS) $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(GITHUB_EXTENSION)
 
-$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE) $(OUT)/unpack/unpack.wasm $(OUT)/node/codec.wasm $(OUT)/node/keys.wasm
+$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE) $(OUT)/unpack/unpack.wasm $(OUT)/node/codec.wasm $(OUT)/node/keys.wasm $(OUT)/node/sqlite.wasm
 	$(NICE) $(VITE) build -c web/vite.config.mjs
 
 dev: image $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(VSCODE_EXTENSIONS) $(PROGRAMS)
@@ -1006,6 +1021,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/persistent-fetch.mjs
 	node tests/npm-registry.mjs
 	node tests/crypto.mjs $(OUT)
+	node tests/sqlite.mjs $(OUT)
 	node tests/run.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/apk.mjs $(OUT)

@@ -335,6 +335,7 @@ export function createModules(runtime, { thread, parent }) {
   completeModules(modules, runtime);
   const testing = runtime.testing = createTesting(runtime);
   return Object.defineProperties(modules, {
+    'node:sqlite': { enumerable: true, get: () => runtime.sqlite.node() },
     'node:test': { enumerable: true, get: () => testing.module },
     'node:test/reporters': { enumerable: true, value: testing.reporters },
   });

@@ -246,6 +246,7 @@ export function completeModules(modules, { activity, process, unavailable }) {
     eventLoopUtilization: () => ({ idle: 0, active: performance.now(), utilization: 1 }),
     timerify: (run) => run,
   });
+  performance.markResourceTiming ??= nothing;
   modules.stream.setDefaultHighWaterMark ??= nothing;
   for (const name of ['ReadableStreamBYOBReader', 'ReadableStreamBYOBRequest', 'ReadableByteStreamController', 'ReadableStreamDefaultController', 'TransformStreamDefaultController', 'WritableStreamDefaultController']) modules['stream/web'][name] = globalThis[name];
   modules['stream/consumers'].bytes = async (readable) => new Uint8Array(await modules['stream/consumers'].arrayBuffer(readable));
