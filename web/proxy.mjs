@@ -3,7 +3,7 @@ import hosts from './proxied-hosts.json' with { type: 'json' };
 
 const PROXIED = new Set(hosts);
 const DROPPED = new Set(['connection', 'content-encoding', 'content-length', 'keep-alive', 'location', 'set-cookie', 'transfer-encoding']);
-const FORWARDED = ['accept', 'authorization', 'content-type', 'git-protocol', 'range', 'user-agent'];
+const FORWARDED = ['accept', 'authorization', 'content-encoding', 'content-type', 'git-protocol', 'range', 'user-agent'];
 
 export async function proxy(request, response) {
   const target = new URL(`https:/${request.url}`);
