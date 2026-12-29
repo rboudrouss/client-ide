@@ -1,3 +1,4 @@
+import { FRAMEWORKS } from './frameworks.js';
 import { LANGUAGES } from './list.js';
 import gtk from './toolkits/gtk.c?raw';
 import love from './toolkits/love.lua?raw';
@@ -25,6 +26,6 @@ export const TOOLKITS = [
   toolkit('Tkinter', [], 'hello-tkinter.py', tkinter),
 ];
 
-export const KNOWN_PUBLISHERS = [...new Set(LANGUAGES.flatMap(({ extensions }) => extensions.map((id) => id.split('.')[0])))];
+export const KNOWN_PUBLISHERS = [...new Set([...LANGUAGES, ...FRAMEWORKS].flatMap(({ extensions }) => extensions.map((id) => id.split('.')[0].toLowerCase())))];
 
-export const languageNamed = (name) => [...LANGUAGES, ...TOOLKITS].find((language) => language.name.toLowerCase() === name?.toLowerCase());
+export const languageNamed = (name) => [...LANGUAGES, ...FRAMEWORKS, ...TOOLKITS].find((language) => language.name.toLowerCase() === name?.toLowerCase());

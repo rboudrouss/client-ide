@@ -4,6 +4,7 @@ import { FileKind } from '@codingame/monaco-vscode-api/vscode/vs/platform/files/
 import * as vscode from 'vscode';
 import { canOpenFolders } from '../folder/folder.js';
 import { addLanguage } from '../languages/commands.js';
+import { FRAMEWORKS } from '../languages/frameworks.js';
 import { LANGUAGES } from '../languages/list.js';
 import { TOOLKITS } from '../languages/toolkits.js';
 import { addressOf, NAME, PROJECT } from '../projects/current.js';
@@ -61,6 +62,8 @@ export async function createWelcome(guest) {
     element('div', { className: 'heading' }, element('h2', {}, 'Languages'),
       element('input', { type: 'search', placeholder: `Search ${LANGUAGES.length} languages`, ariaLabel: 'Search a language', oninput: filter, onkeydown: choose })),
     element('div', { className: 'cards' }, cards), none,
+    element('h2', {}, 'Web applications'),
+    element('div', { className: 'cards' }, await cardsOf(guest, FRAMEWORKS)),
     element('h2', {}, 'Programs with a window'),
     element('div', { className: 'cards' }, await cardsOf(guest, TOOLKITS))));
 }

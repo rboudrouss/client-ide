@@ -848,6 +848,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/pages.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/run-button.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/frameworks.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/screen.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/share.mjs
 	node tests/network.mjs $(OUT)

@@ -1,0 +1,12 @@
+<!doctype html>
+<title>Hello from Flask</title>
+<h1>Messages</h1>
+<ul>
+  {% for message in messages %}
+  <li>{{ message }}</li>
+  {% endfor %}
+</ul>
+<form method="post">
+  <input name="message" autofocus>
+  <button>Send</button>
+</form>

@@ -9,11 +9,13 @@ import { readProjectFile } from '../projects/files.js';
 import { commandFor, isRunnable } from '../run/programs.js';
 import { proposeInTerminal } from '../run/terminal.js';
 import { installPackages } from './packages.js';
+import { FRAMEWORKS } from './frameworks.js';
 import { LANGUAGES } from './list.js';
 import { languageNamed, TOOLKITS } from './toolkits.js';
 
-async function exampleCommand({ file, content, tools }) {
+async function exampleCommand({ file, content, tools, modules }) {
   const command = await commandFor(file, content, readProjectFile);
+  if (modules) return `pip install '${modules.join("' '")}' && ${command}`;
   return tools ? `apk add ${tools.join(' ')} && ${command}` : command;
 }
 
@@ -49,7 +51,7 @@ export async function addLanguage(guest, language) {
 }
 
 const askFor = (guest, choices, title, placeHolder) => async () => {
-  const items = choices.map((language) => ({ label: language.name, description: [...language.packages, ...language.extensions].join(', '), language }));
+  const items = choices.map((language) => ({ label: language.name, description: [...language.packages, ...language.modules ?? [], ...language.extensions].join(', '), language }));
   const chosen = await vscode.window.showQuickPick(items, { title, placeHolder });
   if (chosen) await addLanguage(guest, chosen.language);
 };
@@ -60,6 +62,8 @@ export function registerLanguageCommands(guest) {
     askFor(guest, LANGUAGES, 'Add a language', 'Installs its tools and its extension, and creates an example'));
   registerCommand({ id: 'toolkit.add', category: 'Languages', title: 'Add a Graphical Toolkit...', menu: menu(21) },
     askFor(guest, TOOLKITS, 'Add a graphical toolkit', 'Installs it and creates an example that opens a window'));
+  registerCommand({ id: 'framework.add', category: 'Languages', title: 'Add a Web Application...', menu: menu(22) },
+    askFor(guest, FRAMEWORKS, 'Add a web application', 'Creates an example, and proposes the command that installs and starts it'));
 }
 
 export async function addLanguageIfAsked(guest, { isNew }) {
