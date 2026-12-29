@@ -54,6 +54,30 @@ await test('modules are loaded by functions a program can replace', async () => 
     console.log(require('invented'), require('renamed').text, require.resolve('./text.cjs', { paths: [__dirname] }), require.resolve('fs'));
   `)}`, 'loaded from a hook /tmp/node/text.cjs fs');
 });
+await test('hooks resolve and load modules in its place', async () => {
+  await prints(`node ${await script('register-hooks.mjs', `
+    import { registerHooks } from 'node:module';
+    import { fileURLToPath } from 'node:url';
+    const seen = [];
+    const hooks = registerHooks({
+      resolve(specifier, context, next) {
+        if (specifier.startsWith('made:')) return { url: specifier, format: 'module', shortCircuit: true };
+        const found = next(specifier === 'renamed' ? './text.cjs' : specifier);
+        seen.push([context.parentURL.split('/').pop(), found.url.split('/').pop()].join('>'));
+        return found;
+      },
+      load(url, context, next) {
+        if (url.startsWith('made:')) return { source: \`import { sep } from 'path'; export default '\${url.slice(5)}' + sep\`, format: 'module', shortCircuit: true };
+        const { source, format } = next(url, context);
+        return { format, source: String(source).replace('CommonJS', format + ' of a hook') };
+      },
+    });
+    registerHooks({ resolve: (specifier, context, next) => next(specifier.replace('MADE', 'made')) });
+    console.log((await import('MADE:up')).default, (await import('renamed')).default.text, (await import('data:text/javascript,export default 6 * 7')).default);
+    hooks.deregister();
+    console.log(await import('made:again').catch(({ code }) => code), seen.join(' '), fileURLToPath(import.meta.resolve('./text.cjs')));
+  `)}`, 'up/ from commonjs of a hook 42\nERR_UNSUPPORTED_ESM_URL_SCHEME made:up>node:path register-hooks.mjs>text.cjs register-hooks.mjs>javascript,export default 6 * 7 /tmp/node/text.cjs');
+});
 await test('programs, threads and other Node processes', async () => {
   await prints(`node ${await script('children.mjs', `
     import { execFileSync, fork, spawn } from 'node:child_process';

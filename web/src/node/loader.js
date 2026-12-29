@@ -1,5 +1,6 @@
 import { dirname, extname, join, resolve } from '@jspm/core/nodelibs/path';
 import { asNamespace, COMMONJS_EXPORTS, moduleToCommonJs, NOT_COMMONJS, withDynamicImports, withoutTypes } from './esm.js';
+import { ModuleHooks } from './module-hooks.js';
 
 const [REQUIRED, IMPORTED] = ['require', 'import'];
 const CONDITIONS = ['node', 'module-sync', 'default'];
@@ -11,6 +12,12 @@ const evaluateGlobally = globalThis.eval;
 const AsyncFunction = (async () => {}).constructor;
 const ON_LINUX = new Set(['node:sqlite', 'node:sea', 'node:inspector/promises']);
 const fromUrl = (url) => decodeURIComponent(new URL(url).pathname);
+const DATA_URL = /^data:([^;,]*)((?:;[^;,]*)*),(.*)$/s;
+const contentOf = (url) => {
+  const [, , parameters, body] = DATA_URL.exec(url);
+  return parameters.endsWith(';base64') ? textOf(Uint8Array.fromBase64(decodeURIComponent(body))) : decodeURIComponent(body);
+};
+const textOf = (source) => (typeof source === 'string' ? source : new TextDecoder().decode(source));
 const toUrl = (path) => `file://${encodeURI(path).replace(/[?#]/g, encodeURIComponent)}`;
 
 const createModuleClass = (loader) => class Module {
@@ -19,7 +26,10 @@ const createModuleClass = (loader) => class Module {
   static _pathCache = Object.create(null);
   static _nodeModulePaths = (directory) => loader.modulePaths(directory);
   static _findPath = (request, directories) => loader.findIn(request, directories);
-  static _load = (request, parent) => loader.provided(request, parent?.filename) ?? loader.load(Module._resolveFilename(request, parent));
+  static _load = (request, parent) => {
+    const wanted = loader.redirected(request, parent?.filename);
+    return loader.provided(wanted, parent?.filename) ?? loader.load(Module._resolveFilename(wanted, parent));
+  };
   static _resolveFilename = (request, parent, _, { paths } = {}) => {
     if (loader.builtin(request)) return request;
     const from = parent?.filename ?? '/noop.js';
@@ -62,6 +72,9 @@ export class Loader {
   #required = new Map();
   #imported = new Map();
   cache = Object.create(null);
+  hooks = new ModuleHooks();
+  #invented = new Set();
+  #formats = new Map();
   main;
   #mainPath;
   #defaults = {
@@ -133,7 +146,7 @@ export class Loader {
   }
 
   * #parents(directory) {
-    for (let current = directory; ; current = dirname(current)) {
+    for (let current = resolve('/', directory); ; current = dirname(current)) {
       yield current;
       if (current === '/') return;
     }
@@ -143,7 +156,27 @@ export class Loader {
     return [...this.#parents(directory)].map((parent) => join(parent, 'node_modules'));
   }
 
+  #urlOf(filename) {
+    return this.#invented.has(filename) ? filename : toUrl(filename);
+  }
+
+  redirected(request, from = '/noop.js', way = REQUIRED) {
+    if (way === IMPORTED && DATA_URL.test(request)) this.#invented.add(request);
+    if (!this.hooks.canResolve) return request;
+    const context = { parentURL: this.#urlOf(from), importAttributes: way === IMPORTED ? {} : undefined, conditions: [...this.#conditions[way]] };
+    const { url, format } = this.hooks.resolve(request, context, (specifier) => ({ url: this.#addressOf(specifier, from, way) }));
+    if (!/^(node|file):/.test(url) && !this.provided(url, from)) this.#invented.add(url);
+    if (format) this.#formats.set(url.startsWith('file:') ? fromUrl(url) : url, format);
+    return url;
+  }
+
+  #addressOf(specifier, from, way) {
+    if (this.builtin(specifier)) return `node:${specifier.replace(/^node:/, '')}`;
+    return this.#external(specifier, from) ? specifier : this.#urlOf(this.resolve(specifier, from, way));
+  }
+
   resolve(request, from, way = REQUIRED) {
+    if (this.#invented.has(request)) return request;
     const directory = dirname(from);
     const known = way === REQUIRED ? this.#required : this.#imported;
     const key = `${directory}\0${request}`;
@@ -153,6 +186,7 @@ export class Loader {
       known.set(key, this.#listings.realpath(found));
       return known.get(key);
     }
+    if (way === IMPORTED && /^[a-z][a-z+.-]+:/i.test(request)) throw Object.assign(new Error(`Only URLs with a scheme in: file, data, and node are supported by the default ESM loader. Received protocol '${/^[^:]*:/.exec(request)[0]}'`), { code: 'ERR_UNSUPPORTED_ESM_URL_SCHEME' });
     throw Object.assign(new Error(`Cannot find module '${request}'${from.endsWith('/') ? '' : `\nRequire stack:\n- ${from}`}`), { code: way === REQUIRED ? 'MODULE_NOT_FOUND' : 'ERR_MODULE_NOT_FOUND', requireStack: [from] });
   }
 
@@ -187,6 +221,19 @@ export class Loader {
   #modulesLoaded = new Set();
   #unfinished = new Map();
 
+  #formatOf(filename) {
+    if (this.#invented.has(filename)) return /^data:application\/json/.test(filename) ? 'json' : 'module';
+    const extension = extname(filename);
+    if (extension === '.json') return 'json';
+    return (this.#isModule(filename) ? 'module' : 'commonjs') + (TYPESCRIPT.test(extension) ? '-typescript' : '');
+  }
+
+  #read(filename) {
+    const context = { format: this.#formats.get(filename) ?? this.#formatOf(filename), importAttributes: undefined, conditions: [...this.#conditions[REQUIRED]] };
+    const { source, format } = this.hooks.load(this.#urlOf(filename), context, (url, { format: expected }) => ({ source: DATA_URL.test(url) ? contentOf(url) : this.#fs.readFileSync(fromUrl(url), 'utf8'), format: expected }));
+    return { source: textOf(source), format: format ?? context.format };
+  }
+
   #isModule(filename) {
     const extension = extname(filename);
     if (extension === '.mjs' || extension === '.mts') return true;
@@ -199,8 +246,9 @@ export class Loader {
     return this.builtin(request) ?? this.#external(request, filename);
   }
 
-  #importFrom(filename) {
-    return (request) => {
+  #importFrom(filename, redirections) {
+    return (imported) => {
+      const request = redirections.get(imported) ?? imported;
       const provided = this.provided(request, filename);
       if (provided) return asNamespace(provided, false);
       const path = this.resolve(request, filename, IMPORTED);
@@ -209,10 +257,11 @@ export class Loader {
   }
 
   #importLater(filename) {
-    return async (request) => {
-      const provided = this.provided(String(request), filename);
+    return async (imported) => {
+      const request = this.redirected(String(imported), filename, IMPORTED);
+      const provided = this.provided(request, filename);
       if (provided) return asNamespace(provided, false);
-      const path = this.resolve(String(request), filename, IMPORTED);
+      const path = this.resolve(request, filename, IMPORTED);
       await this.#evaluate(path);
       return asNamespace(this.cache[path].exports, this.#modulesLoaded.has(path));
     };
@@ -283,14 +332,14 @@ export class Loader {
         this.#useLinux();
         throw Object.assign(new Error(`${filename}: native modules cannot be loaded in a browser`), { code: 'ERR_DLOPEN_FAILED' });
       }
-      const source = this.#fs.readFileSync(filename, 'utf8');
-      if (extension === '.json') {
+      const { source, format } = this.#read(filename);
+      if (format === 'json') {
         module.exports = JSON.parse(source);
         module.loaded = true;
         return undefined;
       }
       this.#unfinished.set(filename, { importer });
-      const evaluation = this.#run(module, source);
+      const evaluation = this.#run(module, format.endsWith('-typescript') ? withoutTypes(source) : source, format.startsWith('module'));
       if (!evaluation) {
         this.#unfinished.delete(filename);
         return undefined;
@@ -325,12 +374,10 @@ export class Loader {
     return evaluateGlobally(`(function (${Object.keys(this.#globals).join(', ')}) { return ${isAsync ? 'async ' : ''}function (${parameters.join(', ')}) { ${code}\n}; })\n//# sourceURL=${filename}`)(...Object.values(this.#globals));
   }
 
-  #run(module, original, isModule = this.#isModule(module.filename)) {
-    const { filename } = module;
-    const source = TYPESCRIPT.test(extname(filename)) ? withoutTypes(original) : original;
+  #run(module, source, isModule) {
     if (!isModule) {
       try {
-        module._compile(source, filename);
+        module._compile(source, module.filename);
         module.loaded = true;
         return undefined;
       } catch (error) {
@@ -346,14 +393,15 @@ export class Loader {
     const { code, imports } = moduleToCommonJs(source);
     const isAsync = /\bawait\b/.test(code);
     const wrapper = this.#build(MODULE_PARAMETERS, isAsync ? `{ ${code}\n;$$done(); }` : `{ ${code}\n}`, filename, isAsync);
-    const importMeta = { url: toUrl(filename), filename, dirname: path, main: module === this.main, resolve: (request) => (this.builtin(request) ? request : toUrl(this.resolve(request, filename, IMPORTED))) };
+    const importMeta = { url: this.#urlOf(filename), filename, dirname: path, main: module === this.main, resolve: (request) => (this.builtin(request) ? request : toUrl(this.resolve(request, filename, IMPORTED))) };
     const done = () => { module.loaded = true; };
+    const redirections = new Map(imports.map((request) => [request, this.redirected(request, filename, IMPORTED)]));
     const evaluate = () => {
-      const evaluation = wrapper.call(undefined, module.exports, this.#importFrom(filename), this.#importLater(filename), this.requireFrom(filename, module), importMeta, done);
+      const evaluation = wrapper.call(undefined, module.exports, this.#importFrom(filename, redirections), this.#importLater(filename), this.requireFrom(filename, module), importMeta, done);
       if (!isAsync) done();
       return module.loaded ? undefined : evaluation;
     };
-    const waiting = imports.filter((request) => !this.provided(request, filename)).map((request) => this.resolve(request, filename, IMPORTED));
+    const waiting = [...redirections.values()].filter((request) => !this.provided(request, filename)).map((request) => this.resolve(request, filename, IMPORTED));
     const proceed = () => {
       while (waiting.length) {
         const evaluation = this.#evaluate(waiting.shift(), filename);

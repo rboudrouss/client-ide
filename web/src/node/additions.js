@@ -291,10 +291,10 @@ export function completeModules(modules, { activity, process, unavailable }) {
   return modules;
 }
 
-export const moduleAdditions = ({ fs, path }, { unavailable }) => ({
+export const moduleAdditions = ({ fs, path }, { loader }) => ({
   globalPaths: [],
   syncBuiltinESMExports: nothing,
-  registerHooks: unavailable('module.registerHooks'),
+  registerHooks: (hooks) => loader.hooks.register(hooks),
   constants: { compileCacheStatus: { FAILED: 0, ENABLED: 1, ALREADY_ENABLED: 2, DISABLED: 3 } },
   flushCompileCache: nothing,
   getCompileCacheDir: nothing,
