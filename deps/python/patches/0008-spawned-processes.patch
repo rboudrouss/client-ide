@@ -9,3 +9,25 @@
              # gh-155717: forkserver requires to write temporary files.
              #
              # Imported here rather than at the top level as util is costly
+--- a/Lib/multiprocessing/heap.py
++++ b/Lib/multiprocessing/heap.py
+@@ -77,6 +77,9 @@
+         def __init__(self, size, fd=-1):
+             self.size = size
+             self.fd = fd
++            if not hasattr(os, 'fork'):
++                self.buffer = mmap.mmap(-1, size)
++                return
+             if fd == -1:
+                 # Arena is created anew (if fd != -1, it means we're coming
+                 # from rebuild_arena() below)
+@@ -98,6 +101,9 @@
+             return util.get_temp_dir()
+ 
+     def reduce_arena(a):
++        if not hasattr(os, 'fork'):
++            from _posixshmem import needs_linux
++            needs_linux()
+         if a.fd == -1:
+             raise ValueError('Arena is unpicklable because '
+                              'forking was enabled when it was created')

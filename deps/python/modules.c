@@ -71,12 +71,12 @@ static bool is_harmless(const char *event) {
   return false;
 }
 
-static bool is_cache(PyObject *args) {
+static bool is_private(PyObject *args) {
   if (!PyTuple_GET_SIZE(args)) return false;
   PyObject *path = PyTuple_GET_ITEM(args, 0);
   const char *text = PyUnicode_Check(path) ? PyUnicode_AsUTF8(path) : NULL;
   if (!text) PyErr_Clear();
-  return text && strstr(text, "__pycache__");
+  return text && (strstr(text, "__pycache__") || starts_with(text, "/dev/shm/"));
 }
 
 static bool is_open(PyObject *args) {
@@ -92,8 +92,8 @@ static bool opens_for_reading(PyObject *args) {
 static int notice_effects(const char *event, PyObject *args, void *data) {
   if (has_effects) return 0;
   if (lacks_extension && strcmp(event, "sys.excepthook") == 0) start_again_on_linux();
-  else if (strcmp(event, "open") == 0) has_effects = !is_open(args) && !opens_for_reading(args) && !is_cache(args);
-  else if (starts_with(event, "os.") || starts_with(event, "socket.")) has_effects = !is_harmless(event) && !is_cache(args);
+  else if (strcmp(event, "open") == 0) has_effects = !is_open(args) && !opens_for_reading(args) && !is_private(args);
+  else if (starts_with(event, "os.") || starts_with(event, "socket.")) has_effects = !is_harmless(event) && !is_private(args);
   else has_effects = starts_with(event, "subprocess.") || starts_with(event, "sqlite3.connect") || starts_with(event, "signal.");
   return 0;
 }
@@ -110,6 +110,11 @@ Py_ssize_t __wrap__Py_read(int fd, void *data, size_t count) {
   return __real__Py_read(fd, data, count);
 }
 
+static const char STOP_RESOURCE_TRACKER[] =
+  "import os, signal, sys\n"
+  "module = sys.modules.get('multiprocessing.resource_tracker')\n"
+  "if module and module._resource_tracker._pid: os.kill(module._resource_tracker._pid, signal.SIGKILL)\n";
+
 static void start_again_on_linux(void) {
   PyObject *arguments = PySys_GetObject("orig_argv"), *executable = PySys_GetObject("executable");
   if (!arguments || !PyList_Check(arguments) || !executable || !PyUnicode_Check(executable)) return;
@@ -124,6 +129,7 @@ static void start_again_on_linux(void) {
   const char *started = PyUnicode_AsUTF8(executable);
   if (!started) return PyErr_Clear();
   argv[0] = starts_with(started, NATIVE_DIRECTORY) ? LINUX_PYTHON : (char *)started;
+  PyRun_SimpleString(STOP_RESOURCE_TRACKER);
   execv(LINUX_PYTHON, argv);
 }
 

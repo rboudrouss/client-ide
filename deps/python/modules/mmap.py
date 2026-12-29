@@ -106,7 +106,11 @@ class mmap:
             self._fileno = -1
         self._view = self._content = self._saved = None
 
-    __del__ = close
+    def __del__(self):
+        try:
+            self.close()
+        except BufferError:
+            pass
 
     def _write_back(self):
         if self._saved is None or self._content == self._saved:

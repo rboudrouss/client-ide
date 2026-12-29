@@ -33,13 +33,14 @@ const compare = async (script, environment = '') => {
   report(`${script}.py prints the same as emulated`, wasm.stdout === emulated.stdout && wasm.exitCode === emulated.exitCode && wasm.stdout, wasm);
   if (wasm.stdout !== emulated.stdout) console.log(`emulated: exit ${emulated.exitCode}\n${emulated.stdout}${emulated.stderr}`);
 };
-for (const script of ['modules', 'processes', 'mapped', 'arrays', 'pictures', 'tables', 'foreign', 'editing', 'parallel']) await compare(script);
+for (const script of ['modules', 'processes', 'mapped', 'arrays', 'pictures', 'tables', 'foreign', 'editing', 'parallel', 'shared']) await compare(script);
 await check('(Xvfb :7 > /tmp/xvfb.log 2>&1 &); until [ -S /tmp/.X11-unix/X7 ]; do sleep 0.1; done');
 await compare('windows', 'DISPLAY=:7');
 await check('apk del py3-matplotlib-tk python3-tkinter', { user: 'root' });
 await test('tkinter needs no package', 'DISPLAY=:7 python3 -c "import tkinter, sys; print(tkinter.Tk().winfo_exists(), sys.executable)"', '1 /opt/wasm/bin/python3\n');
 await test('NumPy is native, even after an effect', 'python3 -c "print(1, flush=True); import numpy, sys; print(numpy.arange(4).sum(), sys.executable)"', '1\n6 /opt/wasm/bin/python3\n');
 await test('pip installs the version which is native', 'python3 -m venv --system-site-packages /tmp/arrays && /tmp/arrays/bin/pip install -q --disable-pip-version-check --ignore-installed numpy && /tmp/arrays/bin/python -c "import numpy, sys; print(numpy.__file__, numpy.arange(4).sum(), sys.maxsize)"', '/tmp/arrays/lib/python3.14/site-packages/numpy/__init__.py 6 2147483647\n');
+await test('shared memory of a single process is native', `python3 -c "import multiprocessing, sys; value = multiprocessing.Value('i', 4); print(value.value, sys.maxsize)"`, '4 2147483647\n');
 await test('Matplotlib comes from pip, without a display either', `/tmp/arrays/bin/pip install -q --disable-pip-version-check --ignore-installed matplotlib && /tmp/arrays/bin/python -c "
 import matplotlib.pyplot as plt, sys
 plt.plot([1, 2]); plt.savefig('/tmp/plot.pdf'); print(plt.get_backend(), plt.__file__, sys.executable)"`, 'agg /tmp/arrays/lib/python3.14/site-packages/matplotlib/pyplot.py /tmp/arrays/bin/python\n');
