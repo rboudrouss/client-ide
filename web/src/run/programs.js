@@ -55,8 +55,43 @@ async function ocaml({ file, directory, name, above, read }) {
   return from(root, `dune exec ${started(join(relative(root, directory), `${name}.exe`))}`);
 }
 
+const IN_BROWSER = /\b(document|window)\.|\bfrom\s+['"][^'"]+\.(vue|svelte|jsx|tsx|css)['"]/;
+const INSTALLED = ['.package-lock.json', '.modules.yaml', '.yarn-state.yml', '.yarn-integrity'];
+
+function parsed(json) {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return {};
+  }
+}
+
+async function npmProject({ above, read }) {
+  const root = await above('package.json');
+  if (root === undefined) return {};
+  const { scripts = {}, dependencies, devDependencies } = parsed(await read(root, 'package.json'));
+  const isInstalled = !Object.keys({ ...dependencies, ...devDependencies }).length
+    || (await Promise.all(INSTALLED.map((name) => read(root, `node_modules/${name}`)))).some((text) => text !== undefined);
+  return { root, script: ['dev', 'start'].find((name) => name in scripts), isInstalled };
+}
+
+async function inBrowser(source) {
+  const { root, script, isInstalled } = await npmProject(source);
+  return script && from(root, `${isInstalled ? '' : 'npm install && '}npm run ${script}`);
+}
+
+async function node(source) {
+  if (IN_BROWSER.test(source.text)) {
+    const command = await inBrowser(source);
+    if (command) return command;
+  }
+  const { root, isInstalled = true } = await npmProject(source);
+  return `${isInstalled ? '' : `${from(root, 'npm install')} && `}node ${quoted(source.file)}`;
+}
+
 const PROGRAMS = {
   adb: ({ file, name }) => `gnatmake ${quoted(file)} && ${started(name)}`,
+  astro: inBrowser,
   awk: interpreted('gawk -f'),
   c: compiled('cc'),
   cc: compiled('c++'),
@@ -76,14 +111,16 @@ const PROGRAMS = {
   gp: ({ file }) => `gp -q ${quoted(file)} < /dev/null`,
   ha: interpreted('LD=/usr/bin/ld hare run'),
   hs: interpreted('runghc'),
+  html: inBrowser,
   idr: interpreted('idris2 --exec main'),
   janet: interpreted('janet'),
   java: interpreted('java'),
-  js: interpreted('node'),
+  js: node,
+  jsx: inBrowser,
   lisp: interpreted('sbcl --script'),
   lua: ({ file, directory, name, text }) => (name === 'main' && /\blove\./.test(text) ? `love ${quoted(directory)}` : `lua5.4 ${quoted(file)}`),
   m: interpreted('octave-cli'),
-  mjs: interpreted('node'),
+  mjs: node,
   ml: ocaml,
   nim: interpreted('nim r'),
   nix: ({ directory }) => from(directory, 'nix run'),
@@ -101,10 +138,13 @@ const PROGRAMS = {
   sql: ({ file }) => `sqlite3 < ${quoted(file)}`,
   sv: ({ file, base }) => `iverilog -g2012 -o ${quoted(`${base}.vvp`)} ${quoted(file)} && vvp ${quoted(`${base}.vvp`)}`,
   tcl: interpreted('tclsh'),
-  ts: interpreted('node'),
+  svelte: inBrowser,
+  ts: node,
+  tsx: inBrowser,
   typ: interpreted('typst compile'),
   v: ({ file, text }) => (/^\s*(module|`timescale)\b/m.test(text) ? PROGRAMS.sv : interpreted('rocq compile'))({ file, base: file.slice(0, -'.v'.length) }),
   vala: interpreted('vala'),
+  vue: inBrowser,
   zig: interpreted('zig run'),
 };
 const SAME = { bash: 'sh', cbl: 'cob', cjs: 'js', cxx: 'cpp', ex: 'exs', f: 'f90', f95: 'f90', gv: 'dot', mts: 'ts', cts: 'ts', ss: 'scm' };
@@ -128,6 +168,9 @@ export async function commandFor(file, text, readFile) {
   };
   return PROGRAMS[languageOf(file)]({ file, text, directory, base, name: base.slice(base.lastIndexOf('/') + 1), read, above });
 }
+
+const BUNDLED = /<script[^>]*\ssrc=["'](\/src\/|[^"']+\.(jsx|tsx?|mts)["'])/;
+export const isBundled = (text) => BUNDLED.test(text);
 
 export function programOf(command) {
   const words = command.replace(/^\(cd \S+ && /, '').split(' ');

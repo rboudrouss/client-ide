@@ -14,7 +14,7 @@ import { openPage } from '../ports/ports.js';
 import { PROJECT } from '../projects/current.js';
 import { readProjectFile } from '../projects/files.js';
 import { missingModules, proposeModules } from '../python/modules.js';
-import { areAlike, commandFor, isRunnable, moduleOf, programOf, RUNNABLE } from './programs.js';
+import { areAlike, commandFor, isBundled, isRunnable, moduleOf, programOf, RUNNABLE } from './programs.js';
 import { runInTerminal } from './terminal.js';
 
 const CAN_RUN = ContextKeyExpr.regex('resourceExtname', new RegExp(`^\\.(html?|svg|${RUNNABLE.join('|')})$`, 'i'));
@@ -43,10 +43,10 @@ async function runFile(guest) {
   if (document.isDirty) await document.save();
   const file = relative(PROJECT, document.uri.path);
   if (file.startsWith('..')) throw new Error(`${document.uri.path} is not in the project.`);
-  if (isPage(file)) return void await openPage(guest, file);
-  if (!isRunnable(file)) throw new Error(`There is no known way to run ${file}.`);
+  const command = isRunnable(file) && (!isPage(file) || isBundled(document.getText())) && await commandFor(file, document.getText(), readProjectFile);
+  if (!command && isPage(file)) return void await openPage(guest, file);
+  if (!command) throw new Error(`There is no known way to run ${file}.`);
   const vm = await guest;
-  const command = await commandFor(file, document.getText(), readProjectFile);
   await installFor(vm, command, file);
   await runInTerminal(vm, command);
   if (areAlike(file, 'a.py')) await completeModules(vm, command, file, document.getText());

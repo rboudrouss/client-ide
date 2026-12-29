@@ -4,6 +4,9 @@ const FILES = {
   Makefile: 'hello: hello.c\n',
   'dune-project': '', dune: '', 'bin/dune': '',
   'crate/Cargo.toml': '', 'crate/src/main.rs': '',
+  'react/package.json': '{ "scripts": { "dev": "vite" }, "dependencies": { "react": "19" } }',
+  'installed/package.json': '{ "scripts": { "start": "vite" }, "dependencies": { "vue": "3" } }', 'installed/node_modules/.modules.yaml': '',
+  'bare/package.json': '{ "type": "module" }',
   'module/go.mod': '', 'environment/.venv/pyvenv.cfg': '',
 };
 const readFile = async (path) => FILES[path] ?? Promise.reject(new Error(path));
@@ -28,6 +31,13 @@ const EXPECTED = [
   ['site/manage.py', '', 'python site/manage.py runserver', 'python'],
   ['test_a.py', 'def test_b(): pass\n', 'python -m pytest test_a.py', 'python'],
   ['test_a.py', 'import unittest\nclass TestA(unittest.TestCase):\n  def test_b(self): pass\n', 'python -m unittest test_a.py', 'python'],
+  ['react/src/App.jsx', '', '(cd react && npm install && npm run dev)', 'npm'],
+  ['react/src/main.js', "import App from './App.vue';", '(cd react && npm install && npm run dev)', 'npm'],
+  ['react/server.js', "import express from 'express';", '(cd react && npm install) && node react/server.js', 'npm'],
+  ['installed/App.vue', '', '(cd installed && npm run start)', 'npm'],
+  ['installed/server.ts', '', 'node installed/server.ts', 'node'],
+  ['bare/main.js', 'document.title', 'node bare/main.js', 'node'],
+  ['hello.js', '', 'node hello.js', 'node'],
   ['game/main.lua', 'function love.draw() end', 'love game', 'love'],
   ['hello.lua', '', 'lua5.4 hello.lua', 'lua5.4'],
   ['hello.ha', '', 'LD=/usr/bin/ld hare run hello.ha', 'hare'],
@@ -42,5 +52,6 @@ for (const [file, text, command, program] of EXPECTED) {
   failures++;
   console.log(`FAIL ${file}: ${found}, ${programOf(found)}`);
 }
+if (await commandFor('alone.tsx', '', readFile) !== undefined) failures++;
 console.log(`${failures ? 'FAIL' : 'ok  '} commands that run files: ${failures} wrong of ${EXPECTED.length}`);
 process.exit(failures ? 1 : 0);
