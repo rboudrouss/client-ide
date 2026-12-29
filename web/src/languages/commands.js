@@ -2,6 +2,8 @@ import { MenuId } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/
 import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
 import { repeated } from '../network/persistent-fetch.js';
+import { isPage } from '../ports/pages.js';
+import { openPage } from '../ports/ports.js';
 import { PROJECT } from '../projects/current.js';
 import { readProjectFile } from '../projects/files.js';
 import { commandFor, isRunnable } from '../run/programs.js';
@@ -42,7 +44,8 @@ async function installLanguage(guest, language) {
 export async function addLanguage(guest, language) {
   await installLanguage(guest, language);
   await createExample(language);
-  proposeInTerminal(await exampleCommand(language));
+  if (isPage(language.file)) await openPage(guest, language.file);
+  else if (isRunnable(language.file)) proposeInTerminal(await exampleCommand(language));
 }
 
 const askFor = (guest, choices, title, placeHolder) => async () => {

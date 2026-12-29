@@ -9,12 +9,15 @@ import { ENVIRONMENT } from '../environment.js';
 import { LANGUAGES } from '../languages/list.js';
 import { installPackages } from '../languages/packages.js';
 import { TOOLKITS } from '../languages/toolkits.js';
+import { isPage } from '../ports/pages.js';
+import { openPage } from '../ports/ports.js';
 import { PROJECT } from '../projects/current.js';
 import { readProjectFile } from '../projects/files.js';
 import { areAlike, commandFor, isRunnable, programOf, RUNNABLE } from './programs.js';
 import { runInTerminal } from './terminal.js';
 
-const CAN_RUN = ContextKeyExpr.regex('resourceExtname', new RegExp(`^\\.(${RUNNABLE.join('|')})$`, 'i'));
+const CAN_RUN = ContextKeyExpr.regex('resourceExtname', new RegExp(`^\\.(html?|svg|${RUNNABLE.join('|')})$`, 'i'));
+const SHOWS_FILE = ContextKeyExpr.or(CAN_RUN, ContextKeyExpr.equals('activeEditor', 'workbench.editors.files.textFileEditor'));
 
 const isMissing = async (vm, program) => (await vm.exec('sh', ['-c', 'command -v "$1"', 'sh', program], { env: ENVIRONMENT })).exitCode !== 0;
 
@@ -33,6 +36,7 @@ async function runFile(guest) {
   if (document.isDirty) await document.save();
   const file = relative(PROJECT, document.uri.path);
   if (file.startsWith('..')) throw new Error(`${document.uri.path} is not in the project.`);
+  if (isPage(file)) return void await openPage(guest, file);
   if (!isRunnable(file)) throw new Error(`There is no known way to run ${file}.`);
   const vm = await guest;
   const command = await commandFor(file, document.getText(), readProjectFile);
@@ -46,8 +50,8 @@ export function registerRunCommands(guest) {
     category: 'Run',
     title: 'Run File',
     icon: Codicon.play,
-    precondition: CAN_RUN,
-    keybinding: { weight: 200, primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyN, when: CAN_RUN },
+    precondition: SHOWS_FILE,
+    keybinding: { weight: 300, primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyN, when: SHOWS_FILE },
     menu: { id: MenuId.EditorTitleRun, group: 'navigation', order: 0, when: CAN_RUN },
   }, () => runFile(guest));
 }

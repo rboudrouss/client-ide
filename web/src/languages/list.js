@@ -1,6 +1,9 @@
 import { EXAMPLE } from '../example.js';
 import { NOTEBOOK } from '../notebook/example.js';
 import flake from './flake.nix?raw';
+import page from './web/index.html?raw';
+import script from './web/script.js?raw';
+import style from './web/style.css?raw';
 
 const ready = (name, id, file, content = EXAMPLE[file], others = []) =>
   ({ name, ids: [id], packages: [], extensions: [], file, content, files: Object.fromEntries(others.map((other) => [other, EXAMPLE[other]])), isReady: true });
@@ -75,6 +78,10 @@ export const LANGUAGES = [
     content: 'main :: IO ()\nmain = putStrLn "Hello from Haskell"\n',
   },
   {
+    name: 'HTML', ids: ['html', 'css'], packages: [], extensions: [], file: 'index.html', content: page, isReady: true,
+    files: { 'style.css': style, 'script.js': script },
+  },
+  {
     name: 'Idris', ids: ['idris'], packages: ['idris2'], extensions: [], file: 'Hello.idr',
     content: 'module Hello\n\nmain : IO ()\nmain = putStrLn "Hello from Idris"\n',
   },
@@ -88,16 +95,16 @@ export const LANGUAGES = [
   },
   ready('JavaScript', 'javascript', 'hello.js', 'console.log(`Hello from Node ${process.version}`);\n'),
   {
+    name: 'Jupyter', ids: ['jupyter'], packages: ['py3-numpy', 'py3-matplotlib'], extensions: [], file: 'hello.ipynb',
+    content: NOTEBOOK,
+  },
+  {
     name: 'Lua', ids: ['lua'], packages: ['lua5.4'], extensions: ['sumneko.lua'], file: 'hello.lua',
     content: 'print("Hello from Lua")\n',
   },
   {
     name: 'Nim', ids: ['nim'], packages: ['nim', 'gcc'], extensions: ['nimsaem.nimvscode'], file: 'hello.nim',
     content: 'echo "Hello from Nim"\n',
-  {
-    name: 'Jupyter', ids: ['jupyter'], packages: ['py3-numpy', 'py3-matplotlib'], extensions: [], file: 'hello.ipynb',
-    content: NOTEBOOK,
-  },
   },
   {
     name: 'Nix', ids: ['nix'], packages: [], extensions: [], file: 'flake.nix',

@@ -13,7 +13,7 @@ import styles from './welcome.css?inline';
 document.head.append(element('style', {}, styles));
 
 const MOST_PROJECTS = 6;
-const FIRST = ['Python', 'JavaScript', 'TypeScript', 'C', 'C++', 'Go', 'OCaml', 'Rust', 'Java'];
+const FIRST = ['Python', 'Jupyter', 'JavaScript', 'TypeScript', 'HTML', 'C', 'C++', 'Go', 'OCaml', 'Rust', 'Java'];
 const rankOf = ({ name }) => (FIRST.includes(name) ? FIRST.indexOf(name) : FIRST.length);
 const LANGUAGES_BY_RANK = LANGUAGES.toSorted((one, other) => rankOf(one) - rankOf(other));
 

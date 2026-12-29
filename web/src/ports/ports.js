@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
 import { addressOf } from './address.js';
 import { connectPorts, ORIGIN } from './connection.js';
+import { answerWithFile, PAGES_PORT } from './pages.js';
 import { openSocket } from './socket.js';
 
 const MACHINE = crypto.getRandomValues(new Uint8Array(4)).toHex();
@@ -19,6 +20,7 @@ const LISTENING_PORTS = 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null';
 const previewAddress = (port, path) => new URL(addressOf(MACHINE, port, path), ORIGIN).href;
 
 async function answer(guest, { port, path, method, headers, body }) {
+  if (port === PAGES_PORT) return answerWithFile(path, (page) => previewAddress(PAGES_PORT, page));
   const vm = await guest;
   try {
     const response = await fetchOver((number, options) => vm.connect(number, options), `http://localhost:${port}${path}`, { method, headers: [...headers, ['accept-encoding', 'identity']], body, redirect: 'manual' });
@@ -84,6 +86,11 @@ export async function openPort(guest, port) {
   if (!await isListening(guest, port, MOST_ATTEMPTS)) return;
   await connect(guest);
   await openPreview(port);
+}
+
+export async function openPage(guest, path) {
+  await connect(guest);
+  await openPreview(PAGES_PORT, `/${path.split('/').map(encodeURIComponent).join('/')}`);
 }
 
 export function announcePorts(guest, output) {
