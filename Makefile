@@ -141,6 +141,16 @@ $(OUT)/unkernel/node/wasi.mjs: $(UNKERNEL)/.fetched
 $(POSIX)/threads/% $(OUT)/bin/clangd: THREADS_FLAGS := --target=wasm32-wasip1-threads -pthread
 $(POSIX)/threads/%: CONFIG_PREFIX := wasm32-unknown-wasip1-threads-
 
+UNPACK := $(BUILD)/unpack
+UNPACK_CC := $(WASI_CC) --no-default-config --sysroot=$(SRC)/wasi-sdk/share/wasi-sysroot
+$(OUT)/unpack/unpack.wasm: deps/unpack/unpack.c $(SRC)/xz/.fetched $(SRC)/zstd/.fetched $(SRC)/wasi-sdk/.fetched
+	mkdir -p $(@D) $(UNPACK)
+	cd $(UNPACK)
+	$(SRC)/xz/configure $(XZ_OPTIONS) --disable-encoders CC="$(UNPACK_CC)" CFLAGS=-O2 AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib
+	$(NICE) $(MAKE) -j $(JOBS)
+	$(UNPACK_CC) -O3 -mexec-model=reactor -I$(SRC)/xz/src/liblzma/api -I$(SRC)/zstd/lib -DZSTD_DISABLE_ASM -Wl,--strip-all,--max-memory=1073741824 \
+	  $(CURDIR)/$< $(SRC)/zstd/lib/common/*.c $(SRC)/zstd/lib/decompress/*.c src/liblzma/.libs/liblzma.a -o $@
+
 $(POSIX)/libposix.a $(POSIX)/threads/libposix.a: $(POSIX_SOURCES) posix/linux.h $(wildcard posix/include/*.h posix/include/sys/*.h) $(SRC)/wasi-sdk/.fetched
 	mkdir -p $(@D)
 	for source in $(POSIX_SOURCES:posix/%.c=%); do
@@ -233,6 +243,8 @@ sqlite_FLAGS := $(SQLITE_OPTIONS:%=-DSQLITE_%)
 python: $(OUT)/bin/python3
 
 $(PYTHON_LIBS)/%.built: $(SRC)/%/.fetched $(POSIX)/threads/.installed
+XZ_OPTIONS := --host=wasm32-wasi --disable-shared --enable-threads=no --disable-nls --disable-doc --disable-scripts \
+  --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-lzma-links
 	rm -rf $(PYTHON_LIBS)/$*
 	mkdir -p $(PYTHON_LIBS)/$*
 	cd $(PYTHON_LIBS)/$*
@@ -244,8 +256,7 @@ $(PYTHON_LIBS)/xz.built: $(SRC)/xz/.fetched $(POSIX)/threads/.installed
 	rm -rf $(PYTHON_LIBS)/xz
 	mkdir -p $(PYTHON_LIBS)/xz
 	cd $(PYTHON_LIBS)/xz
-	$(SRC)/xz/configure --host=wasm32-wasi --disable-shared --enable-threads=no --disable-nls --disable-doc --disable-scripts \
-	  --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-lzma-links \
+	$(SRC)/xz/configure $(XZ_OPTIONS) \
 	  CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib
 	$(NICE) $(MAKE) -j $(JOBS)
 	cp src/liblzma/.libs/liblzma.a .
@@ -489,7 +500,7 @@ $(DEBUGGERS): $(wildcard extensions/debuggers/*)
 	cp $^ $(@D)
 VSCODE_EXTENSIONS := $(DEBUGGERS) $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(GITHUB_EXTENSION)
 
-$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs
+$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs $(OUT)/unpack/unpack.wasm
 	$(NICE) $(VITE) build -c web/vite.config.mjs
 
 dev: image $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(VSCODE_EXTENSIONS) $(PROGRAMS)

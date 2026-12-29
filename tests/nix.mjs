@@ -36,6 +36,14 @@ await test('terminals use it', async () => {
   const { stdout } = await inGuest('readlink -f "$(command -v jq)"');
   if (/nix/.test(stdout)) throw new Error('The shell leaks out of the terminals.');
 });
+await test('packages come decompressed from the page', async () => {
+  const { exitCode, stdout, stderr } = await inGuest('nix run nixpkgs#hello');
+  if (exitCode || stdout !== 'Hello, world!\n' || !/hello.* from 'file:\/\/\/run\/cache\.nixos\.org'/.test(stderr)) throw new Error(stdout + stderr);
+});
+await test('also those of other caches', async () => {
+  const { exitCode, stdout, stderr } = await inGuest('path=$(nix eval --raw nixpkgs#which) && nix copy --from https://cache.nixos.org --to /tmp/copy "$path" && ls /tmp/copy$path/bin');
+  if (exitCode || stdout !== 'which\n') throw new Error(stdout + stderr);
+});
 await test('the flake view shows its inputs and outputs', async () => {
   await page.getByRole('button', { name: 'Flake Section' }).click();
   await page.getByRole('treeitem', { name: /^nixpkgs/ }).waitFor({ timeout: 10_000 });

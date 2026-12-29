@@ -1,5 +1,8 @@
 import { answerFromBrowser } from '../../network/fetch.js';
+import { answerFromCache, isFromCache } from './cache.js';
+import { mountCache } from './cache-files.js';
 import { inputsAt, isNewest, lockInputs, otherInputs } from './lock.js';
+import { flakeRegistry, REGISTRY } from './registry.js';
 import { NixSources } from './sources.js';
 
 const HOST = 'nix.client-ide.internal';
@@ -68,6 +71,7 @@ export class Nix {
 
   constructor(machine) {
     this.#machine = machine;
+    machine.then(mountCache).catch(console.error);
     this.#sources = machine.then(async (vm) => {
       const sources = new NixSources(vm);
       await sources.restore().catch(console.error);
@@ -78,6 +82,8 @@ export class Nix {
   answer = async (request) => {
     const url = new URL(request.url);
     if (url.hostname === HOST) return this.#watch(url);
+    if (request.url === REGISTRY) return Response.json(await flakeRegistry());
+    if (isFromCache(request)) return answerFromCache(request);
     const archive = ARCHIVE.exec(request.url);
     const run = archive && this.#runs.get(TOKEN.exec(request.headers.get('user-agent'))?.[1]);
     if (!run) return answerFromBrowser(request);

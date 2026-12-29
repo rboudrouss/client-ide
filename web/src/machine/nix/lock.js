@@ -1,14 +1,14 @@
+import { flakeRegistry } from './registry.js';
 import { NIX_ENVIRONMENT } from './sources.js';
 
 const VERSION = 7;
 const INPUTS = 'inputs: builtins.mapAttrs (_: input: if input ? url then builtins.parseFlakeRef input.url else removeAttrs input [ "flake" "follows" "inputs" ]) inputs';
-const REGISTRY = 'https://channels.nixos.org/flake-registry.json';
 
 const without = ({ dir, ...reference }) => reference;
 
 async function resolve(reference) {
   if (reference.type !== 'indirect') return reference;
-  const { flakes } = await (await fetch(REGISTRY)).json();
+  const { flakes } = await flakeRegistry();
   const { to } = flakes.find(({ from }) => from.id === reference.id) ?? {};
   return to && { ...to, ...(reference.ref && { ref: reference.ref }), ...(reference.rev && { rev: reference.rev }) };
 }
