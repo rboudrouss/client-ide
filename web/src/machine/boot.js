@@ -10,6 +10,7 @@ import { prepareScreens } from './screen.js';
 import runnerAddress from 'client-ide-guest/kwwasi?url';
 import updatePackages from './update-packages.sh?raw';
 
+const PROGRAM_IMPORTS = { 'client-ide': new URL('./dynamic-linker.js', import.meta.url).href };
 const DISK_NAME = 'client-ide';
 const DISK_SIZE = 32 * 2 ** 30;
 const MOST_CPUS = 4;
@@ -63,7 +64,7 @@ export async function bootMachine({ isReset, announce, sound }) {
     memoryMiB: 2048,
     cpus: Math.max(1, Math.min(MOST_CPUS, navigator.hardwareConcurrency >> 1)),
   });
-  serveWasiPrograms(vm.vsock, { log: console.error, compile, shm: vm.shm, moduleCache: { count: MOST_MODULES } });
+  serveWasiPrograms(vm.vsock, { log: console.error, compile, imports: PROGRAM_IMPORTS, shm: vm.shm, moduleCache: { count: MOST_MODULES } });
   const program = await runner;
   const input = new Blob([program, network.certificate]);
   const { exitCode, stderr } = await vm.exec('sh', ['-c', prepare(vm), 'prepare', '/run/kw-lower/kw/distro', '/data/client-ide', '/data/distros/alpine/history', String(program.length)], { user: 'root', input: await input.bytes() });

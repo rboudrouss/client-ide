@@ -1,0 +1,172 @@
+const LINKED = 0;
+const LACKS_LIBRARY = 1;
+const FAILED = 2;
+const [NAME, ENTRY, MEMORY, TABLE] = [0, 4, 8, 12];
+const [MEMORY_INFORMATION, NEEDED, IMPORT_INFORMATION] = [1, 2, 4];
+const WEAK = 1;
+const FUNCTION = 'GOT.func';
+const VARIABLE = 'GOT.mem';
+
+const decoder = new TextDecoder();
+const encoder = new TextEncoder();
+
+class LackingLibrary extends Error {}
+
+export function describe(module) {
+  const [section] = WebAssembly.Module.customSections(module, 'dylink.0');
+  if (!section) throw new Error('it is not a shared library');
+  const bytes = new Uint8Array(section);
+  let at = 0;
+  const number = () => {
+    let value = 0;
+    for (let shift = 0; ; shift += 7) {
+      const byte = bytes[at++];
+      value += (byte & 0x7f) * 2 ** shift;
+      if (byte < 0x80) return value;
+    }
+  };
+  const text = () => {
+    const length = number();
+    at += length;
+    return decoder.decode(bytes.subarray(at - length, at));
+  };
+  const library = { size: 0, alignment: 1, entries: 0, needed: [], optional: new Set() };
+  while (at < bytes.length) {
+    const kind = number();
+    const end = number() + at;
+    if (kind === MEMORY_INFORMATION) {
+      library.size = number();
+      library.alignment = 2 ** number();
+      library.entries = number();
+    } else if (kind === NEEDED) library.needed = Array.from({ length: number() }, text);
+    else if (kind === IMPORT_INFORMATION) {
+      for (let count = number(); count; count--) {
+        text();
+        const symbol = text();
+        if (number() & WEAK) library.optional.add(symbol);
+      }
+    }
+    at = end;
+  }
+  return library;
+}
+
+export default (program) => {
+  const libraries = new Map();
+  let indexes;
+
+  const view = () => new DataView(program.memory.buffer);
+  const textAt = (address) => {
+    const bytes = new Uint8Array(program.memory.buffer);
+    return decoder.decode(bytes.slice(address, bytes.indexOf(0, address)));
+  };
+
+  function recordEntries(table, from, to) {
+    for (let index = from; index < to; index++) {
+      const entry = table.get(index);
+      if (entry && !indexes.has(entry)) indexes.set(entry, index);
+    }
+  }
+
+  function indexOf(table, target) {
+    if (!indexes) {
+      indexes = new Map();
+      recordEntries(table, 0, table.length);
+    }
+    return indexes.get(target);
+  }
+
+  function allocate(size, alignment) {
+    const { malloc } = program.instance.exports;
+    const address = malloc(size + alignment);
+    if (!address) throw new Error('not enough memory');
+    new Uint8Array(program.memory.buffer).fill(0, address, address + size + alignment);
+    return Math.ceil(address / alignment) * alignment;
+  }
+
+  function link(bytes, record) {
+    const { exports } = program.instance;
+    const { __indirect_function_table: table } = exports;
+    const name = textAt(view().getUint32(record + NAME, true));
+    const entry = view().getUint32(record + ENTRY, true);
+    const module = new WebAssembly.Module(bytes);
+    const { size, alignment, entries, needed, optional } = describe(module);
+    for (const library of needed) if (!libraries.has(library)) throw new LackingLibrary(library);
+
+    const scopes = [exports, ...needed.map((library) => libraries.get(library))];
+    const find = (symbol) => {
+      const found = exports[`__wrap_${symbol}`] ?? scopes.find((scope) => symbol in scope)?.[symbol];
+      if (found === undefined && !optional.has(symbol)) throw new Error(`it lacks ${symbol}`);
+      return found;
+    };
+
+    let memoryBase = view().getUint32(record + MEMORY, true);
+    let tableBase = view().getUint32(record + TABLE, true);
+    const isFirst = !tableBase;
+    const imported = WebAssembly.Module.imports(module);
+    const targets = imported.filter((item) => item.module === FUNCTION).map((item) => find(item.name));
+    const added = [...new Set(targets)].filter((target) => target && indexOf(table, target) === undefined);
+    if (isFirst) {
+      memoryBase = allocate(size, alignment);
+      tableBase = table.length;
+    }
+    const end = tableBase + entries + added.length + (entry ? 1 : 0);
+    if (table.length < end) table.grow(end - table.length);
+    added.forEach((target, position) => {
+      table.set(tableBase + entries + position, target);
+      indexes.set(target, tableBase + entries + position);
+    });
+
+    const constant = (value) => new WebAssembly.Global({ value: 'i32' }, value);
+    const variable = (value) => new WebAssembly.Global({ value: 'i32', mutable: true }, value);
+    const imports = {
+      env: { memory: program.memory, __indirect_function_table: table, __stack_pointer: exports.__stack_pointer, __memory_base: constant(memoryBase), __table_base: constant(tableBase) },
+      [FUNCTION]: {},
+      [VARIABLE]: {},
+    };
+    for (const { module: from, name: symbol } of imported) {
+      if (symbol in imports[from]) continue;
+      if (from === FUNCTION) imports[from][symbol] = variable(indexOf(table, find(symbol)) ?? 0);
+      else if (from === VARIABLE) imports[from][symbol] = variable(find(symbol)?.value ?? 0);
+      else imports[from][symbol] = find(symbol) ?? (() => { throw new Error(`there is no ${symbol}`); });
+    }
+
+    const { exports: own } = new WebAssembly.Instance(module, imports);
+    if (own.__tls_size?.value) own.__wasm_init_tls(allocate(own.__tls_size.value, own.__tls_align.value));
+    const variables = {};
+    for (const [symbol, value] of Object.entries(own)) variables[symbol] = value instanceof WebAssembly.Global ? constant(value.value + memoryBase) : value;
+    libraries.set(name, variables);
+    if (indexes) recordEntries(table, tableBase, tableBase + entries);
+    if (entry) {
+      const symbol = textAt(entry);
+      if (!own[symbol]) throw new Error(`it lacks ${symbol}`);
+      table.set(end - 1, own[symbol]);
+    }
+    if (isFirst) {
+      own.__wasm_apply_data_relocs?.();
+      own.__wasm_call_ctors?.();
+      view().setUint32(record + MEMORY, memoryBase, true);
+      view().setUint32(record + TABLE, tableBase, true);
+    }
+    return entry ? end - 1 : tableBase;
+  }
+
+  return {
+    link(address, size, record, result, message, room) {
+      let text;
+      let status;
+      try {
+        const bytes = new Uint8Array(program.memory.buffer).slice(address, address + size);
+        view().setUint32(result, link(bytes, record), true);
+        return LINKED;
+      } catch (error) {
+        status = error instanceof LackingLibrary ? LACKS_LIBRARY : FAILED;
+        text = encoder.encode(error.message).subarray(0, room - 1);
+      }
+      const written = new Uint8Array(program.memory.buffer);
+      written.set(text, message);
+      written[message + text.length] = 0;
+      return status;
+    },
+  };
+};

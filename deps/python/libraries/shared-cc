@@ -1,0 +1,34 @@
+#!/bin/bash
+compiler=clang
+arguments=(-mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false)
+if [ "${0##*/}" = shared-c++ ]; then
+  compiler=clang++
+  arguments+=(-fwasm-exceptions)
+fi
+
+given=()
+for argument; do
+  case $argument in
+    @*) mapfile -t -O "${#given[@]}" given < <(xargs -n 1 printf '%s\n' < "${argument#@}") ;;
+    *) given+=("$argument") ;;
+  esac
+done
+
+is_library=
+for argument in "${given[@]}"; do
+  case $argument in
+    -shared) is_library=yes ;;
+    -I/usr/include/python* | -Wl,--start-group | -Wl,--end-group | -Wl,--as-needed | -Wl,--allow-shlib-undefined | -Wl,-O1 | -Wl,--version-script* | -Wl,-rpath* | -lm | -pthread) ;;
+    *) arguments+=("$argument") ;;
+  esac
+done
+if [ -n "$is_library" ]; then
+  arguments+=(--no-default-config -shared -nostdlib -Wl,-Bsymbolic)
+  for option in experimental-pic unresolved-symbols=import-dynamic no-entry shared-memory import-memory strip-debug \
+    export-if-defined={__wasm_init_tls,__tls_size,__tls_align,__wasm_call_ctors}; do
+    arguments+=("-Wl,--$option")
+  done
+fi
+exec "$WASI_SDK/bin/$compiler" --target=wasm32-wasip1-threads -pthread -fPIC -msimd128 \
+  -DFE_INVALID=1 -DFE_DIVBYZERO=2 -DFE_OVERFLOW=4 -DFE_UNDERFLOW=8 -DFE_DOWNWARD=1 -DFE_UPWARD=2 \
+  "${arguments[@]}" -isystem "$PYTHON_BUILD" -isystem "$PYTHON_SOURCE/Include"

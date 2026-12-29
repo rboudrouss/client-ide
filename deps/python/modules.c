@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "libraries.h"
 #include "program.h"
 #include "module_ssl.h"
 #include "module_mmap.h"
@@ -34,6 +35,12 @@ static const struct extension {
 #define EXTENSION(package, module, name) { package, module, PyInit_##name },
 #include "extensions.h"
 #undef EXTENSION
+};
+
+static const char *const packages[] = {
+#define PACKAGE(package) package,
+#include "packages.h"
+#undef PACKAGE
 };
 
 static const struct _frozen modules[] = {
@@ -158,9 +165,24 @@ static dl_funcptr find_extension(const char *path) {
   return NULL;
 }
 
+static dl_funcptr find_library(const char *name, const char *path) {
+  const char *file = strrchr(path, '/'), *dot = strchr(file ? file : path, '.');
+  if (!file || !dot) return NULL;
+  char symbol[NAME_MAX], library[PATH_MAX];
+  snprintf(symbol, sizeof symbol, "PyInit_%s", name);
+  for (const char *start = file; start; start = start > path ? memrchr(path, '/', start - path) : NULL) {
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(packages); i++) {
+      snprintf(library, sizeof library, SHARED_LIBRARIES "%s%.*s.so", packages[i], (int)(dot - start), start);
+      if (access(library, R_OK) == 0 && is_installed(packages[i], path, start + 1 - path)) return link_library(path, library, symbol);
+    }
+  }
+  return NULL;
+}
+
 dl_funcptr __real__PyImport_FindSharedFuncptr(const char *prefix, const char *name, const char *path, FILE *file);
 dl_funcptr __wrap__PyImport_FindSharedFuncptr(const char *prefix, const char *name, const char *path, FILE *file) {
   dl_funcptr extension = find_extension(path);
+  if (!extension) extension = find_library(name, path);
   if (extension) return extension;
   lacks_extension = true;
   return __real__PyImport_FindSharedFuncptr(prefix, name, path, file);

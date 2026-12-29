@@ -1,0 +1,2 @@
+#!/bin/bash
+PYTHONPATH="$PYTHON_TOOLS" exec python3 -P -m numpy.f2py "$@"

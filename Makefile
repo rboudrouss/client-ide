@@ -79,6 +79,27 @@ pybind11_SHA := ba6af10348c12b24e92fa086b39cfba0eff619b61ac77c406167d813b096d39a
 cppy_URL := https://files.pythonhosted.org/packages/45/ed/b35645a1b285bce356f30cc0fe77a042375c385660ccd61e0cdc4c1f7c44/cppy-1.3.1.tar.gz
 cppy_SHA := 55b5307c11874f242ea135396f398cb67a5bbde4fab3e3c3294ea5fce43a6d68
 
+openblas_URL := https://github.com/OpenMathLib/OpenBLAS/releases/download/v0.3.34/OpenBLAS-0.3.34.tar.gz
+openblas_SHA := cd7e129868320cc2d033afa920e31202dfe0b8066a5b66661900ccc0f197dfed
+
+scipy_URL := https://files.pythonhosted.org/packages/7e/74/66de6258867beb2ef08f35f9f2ac017a52cacd5081714d239ff1a442d458/scipy-1.18.1.tar.gz
+scipy_SHA := 52c4b7422442aba924d03ad4019852b08a92e64ea187b933135687bfe2747307
+
+host_numpy_URL := https://files.pythonhosted.org/packages/a5/9d/3584b9984ca4c047aea75214ce1a4c4c73d849bd71b604264b7f5653f8a8/numpy-2.4.6-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+host_numpy_SHA := a7830bab239b79cda9c08c2da014761cafb48da6150e1da17ac06283f43b6089
+
+pythran_URL := https://files.pythonhosted.org/packages/2d/25/d608f4a0a4bc3dfad40af2cdb5b92d16b907c3e0a29ff0ab6003740c63ea/pythran-0.18.1-py3-none-any.whl
+pythran_SHA := e1d811a5843d1881f8adcc3944fe3b84c7317ebf4530617829c19c9836f18b49
+
+beniget_URL := https://files.pythonhosted.org/packages/44/e4/6e8731d4d10dd09942a6f5015b2148ae612bf13e49629f33f9fade3c8253/beniget-0.4.2.post1-py3-none-any.whl
+beniget_SHA := e1b336e7b5f2ae201e6cc21f533486669f1b9eccba018dcff5969cd52f1c20ba
+
+gast_URL := https://files.pythonhosted.org/packages/a3/61/8001b38461d751cd1a0c3a6ae84346796a5758123f3ed97a1b121dfbf4f3/gast-0.6.0-py3-none-any.whl
+gast_SHA := 52b182313f7330389f72b069ba00f174cfe2a06411099547288839c6cbafbd54
+
+ply_URL := https://files.pythonhosted.org/packages/a3/58/35da89ee790598a0700ea49b2a66594140f44dec458c07e8e3d4979137fc/ply-3.11-py2.py3-none-any.whl
+ply_SHA := 096f9b8350b65ebd2fd1346b12452efe5b9607f7482813ffca50c22722a807ce
+
 contourpy_URL := https://files.pythonhosted.org/packages/58/01/1253e6698a07380cd31a736d248a3f2a50a7c88779a1813da27503cadc2a/contourpy-1.3.3.tar.gz
 contourpy_SHA := 083e12155b210502d0bca491432bb04d56dc3432f95a979b429f2848c3dbe880
 
@@ -204,7 +225,8 @@ $(SRC)/nix-ide/.fetched:
 	unzip -qo $$archive 'extension/*' -x 'extension/dist/extension.js*' -d $(SRC)/nix-ide
 	touch $@
 
-$(SRC)/cython/.fetched $(SRC)/meson/.fetched: $(SRC)/%/.fetched:
+HOST_PYTHON_PACKAGES := host_numpy pythran beniget gast ply
+$(foreach package,cython meson $(HOST_PYTHON_PACKAGES),$(SRC)/$(package)/.fetched): $(SRC)/%/.fetched:
 	mkdir -p $(DL) $(@D)
 	archive=$(DL)/$(notdir $($*_URL))
 	[ -f $$archive ] || curl -fL -o $$archive $($*_URL)
@@ -424,6 +446,44 @@ $(EXTENSIONS)/%.built: $(SRC)/%/.fetched $(foreach source,cython meson pybind11 
 	PYTHONPATH=$(SRC)/meson $(NICE) ninja -C $(EXTENSIONS)/$* -j $(JOBS)
 	touch $@
 
+SHARED := $(CURDIR)/deps/python/libraries
+SHARED_BUILD := $(BUILD)/python-shared
+SHARED_TOOLS := $(filter-out %.txt %.mjs %/install.py,$(wildcard deps/python/libraries/*)) $(foreach package,$(HOST_PYTHON_PACKAGES) cython meson pybind11,$(SRC)/$(package)/.fetched) $(PYTHON)/.configured
+SHARED_PATH = $(SHARED):$(CURDIR)/deps/python/extensions:$$PATH:$(SRC)/wasi-sdk/bin
+SHARED_OPTIONS := --cross-file $(CURDIR)/deps/python/extensions/cross.ini --cross-file $(SHARED)/shared.ini --buildtype release -Db_lto=false -Dwerror=false
+OPENBLAS := $(BUILD)/openblas
+OPENBLAS_MAKE = $(NICE) $(MAKE) -C $(OPENBLAS) -j $(JOBS) CC="$(SHARED)/shared-cc -fvisibility=default" HOSTCC=cc AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib \
+  TARGET=WASM128_GENERIC NOFORTRAN=1 C_LAPACK=1 NO_LAPACKE=1 NO_SHARED=1 USE_THREAD=0 USE_LOCKING=1 NUM_THREADS=1 CROSS=1 CROSS_SUFFIX= COMMON_OPT="-O2 -w -DOS_EMBEDDED -include pthread.h"
+
+$(OUT)/lib/libopenblas.so: $(SRC)/openblas/.fetched deps/openblas/normalize.py deps/python/libraries/shared-cc
+	mkdir -p $(@D) $(OPENBLAS)
+	cp -r $(SRC)/openblas/. $(OPENBLAS)
+	python3 deps/openblas/normalize.py $(OPENBLAS)
+	$(OPENBLAS_MAKE) libs
+	$(OPENBLAS_MAKE) netlib
+	$(SHARED)/shared-cc -shared -Wl,--whole-archive $(OPENBLAS)/libopenblas.a -Wl,--no-whole-archive -Wl,-soname,libopenblas.so -o $@
+
+$(SHARED_BUILD)/tools/.built: $(SRC)/numpy/.fetched $(SHARED_TOOLS)
+	mkdir -p $(@D)
+	cp -r $(foreach package,$(HOST_PYTHON_PACKAGES),$(SRC)/$(package)/.) $(@D)
+	export PATH=$(SHARED_PATH) PYTHONPATH=$(SRC)/meson
+	cd $(SHARED_BUILD)
+	[ -f numpy/build.ninja ] || python3 $(numpy_MESON) setup numpy $(SRC)/numpy $(SHARED_OPTIONS) $(numpy_OPTIONS)
+	$(NICE) ninja -C numpy -j $(JOBS) numpy/_core/libnpymath.a numpy/random/libnpyrandom.a
+	cp numpy/numpy/_core/libnpymath.a tools/numpy/_core/lib
+	cp numpy/numpy/random/libnpyrandom.a tools/numpy/random/lib
+	cp $$(find numpy -name _numpyconfig.h) tools/numpy/_core/include/numpy
+	printf 'Name: openblas\nDescription: OpenBLAS\nVersion: 0.3.34\nLibs: $(OUT)/lib/libopenblas.so\nCflags: -I$(OPENBLAS)\n' > tools/openblas.pc
+	touch $@
+
+$(SHARED_BUILD)/scipy.built: $(SRC)/scipy/.fetched $(SHARED_BUILD)/tools/.built $(OUT)/lib/libopenblas.so deps/python/libraries/install.py
+	export PATH=$(SHARED_PATH) PYTHONPATH=$(SRC)/meson PYTHON_TOOLS=$(SRC)/cython:$(SRC)/pybind11:$(SHARED_BUILD)/tools PKG_CONFIG_LIBDIR=$(SHARED_BUILD)/tools
+	cd $(SHARED_BUILD)
+	[ -f scipy/build.ninja ] || python3 -m mesonbuild.mesonmain setup scipy $(SRC)/scipy $(SHARED_OPTIONS) -D_without-fortran=true
+	$(NICE) ninja -C scipy -j $(JOBS)
+	python3 $(SHARED)/install.py $(SHARED_BUILD)/scipy $(OUT)/lib scipy-1.18.1
+	touch $@
+
 PYTHON_RUST := $(BUILD)/python-rust
 pydantic_core_CRATE := pydantic-core lib_pydantic_core.a _pydantic_core
 rpds_py_CRATE := rpds-py librpds.a rpds
@@ -559,10 +619,10 @@ $(OUT)/lib/tk8.6/tk.tcl: $(TK)/tk.built
 	touch $@
 
 PYTHON_EXTENSION_LIBS := freetype jpeg webp
-PYTHON_WRAPPED := _Py_read _Py_write _PyImport_FindSharedFuncptr
+PYTHON_WRAPPED := _Py_read _Py_write _PyImport_FindSharedFuncptr pthread_create
 PYTHON_FROZEN := $(wildcard deps/python/modules/*.py) $(addprefix $(SRC)/numpy/numpy/_core/,_type_aliases.py arrayprint.py) $(addprefix $(SRC)/python/Lib/multiprocessing/,context.py heap.py)
 
-$(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/float-status.c deps/python/extensions/modules.txt $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(PYTHON)/_ctypes.built $(OUT)/lib/tk8.6/tk.tcl
+$(OUT)/bin/python3: $(PYTHON)/.configured $(foreach file,modules.c float-status.c libraries.c libraries.h extensions/modules.txt libraries/packages.txt libraries/imports.mjs,deps/python/$(file)) $(wildcard deps/python/modules/*.py) $(SHARED_BUILD)/scipy.built $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(PYTHON)/_ctypes.built $(OUT)/lib/tk8.6/tk.tcl
 	mkdir -p $(@D)
 	cd $(PYTHON)
 	for source in $(abspath $(PYTHON_FROZEN)); do
@@ -574,10 +634,14 @@ $(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/floa
 	  echo "EXTENSION(\"$$package\", \"$$module\", $${module##*/})"
 	  archives+=($$(find $(EXTENSIONS)/$${package%-*} -name "$${module##*/}.*.so"))
 	done < $(CURDIR)/deps/python/extensions/modules.txt > extensions.h
-	for name in modules float-status; do
+	sed 's/.*/PACKAGE("&")/' $(SHARED)/packages.txt > packages.h
+	for name in modules float-status libraries; do
 	  $(THREADS_CC) -O2 -I. -I$(SRC)/python/Include -c $(CURDIR)/deps/python/$$name.c -o $$name.o
 	done
-	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(patsubst %.c,ctypes/%.o,$(notdir $(CTYPES))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
+	$(NICE) $(MAKE) -j $(JOBS) libpython3.14.a
+	$(SRC)/wasi-sdk/bin/llvm-nm --defined-only --extern-only --format=just-symbols libpython3.14.a 2> /dev/null | grep -E '^_?Py' | sort -u | sed 's/^/--export-if-defined=/' > exports.txt
+	node $(SHARED)/imports.mjs $(OUT)/lib >> exports.txt
+	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o libraries.o -Wl,@$(PYTHON)/exports.txt -Wl,--export-table,--growable-table,--export=malloc,--export=__stack_pointer $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(patsubst %.c,ctypes/%.o,$(notdir $(CTYPES))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
 	  -lwasi-emulated-mman -fwasm-exceptions -lsetjmp -lc++ -lc++abi -lunwind -lc-printscan-long-double -Wl,-z,muldefs $(PYTHON_WRAPPED:%=-Wl,--wrap=%)" \
 	  -W $(SRC)/python/Programs/python.c python
 	$(SRC)/wasi-sdk/bin/llvm-strip python -o $@
@@ -585,9 +649,9 @@ $(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/floa
 
 MATPLOTLIB_FONTS := $(OUT)/guest/fontlist-v390.json
 
-$(OUT)/guest/python-packages: deps/python/extensions/modules.txt deps/python/extensions/preferred.txt
+$(OUT)/guest/python-packages: deps/python/extensions/modules.txt deps/python/extensions/preferred.txt deps/python/libraries/packages.txt
 	mkdir -p $(@D)
-	{ cut -d' ' -f1 $< | tr _ -; cat deps/python/extensions/preferred.txt; } | sort -u > $@
+	{ cut -d' ' -f1 $< | tr _ -; cat deps/python/extensions/preferred.txt deps/python/libraries/packages.txt; } | sort -u > $@
 
 APK := $(BUILD)/apk
 APK_SOURCES = $(filter-out %/crypto_openssl.c %/io_url_wget.c %/template.c %/apk-static.c,$(wildcard $(SRC)/apk/src/*.c)) \
@@ -773,7 +837,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 $(MATPLOTLIB_FONTS): vm/font-list.mjs vm/vm.mjs $(OUT)/unkernel/node/wasi.mjs | $(OUT)/bin/python3 $(OUT)/programs.json
 	$(NICE) node vm/font-list.mjs $(OUT) $@
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) | $(OUT)/programs.json
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILD)/scipy.built | $(OUT)/programs.json
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar $(OUT)/programs.json vm/restub.py vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
@@ -834,6 +898,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/node.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/projects.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/space.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/testing.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/typescript.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/debug.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/debug-go.mjs

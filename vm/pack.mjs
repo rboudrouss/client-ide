@@ -8,6 +8,7 @@ import { startServer } from '../tests/lsp.mjs';
 import { EXAMPLE } from '../web/src/example.js';
 import { GUEST_SERVERS } from '../web/src/servers.js';
 import { addressIn } from './stub.mjs';
+import { PROGRAM_IMPORTS } from './vm.mjs';
 
 const [out, unkernel, tar, image] = process.argv.slice(2);
 const work = join(dirname(tar), 'image');
@@ -80,7 +81,7 @@ async function recordUses() {
     const address = addressIn(file);
     return address && WebAssembly.compile(readFileSync(join(out, address)));
   };
-  serveWasiPrograms(vm.vsock, { log: console.error, compile });
+  serveWasiPrograms(vm.vsock, { log: console.error, compile, imports: PROGRAM_IMPORTS });
   await vm.exec('cp', ['/opt/wasm/unkernel/kwwasi', '/usr/lib/kw/kwwasi'], { user: 'root' });
   for (const [path, text] of Object.entries(FILES)) await vm.exec('sh', ['-c', `cat > ${PROJECT}/${path}`], { input: text });
   for (const use of USES) {

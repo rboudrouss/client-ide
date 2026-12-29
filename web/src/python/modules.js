@@ -8,7 +8,7 @@ import { commandFor, programOf } from '../run/programs.js';
 const PYTHON = 'python';
 const SYSTEM_PYTHONS = [PYTHON, '/usr/bin/python3'];
 const FOR_LINUX = /is compiled for Linux/;
-const PACKAGES = { matplotlib: ['py3-matplotlib'], numpy: ['py3-numpy'], pandas: ['py3-pandas'], PIL: ['py3-pillow'], scipy: ['py3-scipy'], tkinter: [] };
+const PACKAGES = { matplotlib: ['py3-matplotlib'], numpy: ['py3-numpy'], pandas: ['py3-pandas'], PIL: ['py3-pillow'], tkinter: [] };
 const NAMES_FOR_PIP = {
   attr: 'attrs', bs4: 'beautifulsoup4', Crypto: 'pycryptodome', cv2: 'opencv-python-headless', dateutil: 'python-dateutil', docx: 'python-docx', dotenv: 'python-dotenv', fastapi_cli: 'fastapi[standard]', fitz: 'pymupdf', git: 'gitpython',
   jwt: 'pyjwt', magic: 'python-magic', OpenGL: 'pyopengl', PIL: 'pillow', pptx: 'python-pptx', serial: 'pyserial', skimage: 'scikit-image', sklearn: 'scikit-learn', slugify: 'python-slugify', usb: 'pyusb', yaml: 'pyyaml', zmq: 'pyzmq',

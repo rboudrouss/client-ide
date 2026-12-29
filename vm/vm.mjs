@@ -7,6 +7,7 @@ import { TRUST } from '../web/src/network/trust.js';
 
 const ALLOWED_HOSTS = new Set(['dl-cdn.alpinelinux.org']);
 const TOOLS = '/opt/wasm';
+export const PROGRAM_IMPORTS = { 'client-ide': new URL('../web/src/machine/dynamic-linker.js', import.meta.url) };
 const PATH = `${TOOLS}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 const ENVIRONMENT = { PATH, DUNE_JOBS: String(availableParallelism()), GOFLAGS: `-p=${availableParallelism()}` };
 
@@ -22,7 +23,7 @@ export async function startVm({ out, apkCache = join(out, '../apk-cache'), mount
     shm: true,
     ...options,
   });
-  const wasi = serveWasiPrograms(vm.vsock, { log: console.error, shm: vm.shm });
+  const wasi = serveWasiPrograms(vm.vsock, { log: console.error, shm: vm.shm, imports: PROGRAM_IMPORTS });
   await vm.mount('/mnt/apk-cache', nodeFs(apkCache));
   await vm.mount(TOOLS, nodeFs(out), { readOnly: true });
   for (const [path, dir] of Object.entries(mounts)) await vm.mount(path, nodeFs(dir), { readOnly: true });

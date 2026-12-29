@@ -1,0 +1,25 @@
+--- a/Python/ceval_gil.c
++++ b/Python/ceval_gil.c
+@@ -275,6 +275,10 @@
+ }
+ 
+ 
++#ifdef __wasi__
++extern void link_missing_libraries(void);
++#endif
++
+ /* Take the GIL.
+ 
+    The function saves errno at entry and restores its value at exit.
+@@ -413,6 +417,11 @@
+ 
+     MUTEX_UNLOCK(gil->mutex);
+ 
++#ifdef __wasi__
++    // What another thread imported has yet to be linked into this thread's instance
++    link_missing_libraries();
++#endif
++
+     errno = err;
+     return;
+ }

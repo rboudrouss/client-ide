@@ -1,0 +1,13 @@
+--- a/ctest.c
++++ b/ctest.c
+@@ -177,9 +177,8 @@
+ ARCH_CSKY
+ #endif
+ 
+-#if defined(__EMSCRIPTEN__)
++#if defined(__wasm__)
+ ARCH_WASM
+-OS_WINDOWS
+ #endif
+ 
+ #if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE

@@ -47,6 +47,9 @@ plt.plot([1, 2]); plt.savefig('/tmp/plot.pdf'); print(plt.get_backend(), plt.__f
 await check('/tmp/arrays/bin/pip install -q --disable-pip-version-check pydantic jsonschema jiter');
 await test('pydantic comes with the version which is native', '/tmp/arrays/bin/python -c "import pydantic_core, sys; print(pydantic_core.__version__, sys.maxsize)"', '2.50.5 2147483647\n');
 await compare('models', 'PYTHONPATH=/tmp/arrays/lib/python3.14/site-packages');
+await check('/tmp/arrays/bin/pip install -q --disable-pip-version-check scipy');
+await test('SciPy comes with the version which is native', '/tmp/arrays/bin/python -c "import scipy.linalg, sys; print(scipy.__version__, scipy.linalg.det([[1, 2], [3, 5]]), sys.maxsize)"', '1.18.1 -1.0 2147483647\n');
+await compare('science', 'PYTHONWARNINGS=ignore PYTHONPATH=/tmp/arrays/lib/python3.14/site-packages');
 await test('unless another one is asked', 'pip download -q --disable-pip-version-check --no-deps -d /tmp/other "numpy>2.4.6" && ls /tmp/other', /^numpy-(?!2\.4\.6)/);
 await test('zstd', `python3 -c "from compression import zstd; print(zstd.decompress(zstd.compress(b'text' * 1000)) == b'text' * 1000)"`, 'True\n');
 await test('too deep a recursion is an exception', 'python3 /mnt/python/recursion.py', '50000\n50000\n');
