@@ -364,9 +364,13 @@ export class Loader {
 
   #newFunction(parameters) {
     const body = String(parameters.at(-1) ?? '');
-    if (!/\bimport\s*\(/.test(body)) return new Function(...parameters);
-    const [, caller = '/'] = /[( ](\/[^\n]*?):\d+:\d+\)?$/m.exec(new Error().stack) ?? [];
-    return new Function('$$import', `return function (${parameters.slice(0, -1).join(', ')}) { ${withDynamicImports(body)}\n }`)(this.#importLater(caller));
+    const scope = { ...this.#globals };
+    const isImporting = /\bimport\s*\(/.test(body);
+    if (isImporting) {
+      const [, caller = '/'] = /[( ](\/[^\n]*?):\d+:\d+\)?$/m.exec(new Error().stack) ?? [];
+      scope.$$import = this.#importLater(caller);
+    }
+    return new Function(...Object.keys(scope), `return function anonymous(${parameters.slice(0, -1).join(', ')}\n) {\n${isImporting ? withDynamicImports(body) : body}\n}`)(...Object.values(scope));
   }
 
   import = (request, directory) => this.#importLater(join(directory, 'noop.js'))(request);
@@ -384,7 +388,7 @@ export class Loader {
   evaluateScript(source, directory) {
     const filename = join(directory, '[eval]');
     this.main = this.#create(filename);
-    const own = { require: this.requireFrom(filename, this.main), module: this.main, exports: this.main.exports, __filename: '[eval]', __dirname: '.', $$import: this.#importLater(filename) };
+    const own = { Function: this.Function, require: this.requireFrom(filename, this.main), module: this.main, exports: this.main.exports, __filename: '[eval]', __dirname: '.', $$import: this.#importLater(filename) };
     const { global } = this.#globals;
     const scope = new Proxy(own, {
       has: (_, name) => name !== 'eval' && (name in own || name in global || Object.hasOwn(this.#modules, name)),
