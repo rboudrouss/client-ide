@@ -232,7 +232,7 @@ int main(int count, char **arguments) {
   struct message message = { 0 }, received = { 0 };
   const char *wanted = getenv("CLIENT_IDE_NODE");
   if ((wanted && !strcmp(wanted, "linux")) || !getuid() || (host = connect_host(HOST_PORT)) < 0) use_linux(arguments);
-  signal(SIGPIPE, SIG_IGN);
+  for (int number = 1; number < NSIG; number++) signal(number, number == SIGPIPE ? SIG_IGN : SIG_DFL);
   sigset_t caught;
   sigemptyset(&caught);
   sigaddset(&caught, SIGCHLD);
