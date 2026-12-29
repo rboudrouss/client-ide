@@ -14,6 +14,14 @@ const CATCHABLE = ['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGUSR1', 'SIGUSR2', 'SIGALRM
 
 export class ExitSignal extends Error {}
 
+function settle(bridge) {
+  try {
+    bridge.settle();
+  } catch (error) {
+    console.error(error);
+  }
+}
+
 export function createProcess({ env, cwd, pid = newPid(), argv, execArgv = [], stdin, parent, bridge, activity, program }) {
   const execPath = program?.execPath ?? EXEC_PATH;
   let directory = cwd;
@@ -88,6 +96,7 @@ export function createProcess({ env, cwd, pid = newPid(), argv, execArgv = [], s
         process.emit('exit', code);
       }
       if (!parent) throw new ExitSignal('process.exit() was called');
+      if (program) settle(bridge);
       parent.exit(process.exitCode);
       for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
     },

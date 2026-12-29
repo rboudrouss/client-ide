@@ -29,6 +29,8 @@ export class NodeHost {
   #servers = new Set();
   #inputs = new Set();
   #workers = new Set();
+  #posted = new Set();
+  #failure;
 
   constructor(machine, files, processes = machine) {
     this.#machine = machine;
@@ -52,14 +54,16 @@ export class NodeHost {
   }
 
   adopt(port) {
-    port.onmessage = async ({ data: { adopted, worker, message, id, shared, method, args } }) => {
+    port.onmessage = async ({ data: { adopted, worker, message, id, shared, method, args, isPosted } }) => {
       if (worker) return this.#startWorker(worker);
       if (message) return this.receive(message);
       if (adopted) return this.adopt(adopted);
       const answer = {};
       let transfer = [];
       try {
-        const { result, streams = [] } = await this.#answer(method, args);
+        const answering = this.#answer(method, args);
+        if (isPosted) this.#follow(answering);
+        const { result, streams = [] } = await answering;
         answer.result = result;
         transfer = streams;
       } catch (error) {
@@ -87,6 +91,19 @@ export class NodeHost {
 
   async #answer(method, args) {
     return this[`$${method}`] ? this[`$${method}`](...args) : { result: await this.#files[method](...args) };
+  }
+
+  #follow(answering) {
+    const settled = answering.catch((error) => { this.#failure ??= error; }).then(() => this.#posted.delete(settled));
+    this.#posted.add(settled);
+  }
+
+  async $settled() {
+    await Promise.all(this.#posted);
+    const failure = this.#failure;
+    this.#failure = undefined;
+    if (failure) throw failure;
+    return {};
   }
 
   async $pid() {

@@ -8,12 +8,15 @@ const asError = ({ message, ...properties }) => {
   return error;
 };
 
+const STARTING = new Set(['exec', 'spawn', 'useLinux']);
+
 export class Bridge {
   #port;
   #waiting = new Map();
   #next = 1;
   #shared;
   #activity;
+  #hasPosted = false;
   onCall;
 
   constructor(port, activity) {
@@ -27,16 +30,27 @@ export class Bridge {
     };
   }
 
-  call(method, args = [], transfer = []) {
+  post(method, args) {
+    this.#hasPosted = true;
+    this.call(method, args, [], true).catch(() => {});
+  }
+
+  settle() {
+    if (this.#hasPosted) this.callSync('settled');
+  }
+
+  call(method, args = [], transfer = [], isPosted = undefined) {
     this.onCall?.(method);
     const id = this.#next++;
     return this.#activity.track(new Promise((resolve, reject) => {
       this.#waiting.set(id, { resolve, reject });
-      this.#port.postMessage({ id, method, args }, transfer);
+      this.#port.postMessage({ id, method, args, isPosted }, transfer);
     }));
   }
 
   callSync(method, args = []) {
+    if (method === 'settled') this.#hasPosted = false;
+    else if (STARTING.has(method)) this.settle();
     this.onCall?.(method);
     const shared = this.#shared ??= createSharedAnswer();
     expectSharedAnswer(shared);
@@ -53,6 +67,7 @@ export class Bridge {
   }
 
   startWorker(name, settings, transfer) {
+    this.settle();
     const { port1, port2 } = new MessageChannel();
     this.#port.postMessage({ worker: { name, settings, control: port1 } }, [port1, ...transfer]);
     return port2;

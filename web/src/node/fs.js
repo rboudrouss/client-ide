@@ -50,6 +50,7 @@ class Dirent extends Typed {
   }
 }
 
+const MOST_POSTED = 64 << 10;
 const MISSING = ['ENOENT', 'ENOTDIR'];
 const failure = (code, description, syscall, path) => Object.assign(new Error(`${code}: ${description}, ${syscall} '${path}'`), { code, syscall, path });
 const join = (directory, name) => `${directory === '/' ? '' : directory}/${name}`;
@@ -202,8 +203,9 @@ export function createFs({ bridge, process, activity, timers }) {
       return nextDescriptor++;
     },
     * close(fd) {
-      descriptor(fd);
+      const { hasPosted } = descriptor(fd);
       opened.delete(fd);
+      if (hasPosted) yield ['settled'];
     },
     * read(fd, buffer, offset, length, position) {
       const file = fd === 0 ? { position: 0 } : descriptor(fd);
@@ -314,6 +316,20 @@ export function createFs({ bridge, process, activity, timers }) {
       start(...args).then((result) => callback(null, result), callback);
     };
   }
+  const { writeSync } = fs;
+  fs.writeSync = (fd, data, ...rest) => {
+    const file = opened.get(fd);
+    if (!file || !file.hasWritten || data.length > MOST_POSTED) {
+      const count = writeSync(fd, data, ...rest);
+      if (file) file.hasWritten = true;
+      return count;
+    }
+    const operation = operations.write(fd, data, ...rest);
+    const [method, ...args] = operation.next().value;
+    bridge.post(method, args);
+    file.hasPosted = true;
+    return operation.next().value;
+  };
   const withBuffer = (name, property) => {
     const plainCall = fs[name];
     fs[name] = (fd, buffer, ...rest) => {
