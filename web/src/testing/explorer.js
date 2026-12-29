@@ -1,14 +1,14 @@
 import { relative } from '@jspm/core/nodelibs/path';
 import * as vscode from 'vscode';
 import { PROJECT } from '../projects/current.js';
-import { proposeModules } from '../python/modules.js';
+import { GO_TESTS } from './go.js';
 import { PYTHON_TESTS } from './python.js';
 
 const MOST_FILES = 1000;
 const CHANGES_DELAY = 300;
 
 const pathOf = (uri) => relative(PROJECT, uri.path);
-const IGNORED = ['node_modules', '.venv', 'venv', 'site-packages', '__pycache__'];
+const IGNORED = ['node_modules', '.venv', 'vendor', 'venv', 'site-packages', '__pycache__'];
 const isIgnored = (path) => path.split('/').some((name) => IGNORED.includes(name));
 const inTerminal = (text) => text.replaceAll(/\r?\n/g, '\r\n');
 
@@ -93,10 +93,7 @@ class TestExplorer {
   }
 
   #itemFor(id) {
-    const [name] = id.split('[', 1);
-    const [file, ...names] = name.split('::');
-    const path = names.map((_, index) => [file, ...names.slice(0, index + 1)].join('::'));
-    if (id !== name) path.push(id);
+    const [file, ...path] = this.#language.pathOf(id);
     let item = this.#controller.items.get(file);
     for (const step of path) item = item && (item.children.get(step) ?? this.#add(item, step));
     return item;
@@ -139,7 +136,7 @@ class TestExplorer {
     const cancellation = new AbortController();
     token.onCancellationRequested(() => cancellation.abort());
     const lacking = [];
-    let python;
+    let runner;
     try {
       await vscode.workspace.saveAll(false);
       const items = request.include ?? this.#controller.items;
@@ -148,7 +145,7 @@ class TestExplorer {
       leaves.forEach((item) => run.enqueued(item));
       const asked = request.exclude?.length ? leaves : [...this.#roots(items)];
       const isCase = leaves.every(({ id }) => this.#cases.has(id));
-      python = await this.#language.run(await this.#guest, asked.map(({ id }) => ({ id, isCase })), {
+      runner = await this.#language.run(await this.#guest, asked.map(({ id }) => ({ id, isCase })), {
         signal: cancellation.signal,
         onOutput: (text) => run.appendOutput(inTerminal(text)),
         onMessage: (message) => {
@@ -162,7 +159,7 @@ class TestExplorer {
     } finally {
       run.end();
     }
-    if (lacking.length && await proposeModules(await this.#guest, lacking, { python, action: 'Install and Run' })) await this.#run(request, token);
+    if (lacking.length && await this.#language.install(await this.#guest, lacking, runner)) await this.#run(request, token);
   }
 
   #roots(items) {
@@ -186,6 +183,7 @@ class TestExplorer {
       if (outcome === 'passed') run.passed(item, duration);
       else if (outcome === 'skipped') run.skipped(item);
       else {
+        if (!text) return run.failed(item, [], duration);
         const shown = expected === undefined ? new vscode.TestMessage(inTerminal(text)) : vscode.TestMessage.diff(message, expected, actual);
         if (line) shown.location = new vscode.Location(item.uri, new vscode.Position(line - 1, 0));
         else if (item.range) shown.location = new vscode.Location(item.uri, item.range.start);
@@ -196,4 +194,4 @@ class TestExplorer {
   }
 }
 
-export const startTests = (guest) => Promise.all([PYTHON_TESTS].map((language) => new TestExplorer(guest, language).start()));
+export const startTests = (guest) => Promise.all([PYTHON_TESTS, GO_TESTS].map((language) => new TestExplorer(guest, language).start()));

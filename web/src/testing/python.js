@@ -1,7 +1,9 @@
 import source from './python.py?raw';
 import { linesOf } from '../lines.js';
+import { stepsOf } from './path.js';
 import { projectEnvironment } from '../projects/environment.js';
 import { PROJECT } from '../projects/current.js';
+import { proposeModules } from '../python/modules.js';
 import { commandFor, programOf } from '../run/programs.js';
 import { readProjectFile } from '../projects/files.js';
 
@@ -10,6 +12,14 @@ const pythonFor = async (file) => programOf(await commandFor(file, '', readProje
 export const PYTHON_TESTS = {
   language: 'python',
   files: '**/{test_*,*_test,tests}.py',
+
+  pathOf(id) {
+    const [name] = id.split('[', 1);
+    const path = stepsOf(name);
+    return id === name ? path : [...path, id];
+  },
+
+  install: (vm, modules, python) => proposeModules(vm, modules, { python, action: 'Install and Run' }),
 
   async discover(vm, files) {
     const { stdout } = await vm.exec(await pythonFor(files[0]), ['-P', '-c', source, 'discover', ...files], { cwd: PROJECT, env: projectEnvironment() });
