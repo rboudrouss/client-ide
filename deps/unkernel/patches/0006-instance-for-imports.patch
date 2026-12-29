@@ -1,0 +1,39 @@
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -558,6 +558,8 @@
+ 	readonly tid: number;
+ 	/** The program's memory; throws until the module is instantiated (its imports can use it, the factory not yet). */
+ 	readonly memory: WebAssembly.Memory;
++	/** The program's instance, for the exports its imports call back; throws until there is one. */
++	readonly instance: WebAssembly.Instance;
+ }
+ /** The default export of an embedder's import module: makes the functions a program may import, once per program and thread. */
+ export type WasiImportFactory = (ctx: WasiImportContext) => WebAssembly.ModuleImports | Promise<WebAssembly.ModuleImports>;
+@@ -617,6 +619,7 @@
+ 
+ class Program {
+ 	memory: WebAssembly.Memory | undefined;
++	#instance: WebAssembly.Instance | undefined;
+ 	#port: WasiProgramPort;
+ 	#args: Uint8Array[];
+ 	#env: Uint8Array[];
+@@ -705,7 +708,7 @@
+ 			this.memory = start.memory ?? (start.memoryType && new WebAssembly.Memory(start.memoryType));
+ 			const imports = this.imports(module);
+ 			for (const [mod, url] of Object.entries(start.imports ?? {})) imports[mod] = await this.#embedderModule(mod, url, module, name, thread?.tid ?? 0);
+-			instance = await WebAssembly.instantiate(module, imports);
++			instance = this.#instance = await WebAssembly.instantiate(module, imports);
+ 		} catch (e) {
+ 			return this.#exit(126, `kwwasi: ${name}: ${(e as Error)?.message ?? e}`);
+ 		}
+@@ -1106,6 +1109,10 @@
+ 				if (!self.memory) throw new Error("the program is not instantiated yet");
+ 				return self.memory;
+ 			},
++			get instance() {
++				if (!self.#instance) throw new Error("the program is not instantiated yet");
++				return self.#instance;
++			},
+ 		});
+ 		for (const imp of WebAssembly.Module.imports(module)) {
+ 			if (imp.module === mod && imp.kind === "function" && typeof made?.[imp.name] !== "function")
