@@ -64,6 +64,9 @@ python_SHA := 700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335
 numpy_URL := https://files.pythonhosted.org/packages/d0/ad/fed0499ce6a338d2a03ebae59cd15093910c8875328855781952abf6c2fe/numpy-2.4.6.tar.gz
 numpy_SHA := f3a3570c4a2a16746ac2c31a7c7c7b0c186b95ce902e33db6f28094ed7387dda
 
+pandas_URL := https://files.pythonhosted.org/packages/f8/87/4341c6252d1c47b08768c3d25ac487362bf403f0313ddae4a2a26c9b1b4c/pandas-3.0.3.tar.gz
+pandas_SHA := 696a4a00a2a2a35d4e5deb3fc946641b96c944f02230e4f76137fe35d806c4fc
+
 cython_URL := https://files.pythonhosted.org/packages/ff/fa/d3c15189f7c52aaefbaea76fb012119b04b9013f4bf446cb4eb4c26c4e6b/cython-3.2.4-py3-none-any.whl
 cython_SHA := 732fc93bc33ae4b14f6afaca663b916c2fdd5dcbfad7114e17fb2434eeaea45c
 
@@ -198,6 +201,7 @@ $(SRC)/cython/.fetched $(SRC)/meson/.fetched: $(SRC)/%/.fetched:
 	[ -f $$archive ] || curl -fL -o $$archive $($*_URL)
 	echo "$($*_SHA)  $$archive" | sha256sum -c
 	unzip -qo $$archive -d $(@D)
+	for p in $(sort $(wildcard $(CURDIR)/deps/$*/patches/*.patch)); do patch -d $(@D) -p1 < $$p; done
 	touch $@
 
 UNKERNEL := $(SRC)/unkernel
@@ -388,14 +392,18 @@ $(PYTHON)/.configured: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(foreach li
 	touch $@
 
 EXTENSIONS := $(BUILD)/python-extensions
-PYTHON_EXTENSIONS := numpy contourpy kiwisolver matplotlib pillow
+PYTHON_EXTENSIONS := numpy contourpy kiwisolver matplotlib pandas pillow
 export WASI_SDK := $(SRC)/wasi-sdk
 export PYTHON_BUILD := $(PYTHON)
 export PYTHON_SOURCE := $(SRC)/python
 export PYTHON_TOOLS := $(SRC)/cython:$(SRC)/pybind11:$(SRC)/cppy
 matplotlib_OPTIONS := -Dsystem-freetype=true -Dcpp_args="-Wno-c++11-narrowing -I$(SRC)/freetype/include"
+pandas_INCLUDES := -I$(SRC)/numpy/numpy/_core/include -I$(EXTENSIONS)/numpy/numpy/_core -I$(EXTENSIONS)/numpy/numpy/_core/include
+pandas_OPTIONS := -Dc_args="$(pandas_INCLUDES)" -Dcpp_args="$(pandas_INCLUDES)" -Dcython_args="-I$(SRC)/numpy"
 numpy_MESON := $(SRC)/numpy/vendored-meson/meson/meson.py
 numpy_OPTIONS := -Dallow-noblas=true -Dblas=none -Dlapack=none -Ddisable-optimization=true
+
+$(EXTENSIONS)/pandas.built: $(EXTENSIONS)/numpy.built
 
 $(EXTENSIONS)/%.built: $(SRC)/%/.fetched $(foreach source,cython meson pybind11 cppy freetype,$(SRC)/$(source)/.fetched) $(PYTHON)/.configured $(filter-out %.txt,$(wildcard deps/python/extensions/*))
 	export PATH=$(CURDIR)/deps/python/extensions:$$PATH:$(SRC)/wasi-sdk/bin
@@ -403,7 +411,7 @@ $(EXTENSIONS)/%.built: $(SRC)/%/.fetched $(foreach source,cython meson pybind11 
 	mkdir -p $(EXTENSIONS)
 	PYTHONPATH=$(SRC)/meson python3 $(or $($*_MESON),-m mesonbuild.mesonmain) setup $(EXTENSIONS)/$* $(SRC)/$* \
 	  --cross-file $(CURDIR)/deps/python/extensions/cross.ini --buildtype release -Db_lto=false -Dwerror=false $($*_OPTIONS)
-	$(NICE) ninja -C $(EXTENSIONS)/$* -j $(JOBS)
+	PYTHONPATH=$(SRC)/meson $(NICE) ninja -C $(EXTENSIONS)/$* -j $(JOBS)
 	touch $@
 
 PILLOW := $(EXTENSIONS)/pillow
@@ -502,14 +510,6 @@ $(TK)/_tkinter.built: $(TK)/tk.built $(PYTHON)/.configured deps/python/program.c
 	done
 	touch $@
 
-$(OUT)/guest/fc-cache: $(TK)/fontconfig.built
-	mkdir -p $(@D)
-	$(THREADS_CC) $(TK_FLAGS) -DHAVE_CONFIG_H -I$(TK)/fontconfig -I$(SRC)/fontconfig -I$(TK_ROOT)/usr/include $(SRC)/fontconfig/fc-cache/fc-cache.c \
-	  $(addprefix $(TK_ROOT)/usr/lib/lib,fontconfig.a expat.a) $(PYTHON_LIBS)/freetype/libfreetype.a $(PYTHON_LIBS)/zlib/libz.a \
-	  -lwasi-emulated-mman -lsetjmp -Wl,--import-memory,--export-memory,--max-memory=1073741824,--strip-all -o $@
-
-$(OUT)/lib/tk8.6/tk.tcl: $(TK)/tk.built
-	mkdir -p $(OUT)/lib
 CTYPES := $(addprefix $(SRC)/python/Modules/_ctypes/,_ctypes.c callbacks.c callproc.c cfield.c stgdict.c) $(CURDIR)/deps/python/ffi/ffi.c
 
 $(PYTHON)/_ctypes.built: $(PYTHON)/.configured $(wildcard deps/python/ffi/*) deps/python/program.h
@@ -519,6 +519,14 @@ $(PYTHON)/_ctypes.built: $(PYTHON)/.configured $(wildcard deps/python/ffi/*) dep
 	  -I$(CURDIR)/deps/python/ffi -I$(SRC)/python/Include -I$(SRC)/python/Include/internal -I$(PYTHON) -c $(CTYPES)
 	touch $@
 
+$(OUT)/guest/fc-cache: $(TK)/fontconfig.built
+	mkdir -p $(@D)
+	$(THREADS_CC) $(TK_FLAGS) -DHAVE_CONFIG_H -I$(TK)/fontconfig -I$(SRC)/fontconfig -I$(TK_ROOT)/usr/include $(SRC)/fontconfig/fc-cache/fc-cache.c \
+	  $(addprefix $(TK_ROOT)/usr/lib/lib,fontconfig.a expat.a) $(PYTHON_LIBS)/freetype/libfreetype.a $(PYTHON_LIBS)/zlib/libz.a \
+	  -lwasi-emulated-mman -lsetjmp -Wl,--import-memory,--export-memory,--max-memory=1073741824,--strip-all -o $@
+
+$(OUT)/lib/tk8.6/tk.tcl: $(TK)/tk.built
+	mkdir -p $(OUT)/lib
 	cp -r $(TK)/library/opt/wasm/lib/. $(OUT)/lib
 	touch $@
 
@@ -767,6 +775,7 @@ preview: image site
 
 test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/command-check.mjs
+	node tests/inert.mjs
 	node tests/persistent-fetch.mjs
 	node tests/run.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
@@ -784,7 +793,6 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/git.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/github.mjs
-	node tests/inert.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/node.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/projects.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/space.mjs
@@ -794,8 +802,11 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/debug-node.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/languages.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/live.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/loading.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/machine.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/nix.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/notebook.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/pages.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/run-button.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/screen.mjs
@@ -812,10 +823,7 @@ bench-download: all
 	OUT=$(OUT) SRC=$(SRC) node bench/download.mjs $(OUT)
 
 CONTAINER ?= localhost:5000/client-ide
-	OUT=$(OUT) SRC=$(SRC) node tests/loading.mjs
 COOLIFY_APP ?=
-	OUT=$(OUT) SRC=$(SRC) node tests/notebook.mjs
-	OUT=$(OUT) SRC=$(SRC) node tests/pages.mjs
 TAG = $(shell git rev-parse --short HEAD)
 
 container: image site

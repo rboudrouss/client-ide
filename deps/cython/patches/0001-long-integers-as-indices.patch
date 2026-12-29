@@ -1,0 +1,87 @@
+--- a/Cython/Utility/Buffer.c
++++ b/Cython/Utility/Buffer.c
+@@ -91,6 +91,31 @@
+ } __Pyx_BufFmt_Context;
+ 
+ 
++/////////////// BufferAsIndices.proto ///////////////
++//@requires: BufferFormatStructs
++
++static PyObject *__Pyx_AsIndices(PyObject *obj, const __Pyx_TypeInfo *dtype, int flags); /*proto*/
++
++/////////////// BufferAsIndices ///////////////
++
++//  Returns a new reference to 'obj', or to a copy with integers of the size of
++//  a pointer if its integers are longer and only read as 'intp_t'.
++
++static PyObject *__Pyx_AsIndices(PyObject *obj, const __Pyx_TypeInfo *dtype, int flags) {
++  if (sizeof(Py_ssize_t) < 8 && !(flags & PyBUF_WRITABLE) && strcmp(dtype->name, "intp_t") == 0) {
++    int is_long = 0;
++    PyObject *type = PyObject_GetAttrString(obj, "dtype"), *text = type ? PyObject_GetAttrString(type, "str") : NULL;
++    if (text) is_long = PyUnicode_Check(text) && PyUnicode_CompareWithASCIIString(text, "<i8") == 0;
++    else PyErr_Clear();
++    Py_XDECREF(type);
++    Py_XDECREF(text);
++    if (is_long) return PyObject_CallMethod(obj, "astype", "s", "intp");
++  }
++  Py_INCREF(obj);
++  return obj;
++}
++
++
+ /////////////// BufferGetAndValidate.proto ///////////////
+ 
+ #define __Pyx_GetBufferAndValidate(buf, obj, dtype, flags, nd, cast, stack) \
+@@ -109,6 +134,7 @@
+ 
+ /////////////// BufferGetAndValidate ///////////////
+ //@requires: BufferFormatCheck
++//@requires: BufferAsIndices
+ 
+ static CYTHON_INLINE void __Pyx_SafeReleaseBuffer(Py_buffer* info) {
+   if (unlikely(info->buf == NULL)) return;
+@@ -128,8 +154,16 @@
+         Py_buffer* buf, PyObject* obj,  const __Pyx_TypeInfo* dtype, int flags,
+         int nd, int cast, __Pyx_BufFmt_StackElem* stack)
+ {
++  int result;
+   buf->buf = NULL;
+-  if (unlikely(PyObject_GetBuffer(obj, buf, flags) == -1)) {
++  obj = __Pyx_AsIndices(obj, dtype, flags);
++  if (unlikely(!obj)) {
++    __Pyx_ZeroBuffer(buf);
++    return -1;
++  }
++  result = PyObject_GetBuffer(obj, buf, flags);
++  Py_DECREF(obj);
++  if (unlikely(result == -1)) {
+     __Pyx_ZeroBuffer(buf);
+     return -1;
+   }
+--- a/Cython/Utility/MemoryView_C.c
++++ b/Cython/Utility/MemoryView_C.c
+@@ -100,6 +100,7 @@
+ //@requires: Buffer.c::TypeInfoCompare
+ //@requires: Buffer.c::BufferFormatStructs
+ //@requires: Buffer.c::BufferFormatCheck
++//@requires: Buffer.c::BufferAsIndices
+ //@requires: MemviewSliceInit
+ //@substitute: naming
+ 
+@@ -238,6 +239,8 @@
+     __Pyx_BufFmt_Context ctx;
+     int from_memoryview = __pyx_memoryview_check(original_obj);
+ 
++    original_obj = __Pyx_AsIndices(original_obj, dtype, buf_flags);
++    if (unlikely(!original_obj)) return -1;
+     __Pyx_RefNannySetupContext("ValidateAndInit_memviewslice", 0);
+ 
+     if (from_memoryview && __pyx_typeinfo_cmp(dtype, ((struct $memview_objstruct_cname *)
+@@ -309,6 +312,7 @@
+     retval = -1;
+ 
+ no_fail:
++    Py_DECREF(original_obj);
+     __Pyx_RefNannyFinishContext();
+     return retval;
+ }

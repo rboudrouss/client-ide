@@ -1,0 +1,139 @@
+--- a/pandas/_libs/include/pandas/vendored/numpy/datetime/np_datetime.h
++++ b/pandas/_libs/include/pandas/vendored/numpy/datetime/np_datetime.h
+@@ -80,12 +80,12 @@
+ // stuff numpy-derived code needs in header
+ // ----------------------------------------------------------------------------
+ 
+-int is_leapyear(npy_int64 year);
++int pandas_is_leapyear(npy_int64 year);
+ 
+ /*
+  * Calculates the days offset from the 1970 epoch.
+  */
+-npy_int64 get_datetimestruct_days(const npy_datetimestruct *dts);
++npy_int64 pandas_get_datetimestruct_days(const npy_datetimestruct *dts);
+ 
+ /*
+  * Compares two npy_datetimestruct objects chronologically
+@@ -97,10 +97,10 @@
+  * Adjusts a datetimestruct based on a minutes offset. Assumes
+  * the current values are valid.
+  */
+-void add_minutes_to_datetimestruct(npy_datetimestruct *dts, int minutes);
++void pandas_add_minutes_to_datetimestruct(npy_datetimestruct *dts, int minutes);
+ 
+ /*
+  * This function returns the DateTimeMetaData
+  * contained within the provided datetime dtype.
+  */
+-PyArray_DatetimeMetaData get_datetime_metadata_from_dtype(PyArray_Descr *dtype);
++PyArray_DatetimeMetaData pandas_get_datetime_metadata_from_dtype(PyArray_Descr *dtype);
+--- a/pandas/_libs/src/datetime/pd_datetime.c
++++ b/pandas/_libs/src/datetime/pd_datetime.c
+@@ -144,7 +144,7 @@
+       /* Convert to a minutes offset and apply it */
+       minutes_offset = seconds_offset / 60;
+ 
+-      add_minutes_to_datetimestruct(out, -minutes_offset);
++      pandas_add_minutes_to_datetimestruct(out, -minutes_offset);
+     }
+   }
+ 
+@@ -248,7 +248,7 @@
+   capi->convert_pydatetime_to_datetimestruct =
+       convert_pydatetime_to_datetimestruct;
+   capi->cmp_npy_datetimestruct = cmp_npy_datetimestruct;
+-  capi->get_datetime_metadata_from_dtype = get_datetime_metadata_from_dtype;
++  capi->get_datetime_metadata_from_dtype = pandas_get_datetime_metadata_from_dtype;
+   capi->parse_iso_8601_datetime = parse_iso_8601_datetime;
+   capi->get_datetime_iso_8601_strlen = get_datetime_iso_8601_strlen;
+   capi->make_iso_8601_datetime = make_iso_8601_datetime;
+--- a/pandas/_libs/src/vendored/numpy/datetime/np_datetime.c
++++ b/pandas/_libs/src/vendored/numpy/datetime/np_datetime.c
+@@ -49,7 +49,7 @@
+ /*
+  * Returns 1 if the given year is a leap year, 0 otherwise.
+  */
+-int is_leapyear(npy_int64 year) {
++int pandas_is_leapyear(npy_int64 year) {
+   return (year & 0x3) == 0 && /* year % 4 == 0 */
+          ((year % 100) != 0 || (year % 400) == 0);
+ }
+@@ -58,7 +58,7 @@
+  * Adjusts a datetimestruct based on a minutes offset. Assumes
+  * the current values are valid.g
+  */
+-void add_minutes_to_datetimestruct(npy_datetimestruct *dts, int minutes) {
++void pandas_add_minutes_to_datetimestruct(npy_datetimestruct *dts, int minutes) {
+   int isleap;
+ 
+   /* MINUTES */
+@@ -89,10 +89,10 @@
+       dts->year--;
+       dts->month = 12;
+     }
+-    isleap = is_leapyear(dts->year);
++    isleap = pandas_is_leapyear(dts->year);
+     dts->day += days_per_month_table[isleap][dts->month - 1];
+   } else if (dts->day > 28) {
+-    isleap = is_leapyear(dts->year);
++    isleap = pandas_is_leapyear(dts->year);
+     if (dts->day > days_per_month_table[isleap][dts->month - 1]) {
+       dts->day -= days_per_month_table[isleap][dts->month - 1];
+       dts->month++;
+@@ -107,7 +107,7 @@
+ /*
+  * Calculates the days offset from the 1970 epoch.
+  */
+-npy_int64 get_datetimestruct_days(const npy_datetimestruct *dts) {
++npy_int64 pandas_get_datetimestruct_days(const npy_datetimestruct *dts) {
+   int i, month;
+   npy_int64 year, days = 0;
+   const int *month_lengths;
+@@ -149,7 +149,7 @@
+     PD_CHECK_OVERFLOW(checked_add(days, year / 400, &days));
+   }
+ 
+-  month_lengths = days_per_month_table[is_leapyear(dts->year)];
++  month_lengths = days_per_month_table[pandas_is_leapyear(dts->year)];
+   month = dts->month - 1;
+ 
+   /* Add the months */
+@@ -212,7 +212,7 @@
+   int i;
+ 
+   dts->year = days_to_yearsdays(&days);
+-  month_lengths = days_per_month_table[is_leapyear(dts->year)];
++  month_lengths = days_per_month_table[pandas_is_leapyear(dts->year)];
+ 
+   for (i = 0; i < 12; ++i) {
+     if (days < month_lengths[i]) {
+@@ -414,7 +414,7 @@
+     }
+   }
+ 
+-  const int64_t days = get_datetimestruct_days(dts);
++  const int64_t days = pandas_get_datetimestruct_days(dts);
+   if (days == -1) {
+     PyGILState_STATE gstate = PyGILState_Ensure();
+     bool did_error = PyErr_Occurred() == NULL ? false : true;
+@@ -819,7 +819,7 @@
+  * Copied near-verbatim from numpy/core/src/multiarray/datetime.c
+  */
+ PyArray_DatetimeMetaData
+-get_datetime_metadata_from_dtype(PyArray_Descr *dtype) {
++pandas_get_datetime_metadata_from_dtype(PyArray_Descr *dtype) {
+ #if NPY_ABI_VERSION < 0x02000000
+ #  define PyDataType_C_METADATA(dtype) ((dtype)->c_metadata)
+ #endif
+--- a/pandas/_libs/src/vendored/numpy/datetime/np_datetime_strings.c
++++ b/pandas/_libs/src/vendored/numpy/datetime/np_datetime_strings.c
+@@ -193,7 +193,7 @@
+     out->year = -out->year;
+   }
+   /* Check whether it's a leap-year */
+-  year_leap = is_leapyear(out->year);
++  year_leap = pandas_is_leapyear(out->year);
+ 
+   /* Next character must be a separator, start of month, or end of string */
+   if (sublen == 0) {

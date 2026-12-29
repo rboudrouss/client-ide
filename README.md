@@ -163,7 +163,9 @@ It starts in 0.13 s against 0.3 emulated, and computes 7 to 11 times faster.
 
 A package that has both an extension and the Python source it comes from, like those compiled by Cython or mypyc, uses the source.
 
-The extensions of NumPy, Matplotlib, Pillow, contourpy and kiwisolver are linked into it: when Python looks for one of them in a package of the same version, installed by `apk` or `pip`, it gets the native one. `pip` prefers these versions, those of Alpine, unless the project asks for others, and takes the wheel for glibc when there is none for musl, as its extensions are not used.
+The extensions of NumPy, pandas, Matplotlib, Pillow, contourpy and kiwisolver are linked into it: when Python looks for one of them in a package of the same version, installed by `apk` or `pip`, it gets the native one. `pip` prefers these versions, those of Alpine, unless the project asks for others, and takes the wheel for glibc when there is none for musl, as its extensions are not used. Importing pandas takes 1 second instead of 14.
+
+The page gives basedpyright the source of the packages that the project imports, those of its `.venv` if it has one, so that they are completed and checked.
 
 `import numpy` takes 0.25 s instead of 2.5, and computations are 4 to 18 times faster. Its own tests pass, except those which need `ctypes` and a few described below. `deps/numpy/patches` fills two gaps:
 
