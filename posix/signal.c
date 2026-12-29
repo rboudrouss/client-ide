@@ -13,6 +13,7 @@ enum { SIGNALS = 65, UL_SIG_DFL = 0, UL_SIG_IGN = 1, UL_SIG_CATCH = 2, POLL_MICR
 UL_IMPORT("sigaction") int32_t ul_sigaction(uint32_t signal, uint32_t how);
 UL_IMPORT("sigtake") uint64_t ul_sigtake(uint64_t mask);
 UL_IMPORT("sigfd") int32_t ul_sigfd(void);
+UL_IMPORT("thread_at_signal") int32_t ul_thread_at_signal(void);
 
 static struct sigaction actions[SIGNALS];
 static _Atomic sigset_t blocked, pending;
@@ -103,6 +104,7 @@ static void start_watching(void) {
   pthread_mutexattr_init(&recursive);
   pthread_mutexattr_settype(&recursive, PTHREAD_MUTEX_RECURSIVE);
   pthread_mutex_init(&running, &recursive);
+  ul_thread_at_signal();
   if (!pthread_create(&thread, NULL, watch_signals, NULL)) pthread_detach(thread);
 }
 

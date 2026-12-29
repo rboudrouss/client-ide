@@ -92,6 +92,8 @@ The file of a program in the guest is a stub of a kilobyte, with the address of 
 
 A request goes through a small file of `/dev/shm`, which the guest and the worker both see as shared memory. In Chromium, a `stat` takes 28 µs and reading a small file 69 µs. When several calls follow each other, `kwwasi` waits for the next one without sleeping.
 
+A program with threads leaves the signals it handles to one of them, so that they interrupt a computation too. That thread only gets a worker when the first signal comes: `python3 -c pass` takes 33 ms with this, instead of 45.
+
 ## Results
 
 `make bench` on an i5-4670K under Node 26, in seconds (median, or first run in a new guest):

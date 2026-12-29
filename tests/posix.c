@@ -130,6 +130,13 @@ static void check_signals(void) {
   shell(command);
   while (!caught && usleep(50000) >= 0 && now() - start < 10);
   check(caught == SIGUSR1, "a signal interrupts usleep");
+#ifdef _REENTRANT
+  caught = 0;
+  start = now();
+  shell(command);
+  while (!caught && now() - start < 10);
+  check(caught == SIGUSR1, "a signal interrupts a computation");
+#endif
   start = now();
   check(!usleep(30000) && now() - start >= 0.03 && now() - start < 1, "usleep waits");
   close(fds[0]);

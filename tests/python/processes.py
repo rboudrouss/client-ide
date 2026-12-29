@@ -27,6 +27,11 @@ signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
 os.kill(os.getpid(), signal.SIGUSR1)
 print(signal.sigwait({signal.SIGUSR1}).name)
 
+computing = subprocess.Popen([sys.executable, "-c", "print('computing', flush=True)\nwhile True: pass"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+print(computing.stdout.readline().strip())
+computing.send_signal(signal.SIGINT)
+print(computing.communicate()[1].splitlines()[-1], computing.returncode)
+
 def too_long(number, frame):
     raise TimeoutError(signal.Signals(number).name)
 

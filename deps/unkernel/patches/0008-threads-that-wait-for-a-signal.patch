@@ -1,0 +1,136 @@
+--- a/js/core/wasi-exec.ts
++++ b/js/core/wasi-exec.ts
+@@ -62,7 +62,7 @@
+ import type { Shm } from "./shm.ts";
+ import type { Vsock, VsockConnection, VsockListener } from "./vsock.ts";
+ import {
+-	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, CH_SIGNAL, CH_SPAWNED, channelRoom, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, EV_SIGNAL, H_CPU, H_REPLY, hostClockNs, LANE_BYTES, LANE_REPLY, laneControl,
++	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, CH_SIGNAL, CH_SPAWNED, channelRoom, CH_AT_SIGNAL, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, EV_SIGNAL, H_CPU, H_REPLY, hostClockNs, LANE_BYTES, LANE_REPLY, laneControl,
+ 	LINUX_FUNCTIONS, LINUX_MODULE, OP_DATA, OP_END, OP_EXIT, OP_LANE, OP_LINUX, OP_MODULE, OP_REPLY, OP_START, OP_THREAD, type ProgramClock, WASI_MEMORY, WASI_MODULES, WASI_PROTOCOL_VERSION, WASI_THREAD_SPAWN, WASI_TOKEN_BYTES,
+ 	type WasiFromProgram, type WasiLane, type WasiProgramEndpoint, type WasiToProgram,
+ } from "./wasi-program.ts";
+@@ -922,6 +922,7 @@
+ 			const op = h ? this.#replyView.getUint32(0, true) : 0, len = h ? this.#replyView.getUint32(4, true) : 0;
+ 			if (op === EV_SIGNAL && len === 0) {
+ 				if (this.#ctl) Atomics.store(this.#ctl, CH_SIGNAL, 1);
++				this.onSignal?.();
+ 				continue;
+ 			}
+ 			return { h, len: op === OP_REPLY ? len : -1 };
+@@ -932,6 +933,16 @@
+ 	watch(): void {
+ 		this.#next = this.#head();
+ 	}
++	/** Called at each EV_SIGNAL. */
++	onSignal: (() => void) | undefined;
++	/** An EV_SIGNAL has come, and the program has not looked since. */
++	signalled(): boolean {
++		return !!this.#ctl && Atomics.load(this.#ctl, CH_SIGNAL) !== 0;
++	}
++	/** This thread spawned the one with the start argument `arg` after thread_at_signal() (CH_AT_SIGNAL, cleared). */
++	atSignal(arg: number): boolean {
++		return !!this.#ctl && arg !== 0 && Atomics.compareExchange(this.#ctl, CH_AT_SIGNAL, arg | 0, 0) === (arg | 0);
++	}
+ 	/** How many of this thread's thread-spawns returned a tid (CH_SPAWNED). */
+ 	spawned(): number {
+ 		return this.#ctl ? Atomics.load(this.#ctl, CH_SPAWNED) : 0;
+@@ -1092,6 +1103,8 @@
+ 	 * program could close.
+ 	 */
+ 	#held = new Map<number, true | (() => void)>();
++	/** The thread that waits for a signal (CH_AT_SIGNAL), and what starts it. */
++	#atSignal: { link: Link; start: () => void } | undefined;
+ 
+ 	constructor(ctx: RunContext, token: string, name: string, compiled: Compiled, start: ProgramStart, memory?: WebAssembly.Memory) {
+ 		this.#ctx = ctx;
+@@ -1110,6 +1123,10 @@
+ 	/** Run the program on `link` with a worker of its own, or (`thread`) one of its threads. */
+ 	run(link: Link, thread?: { tid: number; arg: number }): void {
+ 		const ctx = this.#ctx;
++		if (thread && !this.#main!.link.signalled() && [...this.#parts].some((p) => p.link.atSignal(thread.arg))) {
++			this.#atSignal = { link, start: () => this.run(link, thread) };
++			return;
++		}
+ 		let worker: ProgramWorker;
+ 		try {
+ 			worker = ctx.pool.take();
+@@ -1133,7 +1150,14 @@
+ 			ctx.stats.running++;
+ 		}
+ 		const channel = ctx.shared ? link.channel() : undefined;
+-		if (this.#start.linux && !thread) link.watch();
++		if (this.#start.linux && !thread) {
++			link.onSignal = () => {
++				const waiting = this.#atSignal;
++				this.#atSignal = undefined;
++				if (!this.ended) waiting?.start();
++			};
++			link.watch();
++		}
+ 		const lane = channel && ctx.lanes?.take();
+ 		if (lane) {
+ 			link.send(new Enc().u32(lane.index).frame(OP_LANE));
+@@ -1256,6 +1280,8 @@
+ 			}
+ 			ctx.pool.release(part.worker, part.worker === by);
+ 		}
++		this.#atSignal?.link.stop();
++		this.#atSignal?.link.closeWrite();
+ 		this.#parts.clear();
+ 		this.#held.clear();
+ 		if (by && !this.#hadThreads) this.#keepMemory();
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -130,7 +130,7 @@
+  * it. `v0` may still change without another name.
+  */
+ export const LINUX_MODULE = "unkernel_linux_v0";
+-export const LINUX_FUNCTIONS = ["syscall", "sendmsg", "recvmsg", "spawn", "sigaction", "sigtake", "sigfd", "start_info", "start_cwd"];
++export const LINUX_FUNCTIONS = ["syscall", "sendmsg", "recvmsg", "spawn", "sigaction", "sigtake", "sigfd", "start_info", "start_cwd", "thread_at_signal"];
+ /** The most argument bytes one system call or spawn may carry (kwwasi.c LINUX_MAX). */
+ const LINUX_MAX = 1 << 20;
+ /** struct ul_action's op that opens a path. */
+@@ -168,9 +168,12 @@
+  * CH_SPAWNED, an Int32 index (bytes 20-23): how many thread-spawns of this
+  * thread have returned a tid, written by the worker as the last thing before
+  * each returns (after its "spawned", which can take long: it wakes the owner).
++ * CH_AT_SIGNAL, an Int32 index (bytes 56-59): the start argument of the last
++ * thread that this one spawned after thread_at_signal(), written by the worker
++ * before the request; the owner gives that thread no worker until EV_SIGNAL.
+  */
+ export const CH_REQ = 0, CH_REP = 1, CH_LEN = 2, CH_SLEEP = 3, CH_CPU0 = 4, CH_WAITED = 5, CH_WAITING = 6;
+-export const CH_SIGNAL = 4, CH_SPAWNED = 5;
++export const CH_SIGNAL = 4, CH_SPAWNED = 5, CH_AT_SIGNAL = 14;
+ /** kill, tkill, tgkill, rt_sigqueueinfo, pidfd_send_signal: the program may signal itself, and EV_SIGNAL comes after the answer. */
+ const SIGNALLING = new Set([129, 130, 131, 138, 424]);
+ /**
+@@ -653,6 +656,8 @@
+ 	#linux: { ids: number[]; cwd: Uint8Array } | undefined;
+ 	/** This thread sees kwwasi's EV_SIGNAL in CH_SIGNAL (the shared path, the program's own thread); else #sigtake() asks. */
+ 	#sigHint = false;
++	/** The next thread that this one spawns waits for a signal (CH_AT_SIGNAL). */
++	#atSignal = false;
+ 
+ 	constructor(port: WasiProgramPort, args: Uint8Array[], env: Uint8Array[], preopens: Map<number, Uint8Array>, channel?: SharedArrayBuffer, lane?: WasiLane) {
+ 		this.#port = port;
+@@ -1158,6 +1163,11 @@
+ 			sigtake: (mask: bigint) => this.#sigtake(mask),
+ 			// () -> i32 fd, readable while a caught signal is not taken
+ 			sigfd: () => then(this.#call(R_SIGFD, new Enc()), (r) => r.linux ? -r.linux : this.#u32(r)),
++			// () -> i32, the next thread-spawn's thread does not start before a caught signal comes
++			thread_at_signal: () => {
++				this.#atSignal = !!this.#ctl;
++				return 0;
++			},
+ 			// (buf, len) -> i32, the size known here: u32 pid, ppid, uid, euid, gid, egid (later fields go after them; those a program knows and this does not are 0)
+ 			start_info: (buf: number, len: number) => {
+ 				const { ids } = this.#linux!;
+@@ -1566,6 +1576,8 @@
+ 				// The new thread's tid (kwwasi's pthread for it has connected; the owner starts it on "spawned"), or a negative errno.
+ 				(out[imp.module] ??= {})[imp.name] = (arg: number) => {
+ 					if (!this.#ch) return -E.NOTSUP;
++					if (this.#atSignal) Atomics.store(this.#ctl!, CH_AT_SIGNAL, arg);
++					this.#atSignal = false;
+ 					const r = this.#call(R_SPAWN, new Enc().u32(arg)) as Reply;
+ 					if (r.err) return -r.err;
+ 					const tid = this.#u32(r);
