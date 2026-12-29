@@ -272,6 +272,13 @@ $(OUT)/unpack/unpack.wasm: deps/unpack/unpack.c $(SRC)/xz/.fetched $(SRC)/zstd/.
 	$(UNPACK_CC) -O3 -mexec-model=reactor -I$(SRC)/xz/src/liblzma/api -I$(SRC)/zstd/lib -DZSTD_DISABLE_ASM -Wl,--strip-all,--max-memory=1073741824 \
 	  $(CURDIR)/$< $(SRC)/zstd/lib/common/*.c $(SRC)/zstd/lib/decompress/*.c src/liblzma/.libs/liblzma.a -o $@
 
+CODEC_SOURCES := $(addprefix mbedtls/library/,constant_time.c md.c md5.c pkcs5.c platform.c platform_util.c ripemd160.c sha1.c sha256.c sha3.c sha512.c) \
+  $(addprefix zlib/,adler32.c crc32.c deflate.c inffast.c inflate.c inftrees.c trees.c zutil.c)
+$(OUT)/node/codec.wasm: deps/node/codec.c deps/node/mbedtls-config.h $(SRC)/mbedtls/.fetched $(SRC)/zlib/.fetched $(SRC)/wasi-sdk/.fetched
+	mkdir -p $(@D)
+	$(UNPACK_CC) -O3 -msimd128 -mexec-model=reactor -DMBEDTLS_CONFIG_FILE='"$(CURDIR)/deps/node/mbedtls-config.h"' -I$(SRC)/mbedtls/include -I$(SRC)/zlib \
+	  -Wl,--strip-all,--max-memory=1073741824 $< $(addprefix $(SRC)/,$(CODEC_SOURCES)) -o $@
+
 $(OUT)/unkernel/kwwasi: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(SRC)/zig/zig cc -target aarch64-linux-musl -mcpu=generic -static -O2 -s -o $@ $(UNKERNEL)/guest/src/kwwasi.c
@@ -954,7 +961,7 @@ $(DEBUGGERS): $(wildcard extensions/debuggers/*)
 	cp $^ $(@D)
 VSCODE_EXTENSIONS := $(DEBUGGERS) $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(GITHUB_EXTENSION)
 
-$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs $(OUT)/unpack/unpack.wasm
+$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs $(OUT)/unpack/unpack.wasm $(OUT)/node/codec.wasm
 	$(NICE) $(VITE) build -c web/vite.config.mjs
 
 dev: image $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(VSCODE_EXTENSIONS) $(PROGRAMS)

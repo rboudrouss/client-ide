@@ -10,7 +10,7 @@ import querystring from '@jspm/core/nodelibs/querystring';
 import streams from '@jspm/core/nodelibs/stream';
 import stringDecoder from '@jspm/core/nodelibs/string_decoder';
 import url from '@jspm/core/nodelibs/url';
-import zlib from '@jspm/core/nodelibs/zlib';
+import { createHash, createHmac, getHashes, Hash, hkdfSync, Hmac, later, pbkdf2Sync, scryptSync } from './hashes.js';
 import { completeModules, moduleAdditions } from './additions.js';
 import { Buffer } from './buffer.js';
 import { createChildProcess } from './child-process.js';
@@ -27,6 +27,7 @@ import { startThread } from './thread.js';
 import util, { styleText } from './util.js';
 import vm from './vm.js';
 import { createWasi } from './wasi.js';
+import zlib from './zlib.js';
 
 const HOME = '/home/user';
 const extend = (target, additions) => Object.defineProperties(target, Object.getOwnPropertyDescriptors(additions));
@@ -126,16 +127,21 @@ const consumers = {
   text: async (readable) => String(await collect(readable)),
 };
 
-const missingCrypto = ['sign', 'verify', 'scrypt', 'scryptSync', 'hkdf', 'hkdfSync', 'createPrivateKey', 'createPublicKey', 'createSecretKey', 'generateKeyPair', 'generateKeyPairSync', 'generateKey', 'diffieHellman'];
+const missingCrypto = ['sign', 'verify', 'createPrivateKey', 'createPublicKey', 'createSecretKey', 'generateKeyPair', 'generateKeyPairSync', 'generateKey', 'diffieHellman'];
 const cryptoModule = Object.assign(Object.create(cryptoLibrary), cryptoLibrary, {
-  createHash: (name) => {
-    const hash = cryptoLibrary.createHash(name.toLowerCase().replace(/^(sha)-(\d)/, '$1$2'));
-    const { digest } = hash;
-    hash.digest = (encoding) => (encoding === 'base64url' ? digest.call(hash).toString(encoding) : digest.call(hash, encoding));
-    return hash;
-  },
+  Hash,
+  Hmac,
+  createHash,
+  createHmac,
+  getHashes,
+  hkdf: later(hkdfSync),
+  hkdfSync,
+  pbkdf2: later(pbkdf2Sync),
+  pbkdf2Sync,
+  scrypt: later(scryptSync),
+  scryptSync,
   getRandomValues: (array) => crypto.getRandomValues(array),
-  hash: (name, data, encoding = 'hex') => cryptoModule.createHash(name).update(data).digest(encoding),
+  hash: (name, data, encoding = 'hex') => createHash(name).update(data).digest(encoding?.outputEncoding ?? encoding),
   randomInt: (low, high, callback) => {
     const [from, to] = high === undefined || typeof high === 'function' ? [0, low] : [low, high];
     const value = from + Math.floor((crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32) * (to - from));

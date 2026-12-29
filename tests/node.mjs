@@ -1,4 +1,7 @@
 import { deepStrictEqual } from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { openIde } from './browser.mjs';
 
 const { page, test, inGuest, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
@@ -188,6 +191,11 @@ await test('arguments, patterns and values as Node has them', async () => {
     const { deserialize, serialize } = require('v8');
     console.log(JSON.stringify(values), positionals.join(), require('fs').globSync('globbed/**/*.js').sort().join(), deserialize(serialize(new Map([[1, { a: 2n }]]))).get(1).a);
   "`, '{"verbose":true,"name":"x"} file globbed/a.js,globbed/deep/b.js 2n');
+});
+await test('hashes, keys and compression as Node computes them', async () => {
+  const file = new URL('node/codecs.cjs', import.meta.url);
+  const input = gzipSync('x'.repeat(1e6)).toString('base64');
+  await prints(`node ${await script('codecs.cjs', readFileSync(file, 'utf8'))}`, execFileSync(process.execPath, [file.pathname], { input, encoding: 'utf8' }).trim(), input);
 });
 await test('node:test and its runner', async () => {
   await script('sums.test.mjs', `
