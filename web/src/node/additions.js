@@ -10,7 +10,7 @@ const LACKING = {
   assert: 'Assert',
   buffer: 'transcode resolveObjectURL',
   cluster: 'Worker setupPrimary setupMaster fork disconnect',
-  crypto: 'argon2 argon2Sync checkPrime checkPrimeSync generatePrime generatePrimeSync getCipherInfo getCurves generateKeySync setEngine setFips encapsulate decapsulate Certificate ECDH',
+  crypto: 'createMac getMacs parsePKCS12 setEngine setFips encapsulate decapsulate Certificate',
   dgram: 'Socket',
   dns: 'lookupService Resolver setServers resolve resolve4 resolve6 resolveAny resolveCaa resolveCname resolveMx resolveNaptr resolveNs resolvePtr resolveSoa resolveSrv resolveTlsa resolveTxt reverse',
   http2: 'getDefaultSettings getPackedSettings getUnpackedSettings performServerHandshake Http2ServerRequest Http2ServerResponse',
@@ -252,7 +252,7 @@ export function completeModules(modules, { activity, process, unavailable }) {
   Object.assign(modules.url, { URLPattern: globalThis.URLPattern, fileURLToPathBuffer: (address) => buffer.Buffer.from(fileURLToPath(address)) });
   Object.assign(modules.zlib, without(constants.zlib, modules.zlib), { constants: constants.zlib, crc32 });
   Object.assign(modules.crypto, { getFips: () => 0, fips: false, secureHeapUsed: () => undefined });
-  modules.crypto.constants = { ...constants.crypto, ...modules.crypto.constants };
+  modules.crypto.constants = constants.crypto;
   Object.assign(modules.os.constants, { errno: constants.errno, priority: constants.priority, dlopen: constants.dlopen, signals: constants.signals, UV_UDP_REUSEADDR: 4 });
   Object.assign(modules.v8, createSerialization(buffer.Buffer), {
     getHeapSpaceStatistics: () => [], getHeapCodeStatistics: () => ({}), takeCoverage: nothing, stopCoverage: nothing, setHeapSnapshotNearHeapLimit: nothing, isStringOneByteRepresentation: (text) => /^[\0-\xff]*$/.test(text),

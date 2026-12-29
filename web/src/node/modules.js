@@ -2,7 +2,6 @@ import { win32 } from '@codingame/monaco-vscode-api/vscode/vs/base/common/path';
 import assert from '@jspm/core/nodelibs/assert';
 import buffer from '@jspm/core/nodelibs/buffer';
 import constants from '@jspm/core/nodelibs/constants';
-import cryptoLibrary from '@jspm/core/nodelibs/crypto';
 import events, { EventEmitter } from '@jspm/core/nodelibs/events';
 import path from '@jspm/core/nodelibs/path';
 import punycode from '@jspm/core/nodelibs/punycode';
@@ -10,11 +9,11 @@ import querystring from '@jspm/core/nodelibs/querystring';
 import streams from '@jspm/core/nodelibs/stream';
 import stringDecoder from '@jspm/core/nodelibs/string_decoder';
 import url from '@jspm/core/nodelibs/url';
-import { createHash, createHmac, getHashes, Hash, hkdfSync, Hmac, later, pbkdf2Sync, scryptSync } from './hashes.js';
 import { completeModules, moduleAdditions } from './additions.js';
 import { Buffer } from './buffer.js';
 import { createChildProcess } from './child-process.js';
 import { withoutTypes } from './esm.js';
+import cryptoModule from './crypto/index.js';
 import { createFs } from './fs.js';
 import { createHttp } from './http.js';
 import { createNet } from './net.js';
@@ -126,36 +125,6 @@ const consumers = {
   json: async (readable) => JSON.parse(await collect(readable)),
   text: async (readable) => String(await collect(readable)),
 };
-
-const missingCrypto = ['sign', 'verify', 'createPrivateKey', 'createPublicKey', 'createSecretKey', 'generateKeyPair', 'generateKeyPairSync', 'generateKey', 'diffieHellman'];
-const cryptoModule = Object.assign(Object.create(cryptoLibrary), cryptoLibrary, {
-  Hash,
-  Hmac,
-  createHash,
-  createHmac,
-  getHashes,
-  hkdf: later(hkdfSync),
-  hkdfSync,
-  pbkdf2: later(pbkdf2Sync),
-  pbkdf2Sync,
-  scrypt: later(scryptSync),
-  scryptSync,
-  getRandomValues: (array) => crypto.getRandomValues(array),
-  hash: (name, data, encoding = 'hex') => createHash(name).update(data).digest(encoding?.outputEncoding ?? encoding),
-  randomInt: (low, high, callback) => {
-    const [from, to] = high === undefined || typeof high === 'function' ? [0, low] : [low, high];
-    const value = from + Math.floor((crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32) * (to - from));
-    const answer = typeof high === 'function' ? high : callback;
-    answer?.(null, value);
-    return value;
-  },
-  randomUUID: () => crypto.randomUUID(),
-  subtle: crypto.subtle,
-  timingSafeEqual: (first, second) => first.length === second.length && first.every((byte, i) => byte === second[i]),
-  webcrypto: crypto,
-  KeyObject: class KeyObject {},
-  X509Certificate: class X509Certificate {},
-});
 
 class ReadlineInterface extends EventEmitter {
   #pending = '';
@@ -322,7 +291,7 @@ export function createModules(runtime, { thread, parent }) {
     cluster: { isMaster: true, isPrimary: true, isWorker: false },
     console: Object.assign(runtime.program ? new Console(process.stdout, process.stderr) : Object.create(console), { Console }),
     constants,
-    crypto: Object.assign(Object.create(cryptoModule), cryptoModule, Object.fromEntries(missingCrypto.map((name) => [name, unavailable(`crypto.${name}`)]))),
+    crypto: { ...cryptoModule },
     dgram: { createSocket: unavailable('dgram') },
     diagnostics_channel: diagnosticsChannel,
     dns: createDns(),

@@ -1,5 +1,6 @@
 import { deepStrictEqual } from 'node:assert';
 import { execFileSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { openIde } from './browser.mjs';
@@ -220,6 +221,30 @@ await test('hashes, keys and compression as Node computes them', async () => {
   const file = new URL('node/codecs.cjs', import.meta.url);
   const input = gzipSync('x'.repeat(1e6)).toString('base64');
   await prints(`node ${await script('codecs.cjs', readFileSync(file, 'utf8'))}`, execFileSync(process.execPath, [file.pathname], { input, encoding: 'utf8' }).trim(), input);
+});
+await test('keys sign, encrypt and are exchanged', async () => {
+  const { exitCode, stderr } = await run('mkdir -p /tmp/keys && cd /tmp/keys && npm init -y && npm install --no-audit --no-fund jsonwebtoken@9 jose@6');
+  deepStrictEqual([exitCode, stderr], [0, '']);
+  const pair = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { format: 'pem', type: 'spki' }, privateKeyEncoding: { format: 'pem', type: 'pkcs8' } });
+  await script('/tmp/keys/tokens.mjs', `
+    import { createCipheriv, createDecipheriv, createPrivateKey, generateKeyPairSync, randomBytes } from 'node:crypto';
+    import { SignJWT, jwtVerify } from 'jose';
+    import tokens from 'jsonwebtoken';
+    const { publicKey, privateKey } = ${JSON.stringify(pair)};
+    const read = [];
+    for (const algorithm of ['RS256', 'PS384']) read.push(tokens.verify(tokens.sign({ algorithm }, privateKey, { algorithm }), publicKey).algorithm);
+    const curve = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    read.push(tokens.verify(tokens.sign({ algorithm: 'ES256' }, curve.privateKey, { algorithm: 'ES256' }), curve.publicKey).algorithm);
+    const signed = await new SignJWT({ by: 'jose' }).setProtectedHeader({ alg: 'HS256' }).sign(randomBytes(32).fill(1));
+    read.push((await jwtVerify(signed, new Uint8Array(32).fill(1))).payload.by);
+    const [key, vector] = [randomBytes(32), randomBytes(12)];
+    const cipher = createCipheriv('aes-256-gcm', key, vector);
+    const secret = Buffer.concat([cipher.update('a secret'), cipher.final()]);
+    read.push(createDecipheriv('aes-256-gcm', key, vector).setAuthTag(cipher.getAuthTag()).update(secret, null, 'utf8'));
+    read.push(createPrivateKey(privateKey).asymmetricKeyDetails.modulusLength);
+    console.log(read.join(' '));
+  `);
+  await prints('node /tmp/keys/tokens.mjs', 'RS256 PS384 ES256 jose a secret 2048');
 });
 await test('node:test and its runner', async () => {
   await script('sums.test.mjs', `

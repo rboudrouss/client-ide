@@ -196,6 +196,9 @@ xz_SHA := 890966ec3f5d5cc151077879e157c0593500a522f413ac50ba26d22a9a145214
 zstd_URL := https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
 zstd_SHA := eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
 
+monocypher_URL := https://monocypher.org/download/monocypher-4.0.2.tar.gz
+monocypher_SHA := 38d07179738c0c90677dba3ceb7a7b8496bcfea758ba1a53e803fed30ae0879c
+
 sqlite_URL := https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz
 sqlite_SHA := 1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
 
@@ -298,6 +301,13 @@ $(OUT)/node/codec.wasm: deps/node/codec.c deps/node/mbedtls-config.h $(SRC)/mbed
 	mkdir -p $(@D)
 	$(UNPACK_CC) -O3 -msimd128 -mexec-model=reactor -DMBEDTLS_CONFIG_FILE='"$(CURDIR)/deps/node/mbedtls-config.h"' -I$(SRC)/mbedtls/include -I$(SRC)/zlib \
 	  -Wl,--strip-all,--max-memory=1073741824 $< $(addprefix $(SRC)/,$(CODEC_SOURCES)) -o $@
+
+KEYS_SOURCES := $(patsubst %,mbedtls/library/%.c,aes asn1parse asn1write bignum bignum_core block_cipher chacha20 chachapoly cipher cipher_wrap constant_time des \
+  ecdsa ecp ecp_curves gcm md oid platform platform_util poly1305 rsa rsa_alt_helpers sha256) $(addprefix monocypher/src/,monocypher.c optional/monocypher-ed25519.c)
+$(OUT)/node/keys.wasm: deps/node/keys.c deps/node/keys-config.h $(SRC)/mbedtls/.fetched $(SRC)/monocypher/.fetched $(SRC)/wasi-sdk/.fetched
+	mkdir -p $(@D)
+	$(UNPACK_CC) -O3 -mexec-model=reactor -DMBEDTLS_CONFIG_FILE='"$(CURDIR)/deps/node/keys-config.h"' -I$(SRC)/mbedtls/include -I$(SRC)/mbedtls/library \
+	  -I$(SRC)/monocypher/src -I$(SRC)/monocypher/src/optional -Wl,--strip-all,--gc-sections,--max-memory=1073741824 $< $(addprefix $(SRC)/,$(KEYS_SOURCES)) -o $@
 
 $(OUT)/unkernel/kwwasi: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
 	mkdir -p $(@D)
@@ -981,7 +991,7 @@ $(DEBUGGERS): $(wildcard extensions/debuggers/*)
 	cp $^ $(@D)
 VSCODE_EXTENSIONS := $(DEBUGGERS) $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(GITHUB_EXTENSION)
 
-$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE) $(OUT)/unpack/unpack.wasm $(OUT)/node/codec.wasm
+$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE) $(OUT)/unpack/unpack.wasm $(OUT)/node/codec.wasm $(OUT)/node/keys.wasm
 	$(NICE) $(VITE) build -c web/vite.config.mjs
 
 dev: image $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(VSCODE_EXTENSIONS) $(PROGRAMS)
@@ -995,6 +1005,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/inert.mjs
 	node tests/persistent-fetch.mjs
 	node tests/npm-registry.mjs
+	node tests/crypto.mjs $(OUT)
 	node tests/run.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/apk.mjs $(OUT)
