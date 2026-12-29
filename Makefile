@@ -992,6 +992,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/space.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/testing.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/testing-go.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/testing-js.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/typescript.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/debug.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/debug-go.mjs

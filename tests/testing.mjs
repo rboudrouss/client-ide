@@ -1,6 +1,6 @@
 import { openIde } from './browser.mjs';
 
-const { page, test, inGuest, palette, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
+const { page, test, until, inGuest, palette, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 const PYTEST = `import pytest
 
 
@@ -34,8 +34,14 @@ const open = async (name) => {
 };
 const inTree = (name) => page.locator('.test-explorer').getByRole('treeitem', { name }).first();
 const expand = async (name) => {
-  await inTree(name).click();
-  if (await inTree(name).getAttribute('aria-expanded') === 'false') await page.keyboard.press('ArrowRight');
+  await until(async () => {
+    const state = await inTree(name).getAttribute('aria-expanded', { timeout: 20_000 });
+    if (state === 'false') {
+      await inTree(name).click();
+      await page.keyboard.press('ArrowRight');
+    }
+    return state === 'true';
+  }, 20_000);
 };
 
 await test('the guest starts', guestReady);

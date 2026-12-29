@@ -2,6 +2,7 @@ import { relative } from '@jspm/core/nodelibs/path';
 import * as vscode from 'vscode';
 import { PROJECT } from '../projects/current.js';
 import { GO_TESTS } from './go.js';
+import { JAVASCRIPT_TESTS } from './javascript.js';
 import { PYTHON_TESTS } from './python.js';
 
 const MOST_FILES = 1000;
@@ -109,7 +110,7 @@ class TestExplorer {
   async #answer(request, token) {
     if (!request.continuous) return void await this.#run(request, token);
     const saved = vscode.workspace.onDidSaveTextDocument(({ languageId }) => {
-      if (languageId === this.#language.language) this.#run(request, token);
+      if ((this.#language.languages ?? [this.#language.language]).includes(languageId)) this.#run(request, token);
     });
     token.onCancellationRequested(() => saved.dispose());
   }
@@ -135,8 +136,6 @@ class TestExplorer {
     const run = this.#controller.createTestRun(request);
     const cancellation = new AbortController();
     token.onCancellationRequested(() => cancellation.abort());
-    const lacking = [];
-    let runner;
     try {
       await vscode.workspace.saveAll(false);
       const items = request.include ?? this.#controller.items;
@@ -145,21 +144,26 @@ class TestExplorer {
       leaves.forEach((item) => run.enqueued(item));
       const asked = request.exclude?.length ? leaves : [...this.#roots(items)];
       const isCase = leaves.every(({ id }) => this.#cases.has(id));
-      runner = await this.#language.run(await this.#guest, asked.map(({ id }) => ({ id, isCase })), {
-        signal: cancellation.signal,
-        onOutput: (text) => run.appendOutput(inTerminal(text)),
-        onMessage: (message) => {
-          if (!message.lacks) return this.#report(run, message);
-          run.appendOutput(inTerminal(`${message.lacks} is not installed.\n`));
-          lacking.push(message.lacks);
-        },
-      });
+      const guest = await this.#guest;
+      const start = async (installed = []) => {
+        const lacking = [];
+        const runner = await this.#language.run(guest, asked.map(({ id }) => ({ id, isCase })), {
+          signal: cancellation.signal,
+          onOutput: (text) => run.appendOutput(inTerminal(text)),
+          onMessage: (message) => (message.lacks ? lacking.push(message) : this.#report(run, message)),
+        });
+        if (!lacking.length) return;
+        const names = lacking.map(({ lacks }) => lacks);
+        const isNew = names.some((name) => !installed.includes(name));
+        if (isNew && await this.#language.install(guest, names, runner)) await start(names);
+        else lacking.forEach(({ lacks, text = `${lacks} is not installed.\n` }) => run.appendOutput(inTerminal(text)));
+      };
+      await start();
     } catch (error) {
       run.appendOutput(inTerminal(`${error.message}\n`));
     } finally {
       run.end();
     }
-    if (lacking.length && await this.#language.install(await this.#guest, lacking, runner)) await this.#run(request, token);
   }
 
   #roots(items) {
@@ -194,4 +198,4 @@ class TestExplorer {
   }
 }
 
-export const startTests = (guest) => Promise.all([PYTHON_TESTS, GO_TESTS].map((language) => new TestExplorer(guest, language).start()));
+export const startTests = (guest) => Promise.all([PYTHON_TESTS, GO_TESTS, JAVASCRIPT_TESTS].map((language) => new TestExplorer(guest, language).start()));
