@@ -1,8 +1,9 @@
+import { canStart, failed, started } from './loading.js';
 import { startMachine } from './machine/connection.js';
 import { isLeaving, isWaitingToRun } from './projects/current.js';
 
-if (isWaitingToRun()) import('./share/embedded.js').then(({ showCover }) => showCover());
-else {
+if (isWaitingToRun()) import('./share/embedded.js').then(({ showCover }) => showCover()).then(started, failed);
+else if (canStart()) {
   if (!isLeaving()) startMachine();
-  import('./main.js');
+  import('./main.js').catch(failed);
 }

@@ -1,9 +1,11 @@
 import * as vscode from 'vscode';
+import { started } from '../loading.js';
 import { element } from '../share/dom.js';
 import { live } from './live.js';
 import { JoinedRoom, ownName, rememberName } from './room.js';
 
 export function showEnd(message) {
+  started();
   const style = 'padding: 48px; color: #ccc; font: 15px system-ui, sans-serif';
   document.querySelector('#workbench').replaceChildren(element('p', { style }, `${message} `, element('a', { href: '/', style: 'color: #4daafc' }, 'Open client-ide')));
   return new Promise(() => {});

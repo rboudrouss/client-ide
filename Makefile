@@ -802,6 +802,7 @@ bench-download: all
 	OUT=$(OUT) SRC=$(SRC) node bench/download.mjs $(OUT)
 
 CONTAINER ?= localhost:5000/client-ide
+	OUT=$(OUT) SRC=$(SRC) node tests/loading.mjs
 COOLIFY_APP ?=
 TAG = $(shell git rev-parse --short HEAD)
 
