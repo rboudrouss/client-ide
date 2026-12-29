@@ -1,6 +1,7 @@
 import { HOME } from '../environment.js';
 import { EXAMPLE } from '../example.js';
 import { deleteProject, openProject } from '../storage.js';
+import { inodeInMemory } from './inodes.js';
 import { SeenByMachine } from './seen.js';
 import { ProjectShortcuts } from './shortcuts.js';
 
@@ -12,24 +13,30 @@ export class MountedProject {
   #listeners = new Set();
   #changes = [];
 
-  static open = async (name, machine) => new MountedProject(name, await openProject(name, name === WITH_EXAMPLE ? EXAMPLE : undefined), machine);
+  static open = async (name, machine, files) => new MountedProject(name, await openProject(name, name === WITH_EXAMPLE ? EXAMPLE : undefined), machine, files);
 
-  constructor(name, stored, machine) {
+  constructor(name, stored, machine, files) {
     this.#stored = stored;
     this.name = name;
     this.root = `${HOME}/${name}`;
     this.fs = stored.fs;
-    const seen = new SeenByMachine(this.fs);
-    this.shortcuts = new ProjectShortcuts(this.fs, this.root, seen);
-    this.mounted = machine.then((vm) => vm.mount(this.root, seen));
+    this.seen = new SeenByMachine(this.fs, { findWatched: () => this.#findWatched(files), onEmptied: (path) => this.#stored.markChanged(path, true) });
+    this.shortcuts = new ProjectShortcuts(this.fs, this.root, this.seen);
+    this.mounted = machine.then((vm) => vm.mount(this.root, this.seen)).then(() => this.#findWatched(files));
     this.fs.onChange(({ type, path, to }) => {
       this.#changed({ type, path });
-      if (type === 'rename') this.#changed({ type, path: to });
+      if (type === 'rename') this.#changed({ type, path: to, isWhole: true });
     });
   }
 
-  #changed({ type, path }) {
-    this.#stored.markChanged(path);
+  async #findWatched(files) {
+    const { device, inodes } = await files.watched(this.root);
+    this.device = device;
+    return inodes.map(inodeInMemory);
+  }
+
+  #changed({ type, path, isWhole }) {
+    this.#stored.markChanged(path, isWhole);
     if (!this.#changes.length) setTimeout(() => this.#announce(), EVENTS_DELAY);
     this.#changes.push({ type: type === 'rename' ? this.fs.exists(path) ? 'create' : 'remove' : type, path: this.root + path });
   }

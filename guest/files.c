@@ -10,10 +10,11 @@
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 enum operation {
-  STAT = 1, LSTAT, READDIR, READ, WRITE, MKDIR, UNLINK, RMDIR, RENAME, READLINK, SYMLINK, CHMOD, REALPATH, ACCESS, UTIMES, TRUNCATE, WATCH, UNWATCH
+  STAT = 1, LSTAT, READDIR, READ, WRITE, MKDIR, UNLINK, RMDIR, RENAME, READLINK, SYMLINK, CHMOD, REALPATH, ACCESS, UTIMES, TRUNCATE, WATCH, UNWATCH, WATCHED_ON
 };
 enum { CREATE = 1, EXCLUSIVE = 2, TRUNCATE_FIRST = 4, APPEND = 8 };
 #define EVENT_ID 0xffffffffu
@@ -153,18 +154,51 @@ static int watch(int watcher, const char *path) {
   return 0;
 }
 
-static int resolve(const char *path, char *(*function)(const char *, char *)) {
-  char resolved[PATH_MAX];
-  if (!function(path, resolved)) return errno;
-  append_string(resolved);
-  return 0;
-}
-
 static char *follow_link(const char *path, char *target) {
   ssize_t size = readlink(path, target, PATH_MAX - 1);
   if (size < 0) return NULL;
   target[size] = 0;
   return target;
+}
+
+static void append_watched(const char *path, dev_t device) {
+  FILE *information = fopen(path, "re");
+  char line[512];
+  unsigned long long inode;
+  unsigned on;
+  while (information && fgets(line, sizeof line, information))
+    if (sscanf(line, "inotify wd:%*x ino:%llx sdev:%x", &inode, &on) == 2 && on == (major(device) << 20 | minor(device))) append64(inode);
+  if (information) fclose(information);
+}
+
+static int watched_on(const char *path) {
+  struct stat status;
+  if (stat(path, &status)) return errno;
+  append64(status.st_dev);
+  DIR *processes = opendir("/proc");
+  struct dirent *process, *descriptor;
+  while (processes && (process = readdir(processes))) {
+    char name[PATH_MAX], target[PATH_MAX];
+    if (process->d_name[0] < '0' || process->d_name[0] > '9') continue;
+    snprintf(name, sizeof name, "/proc/%s/fd", process->d_name);
+    DIR *descriptors = opendir(name);
+    while (descriptors && (descriptor = readdir(descriptors))) {
+      snprintf(name, sizeof name, "/proc/%s/fd/%s", process->d_name, descriptor->d_name);
+      if (!follow_link(name, target) || !strstr(target, "inotify")) continue;
+      snprintf(name, sizeof name, "/proc/%s/fdinfo/%s", process->d_name, descriptor->d_name);
+      append_watched(name, status.st_dev);
+    }
+    if (descriptors) closedir(descriptors);
+  }
+  if (processes) closedir(processes);
+  return 0;
+}
+
+static int resolve(const char *path, char *(*function)(const char *, char *)) {
+  char resolved[PATH_MAX];
+  if (!function(path, resolved)) return errno;
+  append_string(resolved);
+  return 0;
 }
 
 static int answer(int watcher, struct request *request) {
@@ -203,6 +237,7 @@ static int answer(int watcher, struct request *request) {
       break;
     case TRUNCATE: error = truncate(path, take(request, 8)) ? errno : 0; break;
     case WATCH: error = watch(watcher, path); break;
+    case WATCHED_ON: error = watched_on(path); break;
     default: error = ENOSYS;
   }
   free(path);

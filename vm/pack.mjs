@@ -82,7 +82,7 @@ async function recordUses() {
     return address && WebAssembly.compile(readFileSync(join(out, address)));
   };
   serveWasiPrograms(vm.vsock, { log: console.error, compile, imports: PROGRAM_IMPORTS });
-  await vm.exec('cp', ['/opt/wasm/unkernel/kwwasi', '/usr/lib/kw/kwwasi'], { user: 'root' });
+  await vm.exec('/bin/busybox', ['cp', '/opt/wasm/unkernel/kwwasi', '/usr/lib/kw/kwwasi'], { user: 'root' });
   for (const [path, text] of Object.entries(FILES)) await vm.exec('sh', ['-c', `cat > ${PROJECT}/${path}`], { input: text });
   for (const use of USES) {
     await use(vm);

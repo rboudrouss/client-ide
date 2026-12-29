@@ -1,11 +1,11 @@
 import { basename, dirname } from '@jspm/core/nodelibs/path';
 import { SystemError } from '../machine-files.js';
+import { resolveInProject } from './project-paths.js';
 
 const FORMATS = { file: 0o100000, dir: 0o040000, symlink: 0o120000 };
 const USER = 1000;
 const UMASK = 0o022;
 const EXECUTE = 1;
-const MOST_LINKS = 40;
 const FOLLOWING = new Set(['stat', 'realpath', 'access', 'readdir', 'read']);
 const NOT_FOLLOWING = new Set(['lstat', 'readlink']);
 const CHANGING_TARGET = new Set(['chmod', 'utimes', 'truncate', 'write']);
@@ -79,57 +79,24 @@ export class ProjectShortcuts {
     this.#operations = new ProjectOperations(fs, root);
   }
 
-  #within(path) {
-    if (path === this.#root) return '';
-    return path.startsWith(`${this.#root}/`) ? path.slice(this.#root.length) : undefined;
-  }
+  #resolve = (path, isFollowed) => resolveInProject(this.#fs, this.#root, path, isFollowed);
 
-  #resolve(path, isFollowed) {
-    const inside = this.#within(path);
-    if (inside === undefined) return undefined;
-    let names = inside.split('/');
-    let current = '';
-    let links = 0;
-    while (names.length) {
-      const name = names.shift();
-      if (!name || name === '.') continue;
-      if (name === '..') {
-        if (!current) return undefined;
-        current = current.slice(0, current.lastIndexOf('/'));
-        continue;
-      }
-      const next = `${current}/${name}`;
-      const isLink = (isFollowed || names.length) && this.#fs.stat(next)?.type === 'symlink';
-      if (!isLink) {
-        current = next;
-        continue;
-      }
-      if (++links > MOST_LINKS) return undefined;
-      const target = this.#fs.readlink(next);
-      const targetInside = target.startsWith('/') ? this.#within(target) : undefined;
-      if (target.startsWith('/') && targetInside === undefined) return undefined;
-      if (targetInside !== undefined) current = '';
-      names = [...(targetInside ?? target).split('/'), ...names];
-    }
-    return current || '/';
-  }
-
-  #isUnseen = (path) => path !== '/' && !this.#seen.hasLookedFor(path);
+  #mayChange = (path) => path !== '/' && this.#seen.mayChange(path);
 
   #locate(operation, [path, other]) {
     if (FOLLOWING.has(operation) || NOT_FOLLOWING.has(operation)) return [this.#resolve(path, FOLLOWING.has(operation))];
     if (operation === 'rename') {
       const [from, to] = [this.#resolve(path), this.#resolve(other)];
-      const isUnseen = from && to && this.#isUnseen(from) && this.#isUnseen(to) && !this.#seen.hasLookedInto(from);
-      return [isUnseen ? from : undefined, to];
+      const mayRename = from && to && this.#mayChange(from) && this.#mayChange(to) && !this.#seen.hasLookedInto(from);
+      return [mayRename ? from : undefined, to];
     }
     if (operation === 'symlink') {
       const link = this.#resolve(other);
-      return [link && this.#isUnseen(link) ? link : undefined, path];
+      return [link && this.#mayChange(link) ? link : undefined, path];
     }
     if (!CHANGING_TARGET.has(operation) && !CHANGING_ENTRY.has(operation)) return [];
     const target = this.#resolve(path, CHANGING_TARGET.has(operation));
-    return [target && this.#isUnseen(target) ? target : undefined];
+    return [target && this.#mayChange(target) ? target : undefined];
   }
 
   find(operation, args) {

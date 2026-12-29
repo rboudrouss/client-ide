@@ -1,0 +1,460 @@
+--- a/js/core/wasi-exec.ts
++++ b/js/core/wasi-exec.ts
+@@ -62,7 +62,7 @@
+ import type { Shm } from "./shm.ts";
+ import type { Vsock, VsockConnection, VsockListener } from "./vsock.ts";
+ import {
+-	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, CH_SIGNAL, CH_SPAWNED, channelRoom, CH_AT_SIGNAL, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, EV_SIGNAL, H_CPU, H_REPLY, hostClockNs, LANE_BYTES, LANE_REPLY, laneControl,
++	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, CH_SIGNAL, CH_SPAWNED, channelRoom, CH_AT_SIGNAL, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, EV_SIGNAL, FILES, FILES_NOT_HERE, H_CPU, H_REPLY, hostClockNs, LANE_BYTES, LANE_REPLY, laneControl,
+ 	LINUX_FUNCTIONS, LINUX_MODULE, OP_DATA, OP_END, OP_EXIT, OP_LANE, OP_LINUX, OP_MODULE, OP_REPLY, OP_START, OP_THREAD, type ProgramClock, WASI_MEMORY, WASI_MODULES, WASI_PROTOCOL_VERSION, WASI_THREAD_SPAWN, WASI_TOKEN_BYTES,
+ 	type WasiFromProgram, type WasiLane, type WasiProgramEndpoint, type WasiToProgram,
+ } from "./wasi-program.ts";
+@@ -74,6 +74,23 @@
+ /** The host port kwwasi connects to (guest/src/kwwasi.c KWWASI_PORT). */
+ export const WASI_EXEC_PORT = 1021;
+ 
++export interface WasiFiles {
++	/** The directories whose files it answers for. */
++	roots(): string[];
++	/** The files of a program that starts. */
++	open(program: { cwd: string; umask: number; uid: number }): WasiProgramFiles;
++}
++/** One program's open files among the embedder's. */
++export interface WasiProgramFiles {
++	/**
++	 * Answer a request (wasi-program.ts, FILES): its op and payload, valid
++	 * until the reply's room is asked for. The reply's body goes to the bytes
++	 * `reply` gives, once, of the size told. false: kwwasi's to answer.
++	 */
++	answer(op: number, payload: Uint8Array, reply: (size: number) => Uint8Array): boolean;
++	close(): void;
++}
++
+ export interface WasiExecOptions {
+ 	/** The vsock port to listen on (default WASI_EXEC_PORT, 1021). */
+ 	port?: number;
+@@ -112,6 +129,12 @@
+ 	 */
+ 	compile?: (bytes: Uint8Array) => Promise<WebAssembly.Module> | undefined;
+ 	/**
++	 * Files that the embedder holds itself (a directory it mounts): it
++	 * answers the requests of the programs on them, in the guest's place.
++	 * Needs the shared path.
++	 */
++	files?: WasiFiles;
++	/**
+ 	 * The machine's shm: requests go through its memory while kwwasi listens
+ 	 * there (kwwasi.c, struct lane), once laneSetup ran in the guest.
+ 	 */
+@@ -266,7 +289,7 @@
+ 		imports.set(mod, new URL(url).href);
+ 	}
+ 	const lanes = shared && opts.shm ? new LanePool(opts.shm) : undefined;
+-	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, imports, lanes, programs: new Map() };
++	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, imports, lanes, files: shared ? opts.files : undefined, programs: new Map() };
+ 	const listener: VsockListener = vsock.listen(port, (conn) => {
+ 		void accept(conn, ctx).catch((e) => log(`[wasi] ${errorText(e)}`));
+ 	});
+@@ -348,6 +371,7 @@
+ const nsToMs = (ns: bigint) => Number(ns) / 1e6;
+ 
+ interface RunContext {
++	files: WasiFiles | undefined;
+ 	log: (msg: string) => void;
+ 	maxModule: number;
+ 	stats: WasiExecStats;
+@@ -661,7 +685,7 @@
+ 	};
+ 	let args: Uint8Array[], env: Uint8Array[], identity: Uint8Array, size: number, unsettled: boolean, clock: ProgramClock;
+ 	const preopens: Array<[number, Uint8Array]> = [];
+-	/** pid, ppid, uid, euid, gid, egid and the cwd. */
++	/** pid, ppid, uid, euid, gid, egid (then the umask) and the cwd. */
+ 	let ids: number[], cwd: Uint8Array;
+ 	try {
+ 		const version = u32();
+@@ -674,7 +698,7 @@
+ 		at += IDENTITY + 8;
+ 		clock = programClock(ctx, sv.getBigUint64(at, true), sv.getBigUint64(at + 8, true), host);
+ 		at += 16;
+-		ids = Array.from({ length: 6 }, u32);
++		ids = Array.from({ length: 7 }, u32);
+ 		args = Array.from({ length: argc }, str);
+ 		env = Array.from({ length: envc }, str);
+ 		for (let i = 0; i < npre; i++) {
+@@ -757,7 +781,10 @@
+ 		}
+ 	}
+ 	if (linux) link.send(new Enc().frame(OP_LINUX));
+-	prog = new Program(ctx, hex(token), name, compiled, { args, env, preopens, clock, imports, linux: linux ? { ids, cwd } : undefined }, memory);
++	const umask = ids.pop()!;
++	const files = ctx.files && { roots: ctx.files.roots(), cwd: utf8d.decode(cwd) };
++	const own = files?.roots.length ? ctx.files!.open({ cwd: files.cwd, umask, uid: ids[3]! }) : undefined;
++	prog = new Program(ctx, hex(token), name, compiled, { args, env, preopens, clock, imports, files: own && files, linux: linux ? { ids, cwd } : undefined }, memory, own);
+ 	prog.run(link);
+ }
+ 
+@@ -783,6 +810,7 @@
+ 	#ctl: Int32Array | undefined;
+ 	/** H_CPU's answer (a threaded program's channel): the CPU time of the program's other threads (ns). */
+ 	cpu: (() => Promise<bigint>) | undefined;
++	files: WasiProgramFiles | undefined;
+ 
+ 	constructor(conn: VsockConnection, reader: ByteReader, ctx: RunContext, name: string, broken: () => void) {
+ 		this.conn = conn;
+@@ -966,6 +994,31 @@
+ 	}
+ 
+ 	/**
++	 * Answer request `seq` on the embedder's files, and those that follow it at once: a program makes many in a row,
++	 * and each is over sooner than this thread would come back to it. The number of the last one.
++	 */
++	#answerFiles(channel: SharedArrayBuffer, ctl: Int32Array, op: Uint32Array, seq: number): number {
++		const start = performance.now();
++		for (;;) {
++			let n = 0;
++			const answered = this.files!.answer(op[0]! - FILES, new Uint8Array(channel, CH_DATA + 8, Atomics.load(ctl, CH_LEN) - 8), (size) => {
++				n = size;
++				channelRoom(channel, size);
++				return new Uint8Array(channel, CH_DATA, size);
++			});
++			if (!answered) new DataView(channel, CH_DATA, n = 4).setInt32(0, FILES_NOT_HERE, true);
++			Atomics.store(ctl, CH_LEN, n);
++			Atomics.store(ctl, CH_REP, seq);
++			if (Atomics.load(this.#wait!, CH_WAITING)) Atomics.notify(ctl, CH_REP);
++			if (performance.now() - start > FILES_TURN_MS) return seq;
++			let next = seq;
++			for (let i = 0; i < FILES_SPINS && (next = Atomics.load(ctl, CH_REQ)) === seq; i++) pause?.();
++			if (next === seq || op[0]! < FILES || op[0]! >= LANE_REPLY) return seq;
++			seq = next;
++		}
++	}
++
++	/**
+ 	 * The shared path: a channel (CH_*) whose requests this serves until
+ 	 * stop(), waiting (never blocking) for the worker to bump CH_REQ, then
+ 	 * answering in place and setting CH_REP.
+@@ -986,7 +1039,10 @@
+ 				seen = seq;
+ 				const len = Atomics.load(ctl, CH_LEN);
+ 				let n: number;
+-				if (op[0]! >= LANE_REPLY) {
++				if (op[0]! >= FILES && op[0]! < LANE_REPLY) {
++					seen = this.#answerFiles(channel, ctl, op, seq);
++					continue;
++				} else if (op[0]! >= LANE_REPLY) {
+ 					this.#ctx.stats.requests++;
+ 					this.send(new Uint8Array(channel, CH_DATA, len).slice());
+ 					n = 0;
+@@ -1024,8 +1080,12 @@
+ 	}
+ }
+ 
++/** How long this thread answers requests on files in a row (ms), and how many times it looks for the next one. */
++const FILES_TURN_MS = 4, FILES_SPINS = 400;
++const pause: (() => void) | undefined = (Atomics as { pause?: () => void }).pause;
++
+ /** What every thread's "start" brings of its program's START. */
+-type ProgramStart = Pick<Extract<WasiToProgram, { t: "start" }>, "args" | "env" | "preopens" | "clock" | "imports" | "linux">;
++type ProgramStart = Pick<Extract<WasiToProgram, { t: "start" }>, "args" | "env" | "preopens" | "clock" | "imports" | "files" | "linux">;
+ 
+ /** One of a program's threads: its connection and its worker (tid 0: the program's own, `_start`). */
+ interface Part {
+@@ -1088,6 +1148,7 @@
+ 	#cpu: SharedArrayBuffer | undefined;
+ 	#cpuDone: BigInt64Array | undefined;
+ 	#cpuLive: Int32Array | undefined;
++	#files: WasiProgramFiles | undefined;
+ 	#main: Part | undefined;
+ 	#parts = new Set<Part>();
+ 	#hadThreads = false;
+@@ -1106,13 +1167,14 @@
+ 	/** The thread that waits for a signal (CH_AT_SIGNAL), and what starts it. */
+ 	#atSignal: { link: Link; start: () => void } | undefined;
+ 
+-	constructor(ctx: RunContext, token: string, name: string, compiled: Compiled, start: ProgramStart, memory?: WebAssembly.Memory) {
++	constructor(ctx: RunContext, token: string, name: string, compiled: Compiled, start: ProgramStart, memory?: WebAssembly.Memory, files?: WasiProgramFiles) {
+ 		this.#ctx = ctx;
+ 		this.#token = token;
+ 		this.name = name;
+ 		this.#compiled = compiled;
+ 		this.#start = start;
+ 		this.#memory = memory;
++		this.#files = files;
+ 		if (memory) {
+ 			this.#cpu = new SharedArrayBuffer(CPU_BYTES);
+ 			this.#cpuDone = new BigInt64Array(this.#cpu, 0, 1);
+@@ -1150,6 +1212,7 @@
+ 			ctx.stats.running++;
+ 		}
+ 		const channel = ctx.shared ? link.channel() : undefined;
++		link.files = this.#files;
+ 		if (this.#start.linux && !thread) {
+ 			link.onSignal = () => {
+ 				const waiting = this.#atSignal;
+@@ -1270,6 +1333,7 @@
+ 		const ctx = this.#ctx;
+ 		ctx.programs.delete(this.#token);
+ 		ctx.stats.running--;
++		this.#files?.close();
+ 		if (status) this.#main?.link.exit(status.code, status.msg);
+ 		for (const part of this.#parts) {
+ 			part.link.stop();
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -187,6 +187,24 @@
+ /** @internal In the op of a request to pass on without waiting for the reply, which kwwasi gives in the lane. */
+ export const LANE_REPLY = 2 ** 31;
+ 
++/**
++ * @internal In the op of a request for the embedder's files (WasiExecOptions.files), which the owner answers itself;
++ * its payload has two paths before it, those that its directories' descriptors stand for (a string each, the second
++ * a rename's). An answer of FILES_NOT_HERE leaves the request to kwwasi.
++ */
++export const FILES = 2 ** 30;
++export const FILES_NOT_HERE = -1;
++/** @internal Requests of its own: the descriptor to give up (u32) -> u32 open flags, u32 close-on-exec, u64 offset, path. */
++export const F_RELEASE = 512;
++/** @internal The program's new current directory (path), its umask (u32), a path that it watches. */
++export const F_CHDIR = 513, F_UMASK = 514, F_WATCH = 515;
++/** @internal The descriptors that the embedder's files get, and the path that stands for a current directory only the owner knows. */
++export const FILES_FIRST = 256, FILES_END = 500, FILES_CWD = ".";
++const AT_FDCWD = -100 >>> 0;
++/** The system calls on a path whose first argument is its directory, and that on a path alone. */
++const PATH_CALLS = new Set([34, 48, 53, 54, 56, 79]), SYS_statfs = 43;
++const SYS_inotify_add_watch = 27, SYS_chdir = 49, SYS_fchdir = 50, SYS_openat = 56, SYS_lseek = 62, SYS_ppoll = 73, SYS_umask = 166;
++
+ /** @internal A program's lane: a /dev/shm file in the kernel's shared memory, by runs of consecutive pages (kwwasi.c, struct lane). */
+ export interface WasiLane {
+ 	memory: SharedArrayBuffer;
+@@ -301,8 +319,12 @@
+  * adds tens of us to each (numbers in .agents/status.md).
+  */
+ const SPIN_MS = 0.2;
++/** How many times it looks for a reply before it looks at the clock, which is slow too. */
++const SPINS = 400;
+ const pause: (() => void) | undefined = (Atomics as { pause?: () => void }).pause;
+ 
++const utf8e = new TextEncoder(), utf8d = new TextDecoder();
++
+ type Maybe<T> = T | Promise<T>;
+ /** f(x), after x settles if it is a promise: one body for the shared (sync) and the message (JSPI) path. */
+ function then<T, U>(x: Maybe<T>, f: (v: T) => Maybe<U>): Maybe<U> {
+@@ -490,6 +512,10 @@
+ 	str(b: Uint8Array): this {
+ 		return this.u32(b.length).bytes(b);
+ 	}
++	/** What it has so far, without the header. */
++	payload(): Uint8Array {
++		return this.#buf.subarray(8, this.#len);
++	}
+ 	/** The frame so far, its header filled in; `more`: payload bytes that the caller puts after it. */
+ 	frame(op: number, more = 0): Uint8Array {
+ 		this.#dv.setUint32(0, op, true);
+@@ -532,6 +558,8 @@
+ 		clock: ProgramClock;
+ 		/** A threaded program's CPU words (CPU_DONE, CPU_LIVE). */
+ 		cpu?: SharedArrayBuffer;
++		/** The directories whose files the embedder answers for (WasiExecOptions.files), and the cwd. */
++		files?: { roots: string[]; cwd: string };
+ 		/** START's pid, ppid, uid, euid, gid, egid and cwd, for a program that imports LINUX_MODULE. */
+ 		linux?: { ids: number[]; cwd: Uint8Array };
+ 		/** The embedder's import modules that this one imports (WasiExecOptions.imports): the URL of each. */
+@@ -656,6 +684,7 @@
+ 	#linux: { ids: number[]; cwd: Uint8Array } | undefined;
+ 	/** This thread sees kwwasi's EV_SIGNAL in CH_SIGNAL (the shared path, the program's own thread); else #sigtake() asks. */
+ 	#sigHint = false;
++	#files: { roots: string[]; cwd: string } | undefined;
+ 	/** The next thread that this one spawns waits for a signal (CH_AT_SIGNAL). */
+ 	#atSignal = false;
+ 
+@@ -697,6 +726,8 @@
+ 	async run(start: Extract<WasiToProgram, { t: "start" }>): Promise<void> {
+ 		const { module, name, thread } = start;
+ 		this.#linux = start.linux;
++		// Another thread may change the directory: the owner knows it.
++		this.#files = this.#ch && start.files && (start.cpu ? { roots: start.files.roots, cwd: FILES_CWD } : start.files);
+ 		this.#sigHint = !!this.#ctl && !thread;
+ 		this.#clock = start.clock;
+ 		this.#realBase = originNs + start.clock.real;
+@@ -765,6 +796,138 @@
+ 	 * once, into the channel or the frame.
+ 	 */
+ 	#call(op: number, req: Enc, tail?: Uint8Array[]): Maybe<Reply> {
++		return (this.#files && this.#fromFiles(op, req.payload(), tail)) ?? this.#guest(op, req, tail);
++	}
++	/** One request to the owner on the embedder's files; undefined: not one of them, kwwasi's. */
++	#askFiles(op: number, payload: Uint8Array, tail?: Uint8Array[], bases: string[] = []): Reply | undefined {
++		const ch = this.#ch!, ctl = this.#ctl!;
++		const head = new Enc(payload.length + 128).str(utf8e.encode(bases[0] ?? "")).str(utf8e.encode(bases[1] ?? "")).bytes(payload);
++		const more = tail ? tail.reduce((n, t) => n + t.length, 0) : 0;
++		const frame = head.frame(op + FILES, more);
++		if (!channelRoom(ch, frame.length + more)) return undefined;
++		this.#post(ch, ctl, frame, more, tail);
++		this.#answered(ctl);
++		const body = new Uint8Array(ch, CH_DATA, Atomics.load(ctl, CH_LEN));
++		const err = new DataView(ch, CH_DATA, 4).getInt32(0, true);
++		return err === FILES_NOT_HERE ? undefined : { err: err ? wasiErrno(err) : 0, linux: err, data: body.subarray(4) };
++	}
++	/** The directory that `fd` stands for before `path`; undefined: `path` is not in the embedder's files. */
++	#base(fd: number, path: Uint8Array): string | undefined {
++		const text = utf8d.decode(path.slice(0, path.at(-1) ? undefined : -1));
++		if (!text) return undefined;
++		const { roots, cwd } = this.#files!;
++		let base = "";
++		if (!text.startsWith("/")) {
++			if (fd >= FILES_FIRST && fd < FILES_END) return "";
++			const dir = fd === AT_FDCWD ? cwd : this.#preopens.get(fd);
++			if (dir === undefined) return undefined;
++			base = typeof dir === "string" ? dir : utf8d.decode(dir);
++			if (base === FILES_CWD) return base;
++			if (!base.startsWith("/")) return undefined;
++			if (base === "/") base = "";
++		}
++		const full = base || text.startsWith("/") ? `${base}${base && "/"}${text}` : `/${text}`;
++		return roots.some((root) => full.startsWith(root) && (full.length === root.length || full[root.length] === "/")) ? base || "/" : undefined;
++	}
++	/** A request with one or two paths (`at`: each one's directory and bytes). */
++	#askAt(op: number, payload: Uint8Array, tail: Uint8Array[] | undefined, at: Array<[number, Uint8Array]>): Reply | undefined {
++		const bases: string[] = [];
++		for (const [fd, path] of at) {
++			const base = this.#base(fd, path);
++			if (base === undefined) break;
++			bases.push(base);
++		}
++		const reply = bases.length === at.length ? this.#askFiles(op, payload, tail, bases) : undefined;
++		if (!reply) for (const [fd] of at) this.#release(fd);
++		return reply;
++	}
++	#fromFiles(op: number, payload: Uint8Array, tail?: Uint8Array[]): Reply | undefined {
++		if (payload.length < 4) return undefined;
++		const dv = new DataView(payload.buffer, payload.byteOffset, payload.length), u32 = (at: number) => dv.getUint32(at, true);
++		const isFile = (fd: number) => fd >= FILES_FIRST && fd < FILES_END;
++		const str = (at: number) => payload.subarray(at + 4, at + 4 + u32(at));
++		switch (op) {
++			case R_READ: case R_PREAD: case R_WRITE: case R_PWRITE: case R_SEEK: case R_CLOSE: case R_FSTAT: case R_FDSTAT: case R_SETFL:
++			case R_READDIR: case R_FTRUNCATE: case R_FSYNC: case R_ALLOCATE:
++				return isFile(u32(0)) ? this.#onFile(op, u32(0), payload, tail) : undefined;
++			case R_OPENAT: case R_STATAT: case R_UNLINKAT: return this.#askAt(op, payload, tail, [[u32(0), payload.subarray(8)]]);
++			case R_MKDIRAT: case R_READLINKAT: return this.#askAt(op, payload, tail, [[u32(0), payload.subarray(4)]]);
++			case R_UTIMENS:
++				if (payload.length === 24) return isFile(u32(0)) ? this.#onFile(op, u32(0), payload) : undefined;
++				return this.#askAt(op, payload, tail, [[u32(0), payload.subarray(24)]]);
++			case R_SYMLINKAT: return this.#askAt(op, payload, tail, [[u32(0), str(8 + u32(4))]]);
++			case R_RENAMEAT: return this.#askAt(op, payload, tail, [[u32(0), str(8)], [u32(4), str(12 + u32(8))]]);
++			case R_POLL:
++				for (let i = 0; i < u32(4); i++) this.#release(u32(8 + i * 8));
++				return undefined;
++			case R_RENUMBER:
++				this.#release(u32(0));
++				if (isFile(u32(4)) && u32(0) !== u32(4)) this.#askFiles(R_CLOSE, new Enc().u32(u32(4)).payload());
++				return undefined;
++			case R_SYSCALL: return this.#callOnFiles(payload, tail);
++		}
++		return undefined;
++	}
++	/** A request on the open file `fd`, which becomes kwwasi's if the owner does not answer. */
++	#onFile(op: number, fd: number, payload: Uint8Array, tail?: Uint8Array[]): Reply | undefined {
++		const reply = this.#askFiles(op, payload, tail);
++		if (!reply) this.#release(fd);
++		return reply;
++	}
++	/** A system call: answered by the owner, or its descriptors are given to kwwasi first. */
++	#callOnFiles(payload: Uint8Array, tail: Uint8Array[] = []): Reply | undefined {
++		const dv = new DataView(payload.buffer, payload.byteOffset, payload.length);
++		const nr = dv.getUint32(0, true), n = dv.getUint32(4, true);
++		const imm = (i: number) => i < n && dv.getUint32(8 + i * 16, true) === 0 ? dv.getUint32(16 + i * 16, true) : 0;
++		if (PATH_CALLS.has(nr)) return tail[0] && this.#askAt(R_SYSCALL, payload, tail, [[imm(0), tail[0]]]);
++		if (nr === SYS_statfs) return tail[0] && this.#askAt(R_SYSCALL, payload, tail, [[AT_FDCWD, tail[0]]]);
++		if (nr === SYS_ppoll) {
++			const fds = tail[0]?.slice(), v = fds && new DataView(fds.buffer);
++			for (let at = 0; v && at + 8 <= v.byteLength; at += 8) this.#release(v.getUint32(at, true));
++			return undefined;
++		}
++		const fd = imm(0);
++		if (fd >= FILES_FIRST && fd < FILES_END) {
++			const reply = this.#onFile(R_SYSCALL, fd, payload, tail);
++			if (reply) return reply;
++		}
++		if (nr === SYS_dup3 && imm(1) >= FILES_FIRST && imm(1) < FILES_END) this.#askFiles(R_CLOSE, new Enc().u32(imm(1)).payload());
++		return undefined;
++	}
++	/** Make a descriptor of the embedder's files one of kwwasi's, open on the same file at the same place. */
++	#release(fd: number): void {
++		if (!this.#files || fd < FILES_FIRST || fd >= FILES_END) return;
++		const r = this.#askFiles(F_RELEASE, new Enc().u32(fd).payload());
++		if (!r || r.err) return;
++		const v = new DataView(r.data.slice().buffer);
++		const flags = v.getUint32(0, true), cloexec = v.getUint32(4, true), offset = v.getBigUint64(8, true), path = new Uint8Array(v.buffer, 16).slice();
++		const call = (nr: number, args: Array<number | bigint>, data?: Uint8Array): number => {
++			const req = new Enc(8 + args.length * 16).u32(nr).u32(args.length);
++			args.forEach((value, i) => data && i === 1 ? req.u32(1).u32(data.length).u64(0n) : req.u32(0).u32(0).u64(BigInt(value)));
++			const reply = this.#guest(R_SYSCALL, req, data && [data]) as Reply;
++			return reply.linux ? -reply.linux : this.#u32(reply);
++		};
++		const opened = call(SYS_openat, [-100, 0, flags, 0], path);
++		if (opened < 0) return;
++		if (offset) this.#guest(R_SEEK, new Enc().u32(opened).u32(0).u64(offset));
++		call(SYS_dup3, [opened, fd, cloexec]);
++		call(SYS_close, [opened]);
++	}
++	/** What a system call that kwwasi made changes for the embedder's files. */
++	#filesAfter(nr: number, args: number[], path?: Uint8Array): void {
++		const files = this.#files;
++		if (!files) return;
++		if (nr === SYS_umask) this.#askFiles(F_UMASK, new Enc().u32(args[0]!).payload());
++		else if (nr === SYS_inotify_add_watch) this.#askFiles(F_WATCH, path!.slice(), undefined, [files.cwd]);
++		else if (nr === SYS_chdir || nr === SYS_fchdir) {
++			const at = nr === SYS_fchdir && this.#guest(R_READLINKAT, new Enc().u32(AT_FDCWD).bytes(utf8e.encode(`/proc/self/fd/${args[0]}`))) as Reply;
++			const to = utf8d.decode(at ? at.data.slice() : path!.slice(0, -1));
++			this.#askFiles(F_CHDIR, utf8e.encode(to), undefined, [files.cwd]);
++			if (files.cwd !== FILES_CWD) this.#files = { roots: files.roots, cwd: to.startsWith("/") ? to : `${files.cwd}/${to}` };
++		}
++	}
++	/** One request to kwwasi. */
++	#guest(op: number, req: Enc, tail?: Uint8Array[]): Maybe<Reply> {
+ 		const toReply = (body: Uint8Array): Reply => {
+ 			const err = new DataView(body.buffer, body.byteOffset, body.byteLength).getInt32(0, true);
+ 			return { err: err ? wasiErrno(err) : 0, linux: err, data: body.subarray(4) };
+@@ -818,6 +981,7 @@
+ 	}
+ 	#answered(ctl: Int32Array): void {
+ 		const seq = this.#seq;
++		for (let i = 0; i < SPINS && Atomics.load(ctl, CH_REP) !== seq; i++) pause?.();
+ 		if (Atomics.load(ctl, CH_REP) !== seq) {
+ 			const t = performance.now();
+ 			while (Atomics.load(ctl, CH_REP) !== seq && performance.now() - t < SPIN_MS) pause?.();
+@@ -1234,10 +1398,12 @@
+ 				mem.set(r.data.subarray(at + 4, at + 4 + Math.min(got, len)), ptr);
+ 				at += 4 + got;
+ 			}
++			const result = v.getBigInt64(0, true);
+ 			if (nr === SYS_close) this.#preopens.delete(imm[0]!);
+ 			else if (nr === SYS_dup3) this.#preopens.delete(imm[1]!);
+ 			else if (SIGNALLING.has(nr) && this.#sigHint) Atomics.store(this.#ctl!, CH_SIGNAL, 1);
+-			return v.getBigInt64(0, true);
++			else this.#filesAfter(nr, imm, data[0]);
++			return result;
+ 		});
+ 	}
+ 
+@@ -1357,6 +1523,8 @@
+ 		for (let i = 0; i < nact && !bad; i++) {
+ 			const a = (j: number) => dv.getUint32(at + i * 20 + j * 4, true);
+ 			room -= 24;
++			this.#release(a(1));
++			this.#release(a(2));
+ 			req.u32(a(0)).u32(a(1)).u32(a(2)).u32(a(3)).str(a(4) || a(0) === ACTION_OPEN ? str(a(4)) : none);
+ 		}
+ 		if (ids && !bad) {
+--- a/guest/src/kwwasi.c
++++ b/guest/src/kwwasi.c
+@@ -2994,6 +2994,9 @@
+ 	bu32(&start, geteuid());
+ 	bu32(&start, getgid());
+ 	bu32(&start, getegid());
++	mode_t mask = umask(0);
++	umask(mask);
++	bu32(&start, mask);
+ 	bstr(&start, strchr(argv[2], '/') ? argv[2] : argv[1]);
+ 	for (int i = 3; i < argc; i++)
+ 		bstr(&start, argv[i]);

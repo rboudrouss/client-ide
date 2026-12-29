@@ -151,7 +151,15 @@ Files, in milliseconds, 1000 of 4 KB in Chromium 156 (2026-12-28), from a Node p
 | Read | 83 | 316 |
 | `stat` | 81 | 284 |
 
-A project is in the memory of the worker that runs the machine, so that Node reads and writes it there without asking the guest, as long as the guest has not looked into the same directories.
+A project is in the memory of the worker that runs the machine, so that Node and the native programs read and write it there without asking the guest. The kernel trusts what it knows of a file for a second: a change to a path that it consulted less than 1.5 s ago, or that a program watches, goes through it.
+
+In seconds, on a project of 3900 files of 2 KB in 300 directories, in Chromium 156 (2026-12-29):
+
+| | Emulated | Native, through the guest | Native |
+| --- | --- | --- | --- |
+| `cp -r` | 7 to 9 | 19.5 | 1.2 |
+| `tar -c` | | 6.5 | 0.6 |
+| `tar -x` | | 12.6 | 2.9 |
 
 ## OCaml
 

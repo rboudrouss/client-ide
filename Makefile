@@ -978,6 +978,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/run.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/apk.mjs $(OUT)
+	node tests/project-files.mjs $(OUT)
 	node tests/busybox.mjs $(OUT)
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/clangd.mjs $(OUT)

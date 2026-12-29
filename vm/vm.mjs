@@ -11,7 +11,7 @@ export const PROGRAM_IMPORTS = { 'client-ide': new URL('../web/src/machine/dynam
 const PATH = `${TOOLS}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 const ENVIRONMENT = { PATH, DUNE_JOBS: String(availableParallelism()), GOFLAGS: `-p=${availableParallelism()}` };
 
-export async function startVm({ out, apkCache = join(out, '../apk-cache'), mounts = {}, packages = [], certificate, ...options }) {
+export async function startVm({ out, files, apkCache = join(out, '../apk-cache'), mounts = {}, packages = [], certificate, ...options }) {
   mkdirSync(apkCache, { recursive: true });
   const { laneSetup, serveWasiPrograms } = await import(pathToFileURL(join(out, 'unkernel/node/wasi.mjs')));
   const vm = await createKernel({
@@ -23,7 +23,7 @@ export async function startVm({ out, apkCache = join(out, '../apk-cache'), mount
     shm: true,
     ...options,
   });
-  const wasi = serveWasiPrograms(vm.vsock, { log: console.error, shm: vm.shm, imports: PROGRAM_IMPORTS });
+  const wasi = serveWasiPrograms(vm.vsock, { log: console.error, shm: vm.shm, imports: PROGRAM_IMPORTS, files });
   await vm.mount('/mnt/apk-cache', nodeFs(apkCache));
   await vm.mount(TOOLS, nodeFs(out), { readOnly: true });
   for (const [path, dir] of Object.entries(mounts)) await vm.mount(path, nodeFs(dir), { readOnly: true });

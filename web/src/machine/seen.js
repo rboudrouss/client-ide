@@ -1,66 +1,79 @@
 import { basename, dirname, join } from '@jspm/core/nodelibs/path';
 
-const CHILD_LOOKUPS = ['open', 'create', 'mkdir', 'symlink', 'readlink', 'remove', 'setattr'];
-const MISSING_NAME_CACHED = 2000;
-const EMPTYING = '.client-ide-empty';
+const LOOKING = ['open', 'create', 'mkdir', 'symlink', 'readlink', 'remove', 'setattr', 'getattr', 'readdir'];
+const REMEMBERED = 1500;
+const WATCHERS_KEPT = 1000;
 const EMPTIED = { code: 'ENODATA', errno: 61 };
+
+export const EMPTYING = '.client-ide-empty';
 
 export class SeenByMachine {
   #fs;
+  #findWatched;
+  #onEmptied;
+  #recent = new Map();
   #directories = new Set();
-  #missing = new Map();
+  #watched = new Set();
+  #lookedForWatchers = 0;
 
-  constructor(fs) {
+  constructor(fs, { findWatched = async () => [], onEmptied = () => {} } = {}) {
     this.#fs = fs;
-    for (const method of CHILD_LOOKUPS) {
+    this.#findWatched = findWatched;
+    this.#onEmptied = onEmptied;
+    for (const method of LOOKING) {
       this[method] = (path, ...args) => {
-        this.#remember(dirname(path));
+        this.#remember(path);
         return fs[method](path, ...args);
       };
     }
     this.statfs = () => fs.statfs();
     const { mkdir } = this;
-    this.mkdir = (path, ...args) => (basename(path) === EMPTYING ? this.#empty(dirname(path)) : mkdir(path, ...args));
-  }
-
-  #empty(directory) {
-    for (const name of this.#fs.list(directory)) this.#fs.rm(join(directory, name), { recursive: true });
-    throw Object.assign(new Error('The directory is empty now'), EMPTIED);
-  }
-
-  #remember(directory) {
-    const { ino } = this.#fs.stat(directory) ?? {};
-    if (ino) this.#directories.add(ino);
-  }
-
-  #rememberMissing(path) {
-    const now = Date.now();
-    for (const [other, time] of this.#missing) {
-      if (now - time < MISSING_NAME_CACHED) break;
-      this.#missing.delete(other);
-    }
-    this.#missing.delete(path);
-    this.#missing.set(path, now);
-  }
-
-  getattr(path) {
-    if (this.#fs.exists(path)) this.#remember(dirname(path));
-    else this.#rememberMissing(path);
-    return this.#fs.getattr(path);
-  }
-
-  readdir(path) {
-    this.#remember(path);
-    return this.#fs.readdir(path);
+    this.mkdir = (path, ...args) => (basename(path) === EMPTYING ? this.empty(dirname(path)) : mkdir(path, ...args));
   }
 
   rename(from, to) {
-    this.#remember(dirname(from));
-    this.#remember(dirname(to));
+    this.#remember(from);
+    this.#remember(to);
     return this.#fs.rename(from, to);
+  }
+
+  empty(directory) {
+    for (const name of this.#fs.list(directory)) this.#fs.rm(join(directory, name), { recursive: true });
+    this.#onEmptied(directory);
+    throw Object.assign(new Error('The directory is empty now'), EMPTIED);
+  }
+
+  #remember(path) {
+    const now = Date.now();
+    for (const [other, time] of this.#recent) {
+      if (now - time < REMEMBERED) break;
+      this.#recent.delete(other);
+    }
+    this.#recent.delete(path);
+    this.#recent.set(path, now);
+    const { ino, type } = this.#fs.stat(path) ?? {};
+    if (type === 'dir') this.#directories.add(ino);
+  }
+
+  watch(path) {
+    const { ino } = this.#fs.stat(path) ?? {};
+    if (ino) this.#watched.add(ino);
+  }
+
+  async #lookForWatchers() {
+    const now = Date.now();
+    if (now - this.#lookedForWatchers < WATCHERS_KEPT) return;
+    this.#lookedForWatchers = now;
+    this.#watched = new Set(await this.#findWatched());
+  }
+
+  #isWatched(path) {
+    this.#lookForWatchers().catch(console.warn);
+    if (!this.#watched.size) return false;
+    return [path, dirname(path)].some((place) => this.#watched.has(this.#fs.stat(place)?.ino));
   }
 
   hasLookedInto = (directory) => this.#directories.has(this.#fs.stat(directory)?.ino);
 
-  hasLookedFor = (path) => this.hasLookedInto(dirname(path)) || Date.now() - (this.#missing.get(path) ?? 0) < MISSING_NAME_CACHED;
+  mayChange = (path) => !(Date.now() - (this.#recent.get(path) ?? 0) < REMEMBERED) && !this.#isWatched(path);
 }

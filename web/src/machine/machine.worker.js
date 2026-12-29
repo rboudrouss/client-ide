@@ -4,6 +4,7 @@ import { serveNodePrograms } from '../node/programs.js';
 import { bootMachine } from './boot.js';
 import { deleteProject as deleteStoredProject } from '../storage.js';
 import { prepareDownloaded } from './programs.js';
+import { ProgramFiles } from './program-files.js';
 import { MountedProject } from './project.js';
 import { IDLE_MACHINE, readerOf } from './reader.js';
 import { PageService } from './service.js';
@@ -28,7 +29,7 @@ serveNodePrograms(machine, files);
 
 function projectNamed(name) {
   if (!opening.has(name)) {
-    opening.set(name, MountedProject.open(name, machine));
+    opening.set(name, MountedProject.open(name, machine, machineFiles));
     opening.get(name).then(async (project) => {
       projects.add(project);
       await Promise.all([machine, project.mounted]);
@@ -52,7 +53,7 @@ async function deleteProject(name, page) {
 }
 
 addEventListener('message', ({ data: { start, port, name, lock, guest } }) => {
-  if (start) return boot(bootMachine({ ...start, announce, sound }));
+  if (start) return boot(bootMachine({ ...start, announce, sound, files: new ProgramFiles(projects) }));
   const project = projectNamed(name);
   const page = new PageService({ port, name, project, isFar: Boolean(guest), onTerminal: (user) => { player = user; }, ...rightsOf(guest, project) });
   pages.add(page);

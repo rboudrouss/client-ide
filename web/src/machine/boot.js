@@ -17,6 +17,7 @@ const MOST_CPUS = 4;
 const MOST_MODULES = 64;
 
 const prepare = (vm) => `
+  export PATH=/usr/sbin:/usr/bin:/sbin:/bin
   (${updatePackages})
   dd of=/usr/lib/kw/kwwasi.new bs=$4 count=1 iflag=fullblock status=none
   chmod 755 /usr/lib/kw/kwwasi.new
@@ -46,7 +47,7 @@ async function chooseBackend(isReset, announce) {
   }
 }
 
-export async function bootMachine({ isReset, announce, sound }) {
+export async function bootMachine({ isReset, announce, sound, files }) {
   if (isReset) await forgetSources();
   const machine = Promise.withResolvers();
   const nix = new Nix(machine.promise);
@@ -64,7 +65,7 @@ export async function bootMachine({ isReset, announce, sound }) {
     memoryMiB: 2048,
     cpus: Math.max(1, Math.min(MOST_CPUS, navigator.hardwareConcurrency >> 1)),
   });
-  serveWasiPrograms(vm.vsock, { log: console.error, compile, imports: PROGRAM_IMPORTS, shm: vm.shm, moduleCache: { count: MOST_MODULES } });
+  serveWasiPrograms(vm.vsock, { log: console.error, compile, files, imports: PROGRAM_IMPORTS, shm: vm.shm, moduleCache: { count: MOST_MODULES } });
   const program = await runner;
   const input = new Blob([program, network.certificate]);
   const { exitCode, stderr } = await vm.exec('sh', ['-c', prepare(vm), 'prepare', '/run/kw-lower/kw/distro', '/data/client-ide', '/data/distros/alpine/history', String(program.length)], { user: 'root', input: await input.bytes() });
