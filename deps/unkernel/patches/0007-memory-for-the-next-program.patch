@@ -1,0 +1,65 @@
+--- a/js/core/wasi-exec.ts
++++ b/js/core/wasi-exec.ts
+@@ -284,6 +284,9 @@
+ const MOST_LANES = 48;
+ /** The shell commands, for root, that make the lanes' files. */
+ export const laneSetup = `(umask 0; i=0; lanes=; while [ $i -lt ${MOST_LANES} ]; do lanes="$lanes /dev/shm/kwwasi-lane-$i"; i=$((i + 1)); done; truncate -s ${LANE_BYTES} $lanes)`;
++/** The largest memory kept for the next run of a program. */
++const SPARE_BYTES = 16 << 20;
++
+ /** How long a terminated worker may still run (ms). */
+ const LANE_REST_MS = 5000;
+ 
+@@ -389,6 +392,8 @@
+ interface Compiled {
+ 	module: WebAssembly.Module;
+ 	memory?: MemoryImport;
++	/** The memory of a program that has ended, zeroed for the next one: a new shared memory costs a garbage collection. */
++	spare?: WebAssembly.Memory;
+ }
+ interface MemoryImport {
+ 	initial: number;
+@@ -742,8 +747,9 @@
+ 		return link.exit(126, `kwwasi: ${name}: ${threads ? "a wasi-threads module" : "a module with a shared memory"} needs SharedArrayBuffer ` +
+ 			"(Node, or a cross-origin isolated page), and this host passes requests as messages");
+ 	}
+-	let memory: WebAssembly.Memory | undefined;
+-	if (mem?.shared) {
++	let memory = compiled.spare;
++	compiled.spare = undefined;
++	if (mem?.shared && !memory) {
+ 		try {
+ 			memory = new WebAssembly.Memory({ initial: mem.initial, maximum: mem.maximum, shared: true } as WebAssembly.MemoryDescriptor);
+ 		} catch (e) {
+@@ -1073,6 +1079,7 @@
+ 	#cpuLive: Int32Array | undefined;
+ 	#main: Part | undefined;
+ 	#parts = new Set<Part>();
++	#hadThreads = false;
+ 	/**
+ 	 * Threads by tid of which one of two things is there, which come in either
+ 	 * order: the spawner has the tid (`true`), or the thread's connection is
+@@ -1117,6 +1124,7 @@
+ 		const part: Part = { link, worker, tid: thread?.tid ?? 0, done: false, seen: 0n };
+ 		this.#parts.add(part);
+ 		if (thread) {
++			this.#hadThreads = true;
+ 			ctx.stats.threads++;
+ 		} else {
+ 			this.#main = part;
+@@ -1250,6 +1258,15 @@
+ 		}
+ 		this.#parts.clear();
+ 		this.#held.clear();
++		if (by && !this.#hadThreads) this.#keepMemory();
++	}
++
++	#keepMemory(): void {
++		const memory = this.#memory;
++		// grow(0): this thread may not know yet what the program's own has added.
++		if (!memory || memory.grow(0) * 65536 > SPARE_BYTES) return;
++		new BigUint64Array(memory.buffer).fill(0n);
++		this.#compiled.spare = memory;
+ 	}
+ }
+ 
