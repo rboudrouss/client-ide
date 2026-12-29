@@ -554,8 +554,10 @@ $(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/floa
 	  -W $(SRC)/python/Programs/python.c python
 	$(SRC)/wasi-sdk/bin/llvm-strip python -o $@
 	for name in python python3.14; do ln -sf python3 $(OUT)/bin/$$name; done
-	mkdir -p $(OUT)/guest
-	cut -d' ' -f1 $(CURDIR)/deps/python/extensions/modules.txt | sort -u > $(OUT)/guest/python-packages
+
+$(OUT)/guest/python-packages: deps/python/extensions/modules.txt
+	mkdir -p $(@D)
+	cut -d' ' -f1 $< | sort -u > $@
 
 APK := $(BUILD)/apk
 APK_SOURCES = $(filter-out %/crypto_openssl.c %/io_url_wget.c %/template.c %/apk-static.c,$(wildcard $(SRC)/apk/src/*.c)) \
@@ -738,10 +740,11 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/guest/python-packages | $(OUT)/programs.json
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
-$(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
+$(OUT)/image.erofs: $(BUILD)/image.tar $(OUT)/programs.json vm/restub.py vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
+	python3 vm/restub.py $< $(OUT)/stubs
 	$(NICE) node vm/pack.mjs $(OUT) $(UNKERNEL) $< $@
 
 VITE := env OUT=$(OUT) SRC=$(SRC) node_modules/.bin/vite
