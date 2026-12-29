@@ -11,18 +11,21 @@ import streams from '@jspm/core/nodelibs/stream';
 import stringDecoder from '@jspm/core/nodelibs/string_decoder';
 import url from '@jspm/core/nodelibs/url';
 import zlib from '@jspm/core/nodelibs/zlib';
+import { completeModules, moduleAdditions } from './additions.js';
 import { Buffer } from './buffer.js';
 import { createChildProcess } from './child-process.js';
 import { withoutTypes } from './esm.js';
 import { createFs } from './fs.js';
 import { createHttp } from './http.js';
 import { createNet } from './net.js';
-import { createConsole } from './console.js';
+import { Console } from './console.js';
 import { SIGNALS } from './process.js';
 import { readableFrom, writableTo } from './streams.js';
 import { ReadStream, WriteStream } from './terminal.js';
+import { createTesting } from './test/index.js';
 import { startThread } from './thread.js';
 import util, { styleText } from './util.js';
+import vm from './vm.js';
 import { createWasi } from './wasi.js';
 
 const HOME = '/home/user';
@@ -211,32 +214,6 @@ const readline = {
 };
 readline.promises = readline;
 
-const evaluate = (code, names = {}) => {
-  const context = new Proxy(names, { has: () => true, get: (target, name) => (name === Symbol.unscopables ? undefined : name in target ? target[name] : globalThis[name]) });
-  return new Function('context', 'code', 'with (context) { return eval(code); }')(context, code);
-};
-class Script {
-  #code;
-
-  constructor(code, options) {
-    this.#code = `${code}\n//# sourceURL=${options?.filename ?? options ?? 'evalmachine'}`;
-  }
-
-  runInThisContext = () => (0, eval)(this.#code);
-  runInContext = (context) => evaluate(this.#code, context);
-  runInNewContext = (context) => evaluate(this.#code, context);
-  createCachedData = () => Buffer.alloc(0);
-}
-const vm = {
-  Script,
-  createContext: (context = {}) => context,
-  isContext: () => true,
-  compileFunction: (code, names = []) => new Function(...names, code),
-  runInThisContext: (code, options) => new Script(code, options).runInThisContext(),
-  runInContext: evaluate,
-  runInNewContext: evaluate,
-};
-
 const channel = { hasSubscribers: false, publish() {}, subscribe() {}, unsubscribe: () => false, bindStore() {}, runStores: (_, callback, self, ...args) => callback.apply(self, args) };
 const diagnosticsChannel = {
   channel: () => channel,
@@ -321,11 +298,7 @@ function createPath(process) {
 }
 
 export function createModules(runtime, { thread, parent }) {
-  const { activity, bridge, process, timers } = runtime;
-  const unavailable = (name) => () => {
-    runtime.useLinux();
-    throw new Error(`${name} is not available in a browser`);
-  };
+  const { activity, bridge, process, timers, unavailable } = runtime;
   const fs = createFs(runtime);
   const ownPath = createPath(process);
   const ownUtil = Object.assign(Object.create(util), util, {
@@ -341,7 +314,7 @@ export function createModules(runtime, { thread, parent }) {
     buffer: Object.assign(Object.create(buffer), buffer, { Blob, File, atob: globalThis.atob.bind(globalThis), btoa: globalThis.btoa.bind(globalThis), constants: { MAX_LENGTH: 2 ** 32, MAX_STRING_LENGTH: 2 ** 29 - 24 } }),
     child_process: createChildProcess(runtime),
     cluster: { isMaster: true, isPrimary: true, isWorker: false },
-    console: Object.assign(runtime.program ? createConsole(process.stdout, process.stderr) : Object.create(console), { Console: function Console(stdout, stderr) { return createConsole(stdout.stdout ?? stdout, stdout.stderr ?? stderr); } }),
+    console: Object.assign(runtime.program ? new Console(process.stdout, process.stderr) : Object.create(console), { Console }),
     constants,
     crypto: Object.assign(Object.create(cryptoModule), cryptoModule, Object.fromEntries(missingCrypto.map((name) => [name, unavailable(`crypto.${name}`)]))),
     dgram: { createSocket: unavailable('dgram') },
@@ -374,7 +347,7 @@ export function createModules(runtime, { thread, parent }) {
     url: Object.assign(Object.create(url), url, { URL, URLSearchParams, domainToASCII: (domain) => new URL(`http://${domain}`).hostname, domainToUnicode: (domain) => domain, urlToHttpOptions: ({ protocol, hostname, port, pathname, search, href }) => ({ protocol, hostname, port, path: `${pathname}${search}`, pathname, search, href }) }),
     util: ownUtil,
     v8: { getHeapStatistics: () => ({ total_heap_size: 2 ** 27, used_heap_size: 2 ** 26, heap_size_limit: 2 ** 31 }), setFlagsFromString() {}, serialize: unavailable('v8.serialize'), deserialize: unavailable('v8.deserialize'), cachedDataVersionTag: () => 0 },
-    vm,
+    vm: { ...vm },
     wasi: createWasi(fs, process),
     worker_threads: createWorkerThreads(runtime, thread, parent),
     zlib,
@@ -384,14 +357,19 @@ export function createModules(runtime, { thread, parent }) {
     'stream/web': { ReadableStream, WritableStream, TransformStream, ReadableStreamDefaultReader, WritableStreamDefaultWriter, ByteLengthQueuingStrategy, CountQueuingStrategy, TextEncoderStream, TextDecoderStream, CompressionStream, DecompressionStream },
     'timers/promises': timers.promises, 'util/types': util.types,
   });
-  return modules;
+  completeModules(modules, runtime);
+  const testing = runtime.testing = createTesting(runtime);
+  return Object.defineProperties(modules, {
+    'node:test': { enumerable: true, get: () => testing.module },
+    'node:test/reporters': { enumerable: true, value: testing.reporters },
+  });
 }
 
-export const createModuleModule = ({ loader, modules }) => Object.assign(loader.Module, {
-  builtinModules: Object.keys(modules),
-  createRequire: (from) => loader.requireFrom(String(from).startsWith('file:') ? decodeURIComponent(new URL(from).pathname) : String(from)),
-  isBuiltin: (name) => Object.hasOwn(modules, name.replace(/^node:/, '')),
-  Module: loader.Module,
+export const createModuleModule = (runtime) => Object.assign(runtime.loader.Module, moduleAdditions(runtime.modules, runtime), {
+  builtinModules: Object.keys(runtime.modules),
+  createRequire: (from) => runtime.loader.requireFrom(String(from).startsWith('file:') ? decodeURIComponent(new URL(from).pathname) : String(from)),
+  isBuiltin: (name) => Object.hasOwn(runtime.modules, name) || Object.hasOwn(runtime.modules, name.replace(/^node:/, '')),
+  Module: runtime.loader.Module,
   stripTypeScriptTypes: withoutTypes,
   enableCompileCache() {},
   findSourceMap: () => undefined,

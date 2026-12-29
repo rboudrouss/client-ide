@@ -9,8 +9,11 @@ const PROMISIFIED = Symbol.for('nodejs.util.promisify.custom');
 const SIGNALS = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 4: 'SIGILL', 6: 'SIGABRT', 7: 'SIGBUS', 8: 'SIGFPE', 9: 'SIGKILL', 11: 'SIGSEGV', 13: 'SIGPIPE', 14: 'SIGALRM', 15: 'SIGTERM' };
 const signalName = (signal = 'SIGTERM') => SIGNALS[signal] ?? signal;
 const environment = (env) => Object.fromEntries(Object.entries(env).filter(([, value]) => value !== undefined).map(([name, value]) => [name, String(value)]));
-export const asJson = (message) => JSON.parse(JSON.stringify(message));
+const asJson = (message) => JSON.parse(JSON.stringify(message));
+export const serializerFor = (serialization) => (serialization === 'advanced' ? (message) => message : asJson);
 const asPath = (path) => (path instanceof URL || path?.protocol === 'file:' ? decodeURIComponent(path.pathname) : path);
+
+const spawnError = (error, call, file, args) => Object.assign(error, { message: `${call} ${file} ${error.code}`, syscall: `${call} ${file}`, path: file, spawnargs: args });
 
 function normalize(file, args, options) {
   if (!Array.isArray(args)) return normalize(file, [], args ?? options);
@@ -73,6 +76,10 @@ export function createChildProcess(runtime) {
       this.#hasEnded = true;
       this.#release();
       this.emit('exit', code, signal);
+      this._closeWithOutputs(code, signal);
+    }
+
+    _closeWithOutputs(code, signal) {
       const open = [this.stdout, this.stderr].filter((stream) => stream && !stream.destroyed && !stream.readableEnded);
       let left = open.length;
       const closed = () => { if (--left <= 0) this.emit('close', code, signal); };
@@ -100,7 +107,11 @@ export function createChildProcess(runtime) {
         this.pid = bridge.callSync('spawn', [key, file, args, guestOptions(options)]);
       } catch (error) {
         this.unref();
-        process.nextTick(() => this.emit('error', Object.assign(error, { path: file, spawnargs: args, syscall: `spawn ${file}` })));
+        Object.values(outputs).forEach(({ writable }) => writable.close().catch(() => {}));
+        process.nextTick(() => {
+          this.emit('error', spawnError(error, 'spawn', file, args));
+          this._closeWithOutputs(error.errno ?? -1, null);
+        });
         return;
       }
       process.nextTick(() => this.emit('spawn'));
@@ -133,17 +144,19 @@ export function createChildProcess(runtime) {
 
   class NodeProcess extends ChildProcess {
     #thread;
+    #serialized;
 
     constructor(given, options) {
       super();
       const firstArgument = given.findIndex((arg) => !arg.startsWith('-'));
-      const { script, source, args, execArgv, required, imported } = parseOptions(given) ?? { script: given[firstArgument], args: given.slice(firstArgument + 1) };
+      const { script, source, args, execArgv, required, imported, conditions, tests } = parseOptions(given) ?? { script: given[firstArgument], args: given.slice(firstArgument + 1) };
       this.connected = true;
+      this.#serialized = serializerFor(options.serialization);
       this.pid = newPid();
       this.spawnfile = process.execPath;
       this.spawnargs = [process.execPath, ...given];
       this.#thread = startThread(runtime, {
-        script: source ?? script, evaluated: source !== undefined, args, execArgv, required, imported, env: environment(options.env ?? process.env), cwd: asPath(options.cwd) ?? process.cwd(), pid: this.pid, isProcess: true, program: program && { ...program, tty: descriptors(options.stdio ?? (options.silent ? 'pipe' : 'inherit')).map((fd) => program.tty[fd] ?? false) },
+        script: source ?? script, evaluated: source !== undefined, args, execArgv, required, imported, conditions, tests, env: environment(options.env ?? process.env), cwd: asPath(options.cwd) ?? process.cwd(), pid: this.pid, isProcess: true, serialization: options.serialization, program: program && { ...program, tty: descriptors(options.stdio ?? (options.silent ? 'pipe' : 'inherit')).map((fd) => program.tty[fd] ?? false) },
       }, {
         message: (message) => this.emit('message', message),
         error: (error) => console.error(error),
@@ -155,7 +168,7 @@ export function createChildProcess(runtime) {
 
     send(message, ...rest) {
       const callback = rest.at(-1);
-      this.#thread.postMessage(asJson(message));
+      this.#thread.postMessage(this.#serialized(message));
       if (typeof callback === 'function') process.nextTick(callback, null);
       return true;
     }
@@ -233,7 +246,7 @@ export function createChildProcess(runtime) {
       const [out, errors] = [stdout, stderr].map((bytes) => outputs([bytes], options.encoding ?? 'buffer'));
       return { pid: 0, status: exitCode, signal: signal ? signalName(signal) : null, stdout: out, stderr: errors, output: [null, out, errors] };
     } catch (error) {
-      return { pid: 0, status: null, signal: null, stdout: null, stderr: null, output: null, error: Object.assign(error, { syscall: `spawnSync ${file}`, path: file, spawnargs: args }) };
+      return { pid: 0, status: null, signal: null, stdout: null, stderr: null, output: null, error: spawnError(error, 'spawnSync', file, args) };
     }
   };
 

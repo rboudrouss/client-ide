@@ -181,7 +181,7 @@ class Program extends NodeHost {
     const env = Object.fromEntries(fields.texts().map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
     const tty = [0, 1, 2].map((fd) => Boolean(terminals & (1 << fd)));
     const options = env.VSCODE_INSPECTOR_OPTIONS ? undefined : parseOptions(args, env.NODE_OPTIONS);
-    const readsScript = options && options.source === undefined && (options.script === undefined || options.script === '-');
+    const readsScript = options && !options.tests.isRunner && options.source === undefined && (options.script === undefined || options.script === '-');
     if (!options || (readsScript && tty[0] && !options.isVersion)) return this.#send(USE_LINUX);
     if (options.isVersion) {
       this.#send(OUTPUT, new TextEncoder().encode(`v${VERSION}\n`));
@@ -198,7 +198,7 @@ class Program extends NodeHost {
     this.#worker.postMessage({
       script: readsScript ? undefined : options.source ?? options.script,
       evaluated: options.source !== undefined || readsScript, readsScript, isPrinted: options.isPrinted, isModule: options.type === 'module',
-      args: options.args, execArgv: options.execArgv, required: options.required, imported: options.imported,
+      args: options.args, execArgv: options.execArgv, required: options.required, imported: options.imported, conditions: options.conditions, tests: options.tests,
       env, cwd, pid, program: { tty, rows, columns, ppid, execPath: EXEC_PATH }, host, port: port2,
     }, [host, port2]);
     return undefined;

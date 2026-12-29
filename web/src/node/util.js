@@ -3,7 +3,7 @@ import assert from '@jspm/core/nodelibs/assert';
 import { format, formatWithOptions, inspect, stripVTControlCharacters } from 'node-inspect-extracted';
 
 const CUSTOM = Symbol.for('nodejs.util.promisify.custom');
-const TYPED_ARRAYS = ['Uint8Array', 'Uint8ClampedArray', 'Uint16Array', 'Uint32Array', 'Int8Array', 'Int16Array', 'Int32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'];
+const TYPED_ARRAYS = ['Uint8Array', 'Uint8ClampedArray', 'Uint16Array', 'Uint32Array', 'Int8Array', 'Int16Array', 'Int32Array', 'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'];
 
 function promisify(original) {
   if (typeof original !== 'function') throw new TypeError('The "original" argument must be of type function');
@@ -25,6 +25,9 @@ const types = {
   isArrayBufferView: ArrayBuffer.isView,
   isNativeError: (value) => value instanceof Error,
   isTypedArray: (value) => ArrayBuffer.isView(value) && !(value instanceof DataView),
+  isModuleNamespaceObject: isInstance('Module'),
+  isCryptoKey: isInstance('CryptoKey'),
+  isKeyObject: () => false,
   isProxy: () => false,
   isExternal: () => false,
 };
@@ -33,6 +36,38 @@ export const styleText = (styles, text) => [styles].flat().reduceRight((styled, 
   const [start, end] = inspect.colors[style] ?? [0, 0];
   return `\u001b[${start}m${styled}\u001b[${end}m`;
 }, text);
+
+export const withoutOwnFrames = (stack = '') => stack.split('\n').filter((line) => !line.includes(globalThis.location.origin)).join('\n');
+
+const ofProgram = (frame) => !String(frame).includes(globalThis.location.origin);
+const asInNode = (frame) => {
+  const filename = frame.getScriptNameOrSourceURL();
+  const isEvaluated = frame.isEval() && !frame.getFileName();
+  const answers = {
+    getFileName: () => filename,
+    getFunctionName: () => (frame.getFunctionName() === 'eval' ? null : frame.getFunctionName()),
+    isEval: () => frame.isEval() && !isEvaluated,
+    getEvalOrigin: () => (isEvaluated ? undefined : frame.getEvalOrigin()),
+    toString: () => String(frame).replace(/^((?:async )?(?:new )?(?:Object\.)?)eval \(/, '$1<anonymous> ('),
+  };
+  return new Proxy(frame, { get: (target, name) => answers[name] ?? (typeof target[name] === 'function' ? target[name].bind(target) : target[name]) });
+};
+
+function stackOf(error, frames) {
+  return [Error.prototype.toString.call(error), ...frames.map((frame) => `    at ${frame}`)].join('\n');
+}
+
+export function hideOwnFrames() {
+  const originals = new WeakMap();
+  const hiding = (prepare) => {
+    if (typeof prepare !== 'function' || originals.has(prepare)) return prepare;
+    const prepared = (error, frames) => prepare.call(Error, error, frames.filter(ofProgram).map(asInNode));
+    originals.set(prepared, prepare);
+    return prepared;
+  };
+  let current = hiding(stackOf);
+  Object.defineProperty(Error, 'prepareStackTrace', { configurable: true, get: () => current, set: (prepare) => { current = hiding(prepare ?? stackOf); } });
+}
 
 const isDeepStrictEqual = (first, second) => {
   try {

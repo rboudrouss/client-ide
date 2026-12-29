@@ -1,8 +1,9 @@
 import { resolve } from '@jspm/core/nodelibs/path';
 import { createRuntime } from './runtime.js';
 import { readableFrom } from './streams.js';
+import { withoutOwnFrames } from './util.js';
 
-const NOT_IN_NODE = ['indexedDB', 'caches', 'Worker'];
+const NOT_IN_NODE = ['indexedDB', 'caches', 'Worker', 'requestAnimationFrame', 'cancelAnimationFrame', 'scheduler', 'importScripts', 'WorkerGlobalScope', 'DedicatedWorkerGlobalScope'];
 for (let owner = self; owner; owner = Object.getPrototypeOf(owner)) NOT_IN_NODE.forEach((name) => delete owner[name]);
 
 const UNSETTLED = 13;
@@ -10,13 +11,13 @@ const GRACE = 1000;
 const failure = ({ name, message, stack } = {}) => ({ name, message, stack });
 const describe = (error) => {
   if (!(error instanceof Error)) return `Uncaught ${error}`;
-  const stack = (error.stack ?? '').split('\n').filter((line) => !line.includes(import.meta.url)).join('\n');
+  const stack = withoutOwnFrames(error.stack);
   return stack.includes(error.message) ? stack : `${error}\n${stack}`;
 };
 
 self.onmessage = async ({ data: settings }) => {
   self.onmessage = null;
-  const { script, args, execArgv, env, cwd, pid, isProcess, evaluated, readsScript, isPrinted, isModule, required = [], imported = [], workerData, threadId, program, host, port, stdin } = settings;
+  const { script, args, execArgv, env, cwd, pid, isProcess, serialization, evaluated, readsScript, isPrinted, isModule, required = [], imported = [], conditions, tests, workerData, threadId, program, host, port, stdin } = settings;
   const isMain = !stdin;
   const post = isMain ? (message) => host.postMessage({ message }) : (message, transfer) => port.postMessage(message, transfer);
   const parent = {
@@ -31,10 +32,11 @@ self.onmessage = async ({ data: settings }) => {
     },
   };
   const runtime = createRuntime({
-    port: host, env, cwd, pid, argv: [...evaluated ? [] : [resolve(cwd, script)], ...args], execArgv, stdin: stdin && readableFrom(stdin), parent, hasChannel: isProcess, thread: isProcess || isMain ? undefined : { workerData, threadId }, program,
+    port: host, env, cwd, pid, argv: [...evaluated || tests?.isRunner ? [] : [resolve(cwd, script)], ...args], execArgv, tests: { ...tests, required, imported }, conditions, stdin: stdin && readableFrom(stdin), parent, hasChannel: isProcess, serialization, thread: isProcess || isMain ? undefined : { workerData, threadId }, program,
   });
   const { activity, bridge, process, modules, loader } = runtime;
   const fail = (error) => {
+    if (runtime.testing.receive(error)) return;
     if (process.emit('uncaughtException', error, 'uncaughtException')) return;
     if (!program) console.error(error);
     if (!isMain) post({ error: failure(error) });
@@ -63,6 +65,7 @@ self.onmessage = async ({ data: settings }) => {
   const run = async () => {
     for (const name of required) loader.requireFrom(`${cwd}/noop.js`)(name);
     for (const name of imported) await loader.import(name, cwd);
+    if (tests?.isRunner) return runtime.testing.runAll(args);
     if (!evaluated) return loader.runMain(resolve(cwd, script));
     const source = readsScript ? new TextDecoder().decode(bridge.callSync('readInput')) : script;
     if (!isMain || isModule) return loader.evaluate(source, { directory: cwd, isModule });
@@ -70,7 +73,10 @@ self.onmessage = async ({ data: settings }) => {
     if (isPrinted) modules.console.log(result);
   };
   let isFinished = false;
-  run().then(() => { isFinished = true; }, (error) => {
+  run().then(() => {
+    isFinished = true;
+    runtime.testing.hasLoaded();
+  }, (error) => {
     isFinished = true;
     fail(error);
   });

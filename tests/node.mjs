@@ -152,4 +152,65 @@ await test('the terminal asks and answers', async () => {
   await page.keyboard.type('bob\n');
   await prints('until [ -s ~/project/answer ]; do sleep 0.1; done; cat ~/project/answer', 'bob,true,true');
 });
+await test('errors point at the file, and only at it', async () => {
+  await prints(`node ${await script('lines.js', `
+    function fail() { throw new Error('here'); }
+    try { fail(); } catch ({ stack }) { console.log(stack.split('\\n').slice(1).map((line) => line.trim()).join('|')); }
+    const { prepareStackTrace } = Error;
+    Error.prepareStackTrace = (_, frames) => frames.map((frame) => frame.getFileName());
+    console.log(new Error().stack.join());
+    Error.prepareStackTrace = prepareStackTrace;
+  `)}`, 'at fail (/tmp/node/lines.js:2:29)|at Object.<anonymous> (/tmp/node/lines.js:3:11)\n/tmp/node/lines.js');
+});
+await test('code runs in a context', () => prints(`node -e "
+  const { createContext, isContext, runInContext, runInNewContext, Script } = require('vm');
+  const context = createContext({ a: 1 });
+  console.log(runInContext('var b = a + 1; this.c = 3; b', context), context.b, context.c, isContext(context), runInContext('globalThis.a', context), runInNewContext('typeof process + d', { d: 4 }));
+  console.log(new Script('({ next(x) { return x + a } })').runInContext(context).next(4));
+"`, '2 2 3 true 1 undefined4\n5'));
+await test('a program which is not there', () => prints(`node -e "
+  const child = require('child_process').spawn('nowhere', ['x']);
+  for (const name of ['error', 'close', 'exit']) child.on(name, (value) => console.log(name, value.message ?? value));
+  require('child_process').execFile('nowhere', ({ code }) => { console.log(code); process.on('exit', () => { process.exitCode = 0; }); process.exitCode = 5; });
+"`, 'error spawn nowhere ENOENT\nENOENT\nclose -2'));
+await test('the outputs stay open, consoles can be extended', () => prints(`node -e "
+  const { PassThrough } = require('stream');
+  class Kept extends console.Console { text = ''; constructor(output) { super(output); output.on('data', (data) => { this.text += data; }); } log(...args) { super.log('>', ...args); } }
+  const kept = new Kept(new PassThrough());
+  kept.group('a'); kept.warn({ b: 1 });
+  const piped = new PassThrough(); piped.pipe(process.stdout); piped.end('piped,');
+  setTimeout(() => console.log(JSON.stringify(kept.text), kept instanceof console.Console), 10);
+"`, 'piped,"a\\n  { b: 1 }\\n" true'));
+await test('arguments, patterns and values as Node has them', async () => {
+  await run('mkdir -p globbed/deep; touch globbed/a.js globbed/deep/b.js globbed/c.ts');
+  await prints(`node -e "
+    const { values, positionals } = require('util').parseArgs({ args: ['-v', '--name=x', 'file'], options: { verbose: { type: 'boolean', short: 'v' }, name: { type: 'string' } }, allowPositionals: true });
+    const { deserialize, serialize } = require('v8');
+    console.log(JSON.stringify(values), positionals.join(), require('fs').globSync('globbed/**/*.js').sort().join(), deserialize(serialize(new Map([[1, { a: 2n }]]))).get(1).a);
+  "`, '{"verbose":true,"name":"x"} file globbed/a.js,globbed/deep/b.js 2n');
+});
+await test('node:test and its runner', async () => {
+  await script('sums.test.mjs', `
+    import assert from 'node:assert/strict';
+    import { beforeEach, describe, it, mock, test } from 'node:test';
+    describe('sums', () => {
+      let count = 0;
+      beforeEach(() => { count++; });
+      it('one', () => assert.equal(count, 1));
+      it('is wrong', () => assert.equal(count, 1));
+      it.skip('later', () => {});
+    });
+    test('mocked', (t) => {
+      const called = mock.fn((a) => a + 1);
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      setTimeout(called, 1000, 2);
+      t.mock.timers.tick(1000);
+      assert.equal(called.mock.calls[0].result, 3);
+    });
+  `);
+  const { stdout, exitCode } = await run('node --test --test-reporter=tap sums.test.mjs');
+  deepStrictEqual([stdout.match(/^ *(not )?ok .*/gm).map((line) => line.trim()), exitCode], [['ok 1 - one', 'not ok 2 - is wrong', 'ok 3 - later # SKIP', 'not ok 1 - sums', 'ok 2 - mocked'], 1]);
+  const { stdout: chosen } = await run('node --test --test-reporter=dot --test-name-pattern=mocked sums.test.mjs; echo $?');
+  deepStrictEqual(chosen.split('\n').at(-1), '0');
+});
 await finish();

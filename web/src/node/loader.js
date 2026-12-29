@@ -1,12 +1,15 @@
 import { dirname, extname, join, resolve } from '@jspm/core/nodelibs/path';
 import { asNamespace, COMMONJS_EXPORTS, moduleToCommonJs, NOT_COMMONJS, withDynamicImports, withoutTypes } from './esm.js';
 
-const REQUIRED = new Set(['node', 'require', 'module-sync', 'default']);
-const IMPORTED = new Set(['node', 'import', 'module-sync', 'default']);
+const [REQUIRED, IMPORTED] = ['require', 'import'];
+const CONDITIONS = ['node', 'module-sync', 'default'];
 const EXTENSIONS = ['.js', '.json', '.node', '.cjs', '.mjs'];
 const TYPESCRIPT = /^\.[cm]?ts$/;
 const COMMONJS_PARAMETERS = ['exports', 'require', 'module', '__filename', '__dirname', '$$import'];
 const MODULE_PARAMETERS = ['exports', 'require', '$$import', '$$require', '$$importMeta', '$$done'];
+const evaluateGlobally = globalThis.eval;
+const AsyncFunction = (async () => {}).constructor;
+const ON_LINUX = new Set(['node:sqlite', 'node:sea', 'node:inspector/promises']);
 const fromUrl = (url) => decodeURIComponent(new URL(url).pathname);
 const toUrl = (path) => `file://${encodeURI(path).replace(/[?#]/g, encodeURIComponent)}`;
 
@@ -53,6 +56,7 @@ export class Loader {
   #external;
   #useLinux;
   #loadNative;
+  #conditions;
   #packages = new Map();
   #listings;
   #required = new Map();
@@ -69,8 +73,9 @@ export class Loader {
 
   Module = createModuleClass(this);
 
-  constructor({ listings, fs, modules, globals, external = () => undefined, useLinux = () => {}, loadNative = () => undefined }) {
+  constructor({ listings, fs, modules, globals, conditions, external = () => undefined, useLinux = () => {}, loadNative = () => undefined }) {
     this.#fs = fs;
+    this.#conditions = Object.fromEntries([REQUIRED, IMPORTED].map((way) => [way, new Set([way, ...CONDITIONS, ...conditions])]));
     this.#listings = listings;
     this.#modules = modules;
     this.#globals = { ...globals, Function: this.Function };
@@ -138,17 +143,17 @@ export class Loader {
     return [...this.#parents(directory)].map((parent) => join(parent, 'node_modules'));
   }
 
-  resolve(request, from, conditions = REQUIRED) {
+  resolve(request, from, way = REQUIRED) {
     const directory = dirname(from);
-    const known = conditions === REQUIRED ? this.#required : this.#imported;
+    const known = way === REQUIRED ? this.#required : this.#imported;
     const key = `${directory}\0${request}`;
     if (known.has(key)) return known.get(key);
-    const found = this.#find(request, directory, conditions);
+    const found = this.#find(request, directory, this.#conditions[way]);
     if (found) {
       known.set(key, this.#listings.realpath(found));
       return known.get(key);
     }
-    throw Object.assign(new Error(`Cannot find module '${request}'${from.endsWith('/') ? '' : `\nRequire stack:\n- ${from}`}`), { code: conditions === REQUIRED ? 'MODULE_NOT_FOUND' : 'ERR_MODULE_NOT_FOUND', requireStack: [from] });
+    throw Object.assign(new Error(`Cannot find module '${request}'${from.endsWith('/') ? '' : `\nRequire stack:\n- ${from}`}`), { code: way === REQUIRED ? 'MODULE_NOT_FOUND' : 'ERR_MODULE_NOT_FOUND', requireStack: [from] });
   }
 
   #find(request, directory, conditions) {
@@ -170,6 +175,8 @@ export class Loader {
   }
 
   builtin(request) {
+    if (Object.hasOwn(this.#modules, request)) return this.#modules[request];
+    if (ON_LINUX.has(request)) this.#useLinux();
     const name = request.replace(/^node:/, '');
     if (Object.hasOwn(this.#modules, name)) return this.#modules[name];
     if (request.startsWith('node:')) throw Object.assign(new Error(`No such built-in module: ${request}`), { code: 'ERR_UNKNOWN_BUILTIN_MODULE' });
@@ -217,7 +224,7 @@ export class Loader {
   }
 
   findFrom(request, directories) {
-    const found = directories.map((directory) => this.#find(request, directory, REQUIRED)).find(Boolean);
+    const found = directories.map((directory) => this.#find(request, directory, this.#conditions[REQUIRED])).find(Boolean);
     return found && this.#listings.realpath(found);
   }
 
@@ -315,7 +322,7 @@ export class Loader {
   }
 
   #build(parameters, code, filename, isAsync) {
-    return new Function(...Object.keys(this.#globals), `return ${isAsync ? 'async ' : ''}function (${parameters.join(', ')}) { ${code}\n};\n//# sourceURL=${filename}`)(...Object.values(this.#globals));
+    return evaluateGlobally(`(function (${Object.keys(this.#globals).join(', ')}) { return ${isAsync ? 'async ' : ''}function (${parameters.join(', ')}) { ${code}\n}; })\n//# sourceURL=${filename}`)(...Object.values(this.#globals));
   }
 
   #run(module, original, isModule = this.#isModule(module.filename)) {
@@ -357,12 +364,21 @@ export class Loader {
     return proceed();
   }
 
-  Function = new Proxy(Function, {
-    apply: (_, __, parameters) => this.#newFunction(parameters),
-    construct: (_, parameters) => this.#newFunction(parameters),
-  });
+  Function = this.#evaluating(Function, '');
+  AsyncFunction = this.#evaluating(AsyncFunction, 'async ');
 
-  #newFunction(parameters) {
+  #evaluating(constructor, prefix) {
+    return new Proxy(constructor, {
+      apply: (_, __, parameters) => this.#newFunction(parameters, prefix),
+      construct: (_, parameters) => this.#newFunction(parameters, prefix),
+    });
+  }
+
+  replaceConstructors() {
+    Object.defineProperty(AsyncFunction.prototype, 'constructor', { value: this.AsyncFunction, configurable: true });
+  }
+
+  #newFunction(parameters, prefix) {
     const body = String(parameters.at(-1) ?? '');
     const scope = { ...this.#globals };
     const isImporting = /\bimport\s*\(/.test(body);
@@ -370,7 +386,7 @@ export class Loader {
       const [, caller = '/'] = /[( ](\/[^\n]*?):\d+:\d+\)?$/m.exec(new Error().stack) ?? [];
       scope.$$import = this.#importLater(caller);
     }
-    return new Function(...Object.keys(scope), `return function anonymous(${parameters.slice(0, -1).join(', ')}\n) {\n${isImporting ? withDynamicImports(body) : body}\n}`)(...Object.values(scope));
+    return evaluateGlobally(`(function (${Object.keys(scope).join(', ')}) { return ${prefix}function anonymous(${parameters.slice(0, -1).join(', ')}\n) {\n${isImporting ? withDynamicImports(body) : body}\n}; })`)(...Object.values(scope));
   }
 
   import = (request, directory) => this.#importLater(join(directory, 'noop.js'))(request);

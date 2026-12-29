@@ -1,14 +1,15 @@
 import util from './util.js';
 
-const INDENT = '  ';
+const METHODS = Symbol('methods');
 
-export function createConsole(stdout, stderr = stdout) {
+function methodsOf({ stdout, stderr = stdout, colorMode = 'auto', inspectOptions, groupIndentation = 2 }) {
+  const indentation = ' '.repeat(groupIndentation);
   const counts = new Map();
   const started = new Map();
   let indent = '';
 
   const print = (stream) => (...args) => {
-    const text = util.formatWithOptions({ colors: stream.isTTY }, ...args);
+    const text = util.formatWithOptions({ colors: colorMode === 'auto' ? stream.isTTY : colorMode, ...inspectOptions }, ...args);
     stream.write(`${indent ? text.replace(/^/gm, indent) : text}\n`);
   };
   const [log, warn] = [print(stdout), print(stderr)];
@@ -48,13 +49,13 @@ export function createConsole(stdout, stderr = stdout) {
     countReset: (label = 'default') => counts.delete(label),
     group: (...args) => {
       if (args.length) log(...args);
-      indent += INDENT;
+      indent += indentation;
     },
     groupCollapsed: (...args) => {
       if (args.length) log(...args);
-      indent += INDENT;
+      indent += indentation;
     },
-    groupEnd: () => { indent = indent.slice(INDENT.length); },
+    groupEnd: () => { indent = indent.slice(indentation.length); },
     time: (label = 'default') => started.set(label, performance.now()),
     timeLog: (label = 'default', ...args) => log(elapsed(label), ...args),
     timeEnd: (label = 'default') => {
@@ -66,3 +67,11 @@ export function createConsole(stdout, stderr = stdout) {
     profileEnd() {},
   };
 }
+
+export function Console(...given) {
+  if (!new.target) return new Console(...given);
+  const options = typeof given[0]?.write === 'function' ? { stdout: given[0], stderr: given[1] } : given[0];
+  Object.defineProperty(this, METHODS, { value: methodsOf(options) });
+  for (const name of Object.keys(Console.prototype)) this[name] = this[name].bind(this);
+}
+for (const name of Object.keys(methodsOf({}))) Console.prototype[name] = { [name](...args) { return this[METHODS][name](...args); } }[name];

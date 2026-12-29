@@ -88,7 +88,7 @@ export function createProcess({ env, cwd, pid = newPid(), argv, execArgv = [], s
         process.emit('exit', code);
       }
       if (!parent) throw new ExitSignal('process.exit() was called');
-      parent.exit(code);
+      parent.exit(process.exitCode);
       for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
     },
     reallyExit: (code) => process.exit(code),
