@@ -775,6 +775,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/git.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/github.mjs
+	node tests/inert.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/node.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/projects.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/space.mjs
@@ -804,6 +805,8 @@ bench-download: all
 CONTAINER ?= localhost:5000/client-ide
 	OUT=$(OUT) SRC=$(SRC) node tests/loading.mjs
 COOLIFY_APP ?=
+	OUT=$(OUT) SRC=$(SRC) node tests/notebook.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/pages.mjs
 TAG = $(shell git rev-parse --short HEAD)
 
 container: image site

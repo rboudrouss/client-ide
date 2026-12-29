@@ -4,7 +4,7 @@ import { registerCommand } from '../commands.js';
 import { repeated } from '../network/persistent-fetch.js';
 import { PROJECT } from '../projects/current.js';
 import { readProjectFile } from '../projects/files.js';
-import { commandFor } from '../run/programs.js';
+import { commandFor, isRunnable } from '../run/programs.js';
 import { proposeInTerminal } from '../run/terminal.js';
 import { installPackages } from './packages.js';
 import { LANGUAGES } from './list.js';
@@ -21,7 +21,7 @@ async function createExample({ file, content, files }) {
     if (await vscode.workspace.fs.stat(uri).then(() => true, () => false)) continue;
     await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(text));
   }
-  await vscode.window.showTextDocument(vscode.Uri.file(`${PROJECT}/${file}`));
+  await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(`${PROJECT}/${file}`));
 }
 
 const INTERRUPTED = /Failed to fetch/;

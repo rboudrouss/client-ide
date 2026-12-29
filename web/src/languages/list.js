@@ -1,4 +1,5 @@
 import { EXAMPLE } from '../example.js';
+import { NOTEBOOK } from '../notebook/example.js';
 import flake from './flake.nix?raw';
 
 const ready = (name, id, file, content = EXAMPLE[file], others = []) =>
@@ -93,6 +94,10 @@ export const LANGUAGES = [
   {
     name: 'Nim', ids: ['nim'], packages: ['nim', 'gcc'], extensions: ['nimsaem.nimvscode'], file: 'hello.nim',
     content: 'echo "Hello from Nim"\n',
+  {
+    name: 'Jupyter', ids: ['jupyter'], packages: ['py3-numpy', 'py3-matplotlib'], extensions: [], file: 'hello.ipynb',
+    content: NOTEBOOK,
+  },
   },
   {
     name: 'Nix', ids: ['nix'], packages: [], extensions: [], file: 'flake.nix',

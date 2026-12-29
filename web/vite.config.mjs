@@ -91,7 +91,7 @@ export default defineConfig({
   plugins: [vscodeStyles, files, serviceWorkers, machineFilesOfSite, machinePlatform],
   resolve: { alias: { 'client-ide-guest': join(OUT, 'unkernel'), 'client-ide-wasi': join(OUT, 'unkernel/web/wasi.mjs'), 'nix-ide': join(SRC, 'nix-ide/extension'), 'ocaml-platform': join(SRC, 'ocaml-platform'), unpack: join(OUT, 'unpack'), 'unkernel-source': join(SRC, 'unkernel/js') }, dedupe: ['vscode'] },
   worker: { format: 'es', plugins: () => [machineFiles] },
-  build: { target: 'esnext', outDir: process.env.SITE_OUT ?? join(OUT, 'site'), emptyOutDir: true, rolldownOptions: { input: ['index.html', 'ports.html'].map((page) => join(import.meta.dirname, page)), output: { assetFileNames } } },
+  build: { target: 'esnext', assetsInlineLimit: (path) => (/\/resources\/.*\.js$/.test(path) ? false : undefined), outDir: process.env.SITE_OUT ?? join(OUT, 'site'), emptyOutDir: true, rolldownOptions: { input: ['index.html', 'ports.html'].map((page) => join(import.meta.dirname, page)), output: { assetFileNames } } },
   optimizeDeps: { exclude: ['unkernel'] },
   server: { headers: { ...ISOLATION, 'Service-Worker-Allowed': '/' }, fs: { allow: ['..', OUT, SRC] } },
   preview: { headers: { ...ISOLATION, 'Cross-Origin-Resource-Policy': 'cross-origin' } },
