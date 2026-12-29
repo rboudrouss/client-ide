@@ -759,6 +759,7 @@ preview: image site
 test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/command-check.mjs
 	node tests/persistent-fetch.mjs
+	node tests/run.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/apk.mjs $(OUT)
 	node tests/busybox.mjs $(OUT)
@@ -786,6 +787,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/machine.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/nix.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/run-button.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/screen.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/share.mjs
 	node tests/network.mjs $(OUT)

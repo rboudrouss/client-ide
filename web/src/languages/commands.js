@@ -3,9 +3,17 @@ import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
 import { repeated } from '../network/persistent-fetch.js';
 import { PROJECT } from '../projects/current.js';
+import { readProjectFile } from '../projects/files.js';
+import { commandFor } from '../run/programs.js';
+import { proposeInTerminal } from '../run/terminal.js';
 import { installPackages } from './packages.js';
 import { LANGUAGES } from './list.js';
 import { languageNamed, TOOLKITS } from './toolkits.js';
+
+async function exampleCommand({ file, content, tools }) {
+  const command = await commandFor(file, content, readProjectFile);
+  return tools ? `apk add ${tools.join(' ')} && ${command}` : command;
+}
 
 async function createExample({ file, content, files }) {
   for (const [path, text] of Object.entries({ ...files, [file]: content })) {
@@ -20,7 +28,8 @@ const INTERRUPTED = /Failed to fetch/;
 
 const installExtension = (id) => repeated(() => vscode.commands.executeCommand('workbench.extensions.installExtension', id), (error) => INTERRUPTED.test(error.message));
 
-async function addLanguage(guest, language) {
+async function installLanguage(guest, language) {
+  if (!language.packages.length && !language.extensions.length) return;
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Adding ${language.name}` }, async (progress) => {
     await installPackages(await guest, language.packages, progress);
     for (const extension of language.extensions) {
@@ -28,10 +37,12 @@ async function addLanguage(guest, language) {
       await installExtension(extension);
     }
   });
+}
+
+export async function addLanguage(guest, language) {
+  await installLanguage(guest, language);
   await createExample(language);
-  const terminal = vscode.window.activeTerminal ?? vscode.window.createTerminal();
-  terminal.show(true);
-  terminal.sendText(language.run, false);
+  proposeInTerminal(await exampleCommand(language));
 }
 
 const askFor = (guest, choices, title, placeHolder) => async () => {

@@ -8,6 +8,9 @@ const SHELL = '/bin/bash';
 const SHELLS = ['bash', SHELL];
 const withoutMissing = (env) => Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === 'string'));
 
+const processes = new Map();
+export const processOf = async (terminal) => processes.get(await terminal.processId);
+
 class GuestProcess extends SimpleTerminalProcess {
   #guest;
   #config;
@@ -35,6 +38,7 @@ class GuestProcess extends SimpleTerminalProcess {
       env: withoutMissing({ ...projectEnvironment(), TERM: 'xterm-256color', COLORTERM: 'truecolor', ...env }),
     });
     this.#process.resolve(process);
+    processes.set(this.id, process);
     this.#run(process);
     return undefined;
   }
@@ -42,6 +46,7 @@ class GuestProcess extends SimpleTerminalProcess {
   async #run({ output, ended }) {
     await output.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.#show(text) }));
     const { code } = await ended;
+    processes.delete(this.id);
     this.#exit.fire(code);
   }
 

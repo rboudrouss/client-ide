@@ -5,7 +5,7 @@ import { LIVE_SESSION } from '../live/address.js';
 import { readLink } from '../share/link.js';
 import { SHARED, storeOpened } from '../share/opened.js';
 import { listProjects } from '../storage.js';
-import { addressOf, isValidName, NAME, PROJECT } from './current.js';
+import { addressOf, IS_EMBEDDED, isValidName, NAME, PROJECT } from './current.js';
 import { parseRepository } from './links.js';
 
 const ORIGINS = 'client-ide.origins';
@@ -56,6 +56,11 @@ export async function followLink() {
 function leaveFor(address) {
   window.location.replace(address);
   return new Promise(() => {});
+}
+
+export function isForSomething() {
+  const parameters = new URLSearchParams(window.location.search);
+  return IS_EMBEDDED || isFromElsewhere() || ['language', 'clone'].some((name) => parameters.has(name));
 }
 
 export const isFromElsewhere = () => NAME in readOrigins() || NAME.startsWith(SHARED);

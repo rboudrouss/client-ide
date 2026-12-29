@@ -1,0 +1,45 @@
+.welcome {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 40px 48px 48px;
+  color: var(--vscode-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.welcome > div { max-width: 920px; margin: 0 auto; }
+.welcome h1 { margin: 0; font-size: 28px; font-weight: 400; }
+.welcome h2 { margin: 28px 0 8px; font-size: 16px; font-weight: 500; }
+.welcome p { margin: 4px 0 0; color: var(--vscode-descriptionForeground); }
+.welcome .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 40px; }
+.welcome button { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.welcome button:focus-visible, .welcome input:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.welcome .link { display: flex; gap: 8px; align-items: center; width: fit-content; max-width: 100%; padding: 3px 0; color: var(--vscode-textLink-foreground); }
+.welcome .link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+.welcome .heading { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; justify-content: space-between; }
+.welcome input {
+  box-sizing: border-box;
+  width: 200px;
+  padding: 4px 8px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 4px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font: inherit;
+}
+.welcome input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.welcome .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 8px; margin-top: 8px; }
+.welcome .card {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: 6px 10px;
+  border: 1px solid var(--vscode-widget-border, transparent);
+  border-radius: 6px;
+  background: var(--vscode-editorWidget-background);
+}
+.welcome .card:hover { background: var(--vscode-list-hoverBackground); }
+.welcome .card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcome .card::before { flex: none; }
+.welcome [hidden] { display: none; }
+.welcome .none { margin-top: 12px; }

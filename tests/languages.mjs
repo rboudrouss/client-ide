@@ -6,11 +6,17 @@ const addLanguage = async (name, example) => {
   await palette('Languages: Add a Language...');
   await page.keyboard.insertText(name);
   await page.keyboard.press('Enter');
-  await page.getByRole('button', { name: /^Trust Publisher/ }).click({ timeout: 60_000 });
   await page.getByRole('tab', { name: example }).waitFor({ timeout: 60_000 });
 };
 
 await test('the guest starts', guestReady);
+await test('the welcome page finds a language, ready to use', async () => {
+  const cards = page.locator('.welcome .cards').first().getByRole('button');
+  await page.getByRole('searchbox', { name: 'Search a language' }).fill('script');
+  if (await cards.count() !== 2) throw new Error(`${await cards.count()} languages`);
+  await page.keyboard.press('Enter');
+  await page.getByRole('tab', { name: 'hello.js' }).waitFor({ timeout: 20_000 });
+});
 await test('a language is added from the palette', async () => {
   await addLanguage('Lua', 'hello.lua');
 });

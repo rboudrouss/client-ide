@@ -1,0 +1,124 @@
+import { dirname, extname, join, relative } from '@jspm/core/nodelibs/path';
+
+const quoted = (text) => (/^[\w./+@-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
+const started = (path) => quoted(path.includes('/') ? path : `./${path}`);
+const from = (directory, command) => (directory === '.' ? command : `(cd ${quoted(directory)} && ${command})`);
+const defines = (makefile, target) => makefile?.split('\n').some((line) => line.startsWith(`${target}:`));
+
+const LIBRARIES = [
+  [/^\s*#\s*include\s*<raylib\.h>/m, '-lraylib -lm'],
+  [/^\s*#\s*include\s*<SDL3\//m, '-lSDL3'],
+  [/^\s*#\s*include\s*<SDL2\//m, '-lSDL2'],
+  [/^\s*#\s*include\s*<gtk\/gtk\.h>/m, '$(pkg-config --cflags --libs gtk4)'],
+  [/^\s*#\s*include\s*<Q\w+>/m, '-fPIC $(pkg-config --cflags --libs Qt6Widgets)'],
+  [/^\s*#\s*include\s*<(math\.h|cmath|complex\.h)>/m, '-lm'],
+  [/^\s*#\s*include\s*<(pthread\.h|thread)>/m, '-pthread'],
+];
+const librariesOf = (text) => LIBRARIES.filter(([included]) => included.test(text)).map(([, options]) => ` ${options}`).join('');
+
+const compiled = (compiler) => async ({ file, base, name, directory, text, read }) => {
+  if (defines(await read(directory, 'Makefile'), name)) return from(directory, `make ${quoted(name)} && ${started(name)}`);
+  return `${compiler} ${quoted(file)} -o ${quoted(base)}${librariesOf(text)} && ${started(base)}`;
+};
+const interpreted = (interpreter) => ({ file }) => `${interpreter} ${quoted(file)}`;
+const inProject = (marker, command, otherwise) => async (source) => {
+  const root = await source.above(marker);
+  return root === undefined ? otherwise(source) : from(root, command);
+};
+
+async function python(source) {
+  const root = await source.above('.venv/pyvenv.cfg');
+  return `${root === undefined ? 'python' : started(`${root}/.venv/bin/python`)} ${quoted(source.file)}`;
+}
+
+async function go({ file, directory, above }) {
+  return await above('go.mod') === undefined ? `go run ${quoted(file)}` : from(directory, 'go run .');
+}
+
+async function ocaml({ file, directory, name, above, read }) {
+  if (await read(directory, 'dune') === undefined) return `ocaml ${quoted(file)}`;
+  const root = await above('dune-project') ?? directory;
+  return from(root, `dune exec ${started(join(relative(root, directory), `${name}.exe`))}`);
+}
+
+const PROGRAMS = {
+  adb: ({ file, name }) => `gnatmake ${quoted(file)} && ${started(name)}`,
+  awk: interpreted('gawk -f'),
+  c: compiled('cc'),
+  cc: compiled('c++'),
+  clj: interpreted('clojure -M'),
+  cob: ({ file, base }) => `cobc -x ${quoted(file)} -o ${quoted(base)} && ${started(base)}`,
+  cpp: compiled('c++'),
+  cr: interpreted('crystal run'),
+  cs: ({ file, base }) => `mcs ${quoted(file)} -out:${quoted(`${base}.exe`)} && mono ${quoted(`${base}.exe`)}`,
+  d: interpreted('ldc2 -run'),
+  dot: ({ file, base }) => `dot -Tsvg ${quoted(file)} -o ${quoted(`${base}.svg`)}`,
+  erl: interpreted('escript'),
+  exs: interpreted('elixir'),
+  f90: ({ file, base }) => `gfortran ${quoted(file)} -o ${quoted(base)} && ${started(base)}`,
+  fish: interpreted('fish'),
+  gleam: inProject('gleam.toml', 'gleam run', interpreted('gleam run')),
+  go,
+  gp: ({ file }) => `gp -q ${quoted(file)} < /dev/null`,
+  ha: interpreted('LD=/usr/bin/ld hare run'),
+  hs: interpreted('runghc'),
+  idr: interpreted('idris2 --exec main'),
+  janet: interpreted('janet'),
+  java: interpreted('java'),
+  js: interpreted('node'),
+  lisp: interpreted('sbcl --script'),
+  lua: ({ file, directory, name, text }) => (name === 'main' && /\blove\./.test(text) ? `love ${quoted(directory)}` : `lua5.4 ${quoted(file)}`),
+  m: interpreted('octave-cli'),
+  mjs: interpreted('node'),
+  ml: ocaml,
+  nim: interpreted('nim r'),
+  nix: ({ directory }) => from(directory, 'nix run'),
+  php: interpreted('php85'),
+  pl: interpreted('perl'),
+  py: python,
+  r: interpreted('Rscript'),
+  raku: interpreted('raku'),
+  rb: interpreted('ruby'),
+  rkt: interpreted('racket'),
+  rs: inProject('Cargo.toml', 'cargo run', compiled('rustc')),
+  scm: interpreted('guile'),
+  sh: interpreted('sh'),
+  sml: interpreted('poly --script'),
+  sql: ({ file }) => `sqlite3 < ${quoted(file)}`,
+  sv: ({ file, base }) => `iverilog -g2012 -o ${quoted(`${base}.vvp`)} ${quoted(file)} && vvp ${quoted(`${base}.vvp`)}`,
+  tcl: interpreted('tclsh'),
+  ts: interpreted('node'),
+  typ: interpreted('typst compile'),
+  v: ({ file, text }) => (/^\s*(module|`timescale)\b/m.test(text) ? PROGRAMS.sv : interpreted('rocq compile'))({ file, base: file.slice(0, -'.v'.length) }),
+  vala: interpreted('vala'),
+  zig: interpreted('zig run'),
+};
+const SAME = { bash: 'sh', cbl: 'cob', cjs: 'js', cxx: 'cpp', ex: 'exs', f: 'f90', f95: 'f90', gv: 'dot', mts: 'ts', cts: 'ts', ss: 'scm' };
+
+const languageOf = (path) => {
+  const extension = extname(path).slice(1).toLowerCase();
+  return SAME[extension] ?? extension;
+};
+
+export const RUNNABLE = [...Object.keys(PROGRAMS), ...Object.keys(SAME)].filter((extension) => languageOf(`a.${extension}`) in PROGRAMS);
+
+export async function commandFor(file, text, readFile) {
+  const directory = dirname(file);
+  const base = file.slice(0, -extname(file).length);
+  const read = (parent, name) => readFile(parent === '.' ? name : `${parent}/${name}`).catch(() => undefined);
+  const above = async (marker) => {
+    for (let parent = directory; ; parent = dirname(parent)) {
+      if (await read(parent, marker) !== undefined) return parent;
+      if (parent === '.') return undefined;
+    }
+  };
+  return PROGRAMS[languageOf(file)]({ file, text, directory, base, name: base.slice(base.lastIndexOf('/') + 1), read, above });
+}
+
+export function programOf(command) {
+  const words = command.replace(/^\(cd \S+ && /, '').split(' ');
+  return words.find((word) => !word.includes('='));
+}
+
+export const isRunnable = (file) => languageOf(file) in PROGRAMS;
+export const areAlike = (one, other) => languageOf(one) === languageOf(other);

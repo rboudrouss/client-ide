@@ -18,9 +18,10 @@ import { startPorts } from './ports/ports.js';
 import { registerProjectCommands } from './projects/commands.js';
 import { addressOf, IS_EMBEDDED, NAME, PROJECT } from './projects/current.js';
 import { projectEnvironment } from './projects/environment.js';
-import { cloneIfAsked, followLink, isFromElsewhere, reportBrokenLink } from './projects/open.js';
+import { cloneIfAsked, followLink, isForSomething, isFromElsewhere, reportBrokenLink } from './projects/open.js';
 import { GuestFiles } from './files.js';
 import { addLanguageIfAsked, registerLanguageCommands } from './languages/commands.js';
+import { KNOWN_PUBLISHERS } from './languages/toolkits.js';
 import { startLanguageServers } from './language-servers.js';
 import { LIVE_SESSION } from './live/address.js';
 import { enterSession, showEnd } from './live/guest.js';
@@ -37,12 +38,14 @@ import { announceNewVersion, watchVersion } from './new-version.js';
 import { watchSpace } from './space.js';
 import { startSearch } from './search.js';
 import { startScreen } from './screen/screen.js';
+import { registerRunCommands } from './run/commands.js';
 import { arrangeEmbedded } from './share/arrange-embedded.js';
 import { finishOpening } from './share/opened.js';
 import { registerSharePanel, showLiveStatus } from './share/panel.js';
 import { startWorker } from './service-worker/start.js';
 import { secrets, temporarySecrets } from './secrets.js';
 import { services } from './services.js';
+import { registerWelcome, showWelcome } from './welcome/tab.js';
 import { GuestTerminals } from './terminal.js';
 
 await followLink();
@@ -101,7 +104,7 @@ await initialize(services(new GuestTerminals(guest)), document.querySelector('#w
   enableWorkspaceTrust: isFromElsewhere() && !IS_EMBEDDED && !session,
   secretStorageProvider: session ? temporarySecrets() : secrets,
   enabledExtensionProposedApi: [],
-  productConfiguration: { nameShort: 'client-ide', nameLong: 'client-ide', extensionsGallery: GALLERY, linkProtectionTrustedDomains: ['https://github.com', 'https://open-vsx.org', ORIGIN] },
+  productConfiguration: { nameShort: 'client-ide', nameLong: 'client-ide', extensionsGallery: GALLERY, trustedExtensionPublishers: KNOWN_PUBLISHERS, linkProtectionTrustedDomains: ['https://github.com', 'https://open-vsx.org', ORIGIN] },
   get messagePorts() { return new Map([[NODE_PORT, openNodePort()]]); },
   defaultLayout: { editors: readme ? [{ uri: vscode.Uri.file(`${PROJECT}/${readme}`), viewColumn: 1 }] : [], force: false },
 }, { userHome: vscode.Uri.file(HOME) });
@@ -121,6 +124,9 @@ watchVersion();
 reportBrokenLink();
 if (IS_EMBEDDED) arrangeEmbedded();
 registerLanguageCommands(guest);
+registerRunCommands(guest);
+registerWelcome(guest);
 if (!vscode.workspace.isTrusted) await (await getService(ILifecycleService)).when(LifecyclePhase.Eventually);
 if (machine.canWrite) vscode.commands.executeCommand('workbench.action.terminal.focus');
+if (machine.isNew && !session && !isForSomething()) await showWelcome(guest);
 await Promise.all([addLanguageIfAsked(guest, machine), cloneIfAsked(guest, machine), finishOpening(guest)]);
