@@ -1,7 +1,7 @@
 import { startVm } from '../vm/vm.mjs';
 
 const [out] = process.argv.slice(2);
-const { vm, run, check } = await startVm({ out, packages: ['musl-dev', 'linux-headers'] });
+const { vm, run, check } = await startVm({ out, packages: ['musl-dev', 'linux-headers', 'zip'] });
 await check(`
   mkdir /tmp/native && cd /tmp/native
   applets=$(/opt/wasm/bin/busybox-wasm --list)
@@ -14,6 +14,8 @@ await check(`
   tar -cf headers.tar /usr/include
   head -c 300000 /bin/busybox > binary
   gzip -c words > words.gz
+  (cd /usr/include && zip -qr /tmp/work/headers.zip arpa net stdio.h)
+  mkdir /tmp/emulated && ln -s /bin/busybox /tmp/emulated/unzip
 `);
 
 const COMMANDS = [
@@ -63,6 +65,7 @@ const COMMANDS = [
   'find /usr/include \\( -name a* -o -path "*asm*" \\) -prune -o -type d -print | sort',
   'du -h -d 1 /usr/include | sort -k 2',
   'tar -czf - -C /usr include | tar -xzf - -C /tmp/work && diff -r /usr/include include && rm -rf include',
+  'unzip -q headers.zip -d unzipped && find unzipped | sort && diff -r unzipped/net /usr/include/net && unzip -l headers.zip | tail -1; unzip -p headers.zip stdio.h | md5sum; unzip -q -o headers.zip stdio.h && rm -r unzipped stdio.h; unzip nothing',
   'tar -tvf headers.tar | sort | tail -5; tar -xOf headers.tar usr/include/stdio.h | md5sum',
   'tar -cf - words numbers | sha1sum; tar -xf nothing.tar',
   'md5sum words numbers | tee sums; md5sum -c sums; sha1sum binary; sha256sum binary; sha512sum binary; sha3sum binary',
@@ -75,7 +78,7 @@ const COMMANDS = [
 
 let failures = 0;
 for (const command of COMMANDS) {
-  const [emulated, native] = [await run(`cd /tmp/work; ${command}`), await run(`cd /tmp/work; export PATH=/tmp/native:$PATH; ${command}`)];
+  const [emulated, native] = [await run(`cd /tmp/work; export PATH=/tmp/emulated:$PATH; ${command}`), await run(`cd /tmp/work; export PATH=/tmp/native:$PATH; ${command}`)];
   const isSame = ['exitCode', 'stdout', 'stderr'].every((part) => emulated[part] === native[part]);
   if (!isSame) failures++;
   console.log(`${isSame ? 'ok  ' : 'FAIL'} ${command} (${emulated.ms.toFixed()} ms emulated, ${native.ms.toFixed()} ms native)`);

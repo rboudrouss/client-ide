@@ -1,0 +1,11 @@
+--- a/archival/unzip.c
++++ b/archival/unzip.c
+@@ -210,7 +210,7 @@
+ };
+ 
+ 
+-enum { zip_fd = 3 };
++enum { zip_fd = 30 };
+ 
+ 
+ /* This value means that we failed to find CDF */
