@@ -1,3 +1,4 @@
+import { getService, IViewsService } from '@codingame/monaco-vscode-api';
 import * as vscode from 'vscode';
 import { PROJECT } from '../projects/current.js';
 import { onDidStartProcess, onDidSubmitLine, processOf } from '../terminal.js';
@@ -26,6 +27,15 @@ async function interrupt(vm, terminal) {
     if (state.isIdle) return state;
   }
   return {};
+}
+
+const isPaletteOpen = () => Boolean(document.activeElement?.closest('.quick-input-widget'));
+
+export async function openFirstTerminal() {
+  const opened = new Promise((resolve) => { const listener = vscode.window.onDidOpenTerminal(() => { listener.dispose(); resolve(); }); });
+  await (await getService(IViewsService)).openView('terminal');
+  if (!vscode.window.activeTerminal) await opened;
+  if (!isPaletteOpen()) await vscode.commands.executeCommand('workbench.action.terminal.focus');
 }
 
 async function chooseTerminal(vm) {
