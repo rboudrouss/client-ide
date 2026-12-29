@@ -1,6 +1,7 @@
 import { archivePath, EXTENSIONS, EXTENSIONS_CACHE } from '../extensions/paths.js';
 import { ZipArchive } from '../zip.js';
 import './lifecycle.js';
+import { answerOffline } from './offline.js';
 
 const TYPES = {
   css: 'text/css', gif: 'image/gif', html: 'text/html', jpg: 'image/jpeg', js: 'text/javascript', json: 'application/json', md: 'text/markdown',
@@ -29,7 +30,9 @@ async function serveExtensionFile(pathname) {
 
 addEventListener('fetch', (event) => {
   const { origin, pathname } = new URL(event.request.url);
-  if (origin === location.origin && pathname.startsWith(`${EXTENSIONS}/`)) event.respondWith(serveExtensionFile(pathname));
+  if (origin !== location.origin) return;
+  if (pathname.startsWith(`${EXTENSIONS}/`)) event.respondWith(serveExtensionFile(pathname));
+  else answerOffline(event);
 });
 
 addEventListener('message', (event) => {

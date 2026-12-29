@@ -22,13 +22,21 @@ const vscodeStyles = {
 const files = {
   name: 'files',
   configureServer: ({ middlewares, httpServer }) => serveOut(middlewares, httpServer),
-  configurePreviewServer: ({ middlewares, httpServer }) => serveOut(middlewares, httpServer),
+  configurePreviewServer({ middlewares, httpServer, config }) {
+    serveOut(middlewares, httpServer);
+    middlewares.use('/assets', serveHashed(join(config.build.outDir, 'assets')));
+  },
+};
+
+const serveHashed = (directory) => (request, response) => {
+  response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  serveFile(directory, new URL(request.url, 'http://localhost').pathname, request, response, 'public, max-age=31536000, immutable');
 };
 
 const serveOut = (middlewares, server) => {
   serveLive(server);
   middlewares.use('/api/shares', createShares(join(OUT, 'shares')));
-  middlewares.use('/wasm', (request, response) => serveFile(join(OUT, 'wasm'), new URL(request.url, 'http://localhost').pathname, request, response, 'public, max-age=31536000, immutable'));
+  middlewares.use('/wasm', serveHashed(join(OUT, 'wasm')));
   middlewares.use('/files', (request, response) => serveFile(OUT, new URL(request.url, 'http://localhost').pathname, request, response));
   for (const directory of DELIVERED) middlewares.use(`/${directory}`, (request, response) => serveFile(join(OUT, directory), new URL(request.url, 'http://localhost').pathname, request, response));
   middlewares.use('/proxy', (request, response) => proxy(request, response).catch((error) => response.writeHead(502).end(error.message)));

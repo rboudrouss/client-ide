@@ -84,5 +84,10 @@ export async function openIde({ screenshots, ignored } = {}) {
     process.exit(failures ? 1 : 0);
   };
 
-  return { page, openPage, test, run, palette, installExtension, inGuest, until, untilFile, guestReady, finish };
+  const stopServer = () => {
+    server.httpServer.close();
+    server.httpServer.closeAllConnections();
+  };
+
+  return { page, stopServer, openPage, test, run, palette, installExtension, inGuest, until, untilFile, guestReady, finish };
 }

@@ -2,6 +2,7 @@ import { addressOf, parseAddress } from '../ports/address.js';
 import { prepareDocument } from './document.js';
 import { cookies, headersFor, keepCookies } from './headers.js';
 import './lifecycle.js';
+import { answerOffline } from './offline.js';
 
 const ANSWER_DELAY = 5000;
 const OWN_PAGE = '/ports.html';
@@ -77,7 +78,8 @@ const preparation = () => new Response(`(${prepareDocument})()`, { headers: head
 
 addEventListener('fetch', (event) => {
   const { origin, pathname } = new URL(event.request.url);
-  if (origin !== self.location.origin || pathname === OWN_PAGE) return;
+  if (origin !== self.location.origin) return;
+  if (pathname === OWN_PAGE) return void answerOffline(event);
   event.respondWith(pathname === PREPARATION ? preparation() : answerFromPort(event));
 });
 

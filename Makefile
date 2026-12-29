@@ -815,6 +815,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	OUT=$(OUT) SRC=$(SRC) node tests/machine.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/nix.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/notebook.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/offline.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/pages.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/run-button.mjs

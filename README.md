@@ -35,6 +35,7 @@ The compilers produce the same files as Alpine's, and the commands of busybox th
 - **Previews.** *Ports: Open Preview...* shows a server of the guest, in the IDE or in a tab. Its pages are on another origin, so they cannot read the IDE or its projects. Cookies, WebSockets, routers and hot reloads (Vite) work there.
 - **Network.** Programs of the guest reach HTTP and HTTPS addresses only. The page sends their requests: directly when the site allows it, else through a proxy that accepts the package registries and Git hosts of `web/proxied-hosts.json`. These requests, with the credentials of a `git push`, then pass through the server of the IDE.
 - **Tabs** share one machine, its files and its processes, even on different projects. When the tab that runs it is closed, the others start again.
+- **Offline.** Once opened, the IDE starts without a network, with the programs already used, and the browser can install it as an application.
 - **Storage.** The disk of the machine is in the browser's private file system (OPFS). *Machine: Free Space...* empties the caches of package managers, and *Machine: Reset Machine...* starts again from a clean system, with the same projects and extensions.
 
 Emulated programs that compute a lot are slow: the server of `redhat.java` takes minutes to start, and GHC needs 2.3 GB.

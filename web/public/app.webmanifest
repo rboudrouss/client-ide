@@ -1,0 +1,17 @@
+{
+  "name": "client-ide",
+  "short_name": "client-ide",
+  "description": "VS Code and a Linux in the page",
+  "start_url": "/",
+  "id": "/",
+  "display": "standalone",
+  "background_color": "#1f1f1f",
+  "theme_color": "#181818",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Notebook", "url": "/?language=Jupyter" }
+  ]
+}
