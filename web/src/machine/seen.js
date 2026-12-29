@@ -38,6 +38,12 @@ export class SeenByMachine {
     return this.#fs.rename(from, to);
   }
 
+  link(target, path) {
+    this.#remember(target);
+    this.#remember(path);
+    return this.#fs.link(target, path);
+  }
+
   empty(directory) {
     for (const name of this.#fs.list(directory)) this.#fs.rm(join(directory, name), { recursive: true });
     this.#onEmptied(directory);

@@ -1,4 +1,4 @@
-import { MemoryFs } from 'unkernel/web';
+import { MemoryFs } from 'unkernel-source/core/memfs.ts';
 import { JOURNAL, openProjectDatabase, settled, STORE } from './storage.js';
 
 const SAVE_DELAY = 300;
@@ -105,6 +105,7 @@ class StoredProject {
   #name;
   #database;
   #changed = new Map();
+  #linked = new Set();
   #separate;
   #sizes;
   #needed;
@@ -197,13 +198,16 @@ class StoredProject {
     const transaction = this.#database.transaction([STORE, JOURNAL], 'readwrite');
     const journal = new Journal(transaction.objectStore(JOURNAL));
     const [saved, sizes, separate] = [[...this.#changed], [...this.#sizes], new Set(this.#separate)];
+    const linked = this.#linked;
     save(transaction, journal, saved);
     this.#sizes.push(...journal.finish());
     this.#changed.clear();
+    this.#linked = new Set();
     return new Promise((resolve, reject) => {
       transaction.oncomplete = resolve;
       transaction.onabort = () => {
         for (const [path, isWhole] of saved) this.#changed.set(path, isWhole || this.#changed.get(path));
+        linked.forEach((inode) => this.#linked.add(inode));
         this.#sizes = sizes;
         this.#separate = separate;
         reject(transaction.error);
@@ -211,8 +215,22 @@ class StoredProject {
     });
   }
 
+  #findLinked(changed) {
+    const linked = [];
+    const search = (directory) => {
+      for (const { name, type, ino } of this.fs.readdir(directory || '/')) {
+        const path = `${directory}/${name}`;
+        if (type === 'dir') search(path);
+        else if (this.#linked.has(ino) && !changed.has(path) && !REBUILT.test(path)) linked.push([path, false]);
+      }
+    };
+    if (this.#linked.size) search('');
+    return linked;
+  }
+
   #saveChanges() {
-    return this.#write((transaction, journal, changed) => {
+    return this.#write((transaction, journal, paths) => {
+      const changed = [...paths, ...this.#findLinked(new Map(paths))];
       const store = transaction.objectStore(STORE);
       for (const [path, isWhole] of changed) {
         const type = this.fs.stat(path)?.type;
@@ -249,7 +267,10 @@ class StoredProject {
   };
 
   markChanged = (path, isWhole = false) => {
-    if (path === '/' || REBUILT.test(path)) return;
+    if (path === '/') return;
+    const { type, nlink, ino } = this.fs.stat(path) ?? {};
+    if (type === 'file' && nlink > 1) this.#linked.add(ino);
+    if (REBUILT.test(path)) return;
     this.#changed.set(path, isWhole || this.#changed.get(path));
     this.#timer ??= setTimeout(() => this.flush().catch(() => {}), Math.max(0, this.#lastSave + SAVE_DELAY - Date.now()));
   };

@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright';
 
 const [out] = process.argv.slice(2);
-const { outputFiles: [{ text }] } = await build({ entryPoints: [join(import.meta.dirname, 'project-store-worker.js')], bundle: true, write: false, format: 'esm', target: 'esnext', alias: { 'unkernel/web': join(out, 'unkernel/package/dist/web.mjs') }, logLevel: 'error' });
+const { outputFiles: [{ text }] } = await build({ entryPoints: [join(import.meta.dirname, 'project-store-worker.js')], bundle: true, write: false, format: 'esm', target: 'esnext', alias: { 'unkernel-source': join(out, '../src/unkernel/js') }, logLevel: 'error' });
 const server = createServer(({ url }, response) => {
   response.setHeader('Content-Type', url === '/worker.js' ? 'text/javascript' : 'text/html');
   response.end(url === '/worker.js' ? text : '<!doctype html>');

@@ -43,7 +43,7 @@ function changeAnything({ fs }) {
   const write = (path, size) => { const file = fs.exists(path) ? fs.open(path, { write: true, truncate: true }) : fs.create(path, 0o644); file.write(0, new Uint8Array(size).fill(random(256))); };
   const actions = [
     () => write(fresh(), random(3000)), () => write(any(), random(10)), () => write(any(), LARGE), () => write(any(), 0),
-    () => fs.mkdir(fresh(), 0o700), () => fs.symlink(fresh(), 'elsewhere'), () => fs.setattr(any(), { mode: random(0o1000), mtimeMs: 1e12 + random(1e9) }),
+    () => fs.mkdir(fresh(), 0o700), () => fs.symlink(fresh(), 'elsewhere'), () => fs.link(any(), fresh()), () => fs.setattr(any(), { mode: random(0o1000), mtimeMs: 1e12 + random(1e9) }),
     () => fs.remove(any(), false), () => fs.remove(any(), true), () => fs.rename(any(), fresh()), () => fs.rename(any(), any()),
   ];
   try {

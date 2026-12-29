@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { MemoryFs } from 'unkernel';
 import { startVm } from '../vm/vm.mjs';
 import { inodeInMemory } from '../web/src/machine/inodes.js';
 import { ProgramFiles } from '../web/src/machine/program-files.js';
@@ -8,6 +8,7 @@ import { SeenByMachine } from '../web/src/machine/seen.js';
 
 const UNTIL_FORGOTTEN = 1600;
 const [out] = process.argv.slice(2);
+const { MemoryFs } = await import(join(out, '../src/unkernel/js/core/memfs.ts'));
 const projects = [];
 const files = new ProgramFiles(projects);
 let isDirect = true;
@@ -50,6 +51,7 @@ const COMMANDS = [
   'chmod 444 words.txt; sed -i s/two/TWO/ words.txt; cat words.txt; cp src/main.c words.txt; chmod 644 words.txt; printf "one\\ntwo\\nthree\\n" > words.txt; find . -perm 644',
   'mkdir locked && chmod 555 locked && cp words.txt locked/; rm -rf locked; ls -a',
   'find . -newer words.txt; grep -rn three .; grep -c o words.txt src/main.c; md5sum words.txt | md5sum -c; tac words.txt | head -1',
+  'ln words.txt second && echo four >> second && cat words.txt && stat -c "%h %s" words.txt second && ln words.txt second; ln src third; ln nothing third; rm second && stat -c %h words.txt; printf "one\\ntwo\\nthree\\n" > words.txt',
   'umask 077; cp words.txt private; tar -cf private.tar words.txt; find . -name "private*" -perm 600 | sort; rm private*',
 ];
 const results = async (command, isNative) => {

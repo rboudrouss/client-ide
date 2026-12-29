@@ -484,6 +484,16 @@ class ProgramSession {
     return open?.mayChange ? this.#setFileAttributes(open, times) : undefined;
   }
 
+  [36](request, bases) {
+    const directories = [request.uint32(), request.uint32()];
+    if (request.uint32()) return undefined;
+    const [target, link] = bases.map((base, i) => this.#at(base, request.string(), directories[i]));
+    const [from, to] = [this.#located(target, false), this.#changingEntry(link)];
+    if (!from || !to || from.project !== to.project || from.fs.getattr(from.path).type !== 'file') return undefined;
+    from.fs.link(from.path, to.path);
+    return [];
+  }
+
   [44](request) {
     const open = this.#open(request.uint32());
     if (!open?.mayChange) return undefined;
