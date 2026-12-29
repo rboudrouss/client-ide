@@ -23,12 +23,23 @@ const cursor = {
 export function createOutput(fd, print, terminal) {
   const output = new Writable({
     decodeStrings: true,
+    autoDestroy: false,
+    emitClose: false,
     write: (chunk, _, callback) => {
       print(new Uint8Array(chunk));
       callback();
     },
   });
   output.destroy = () => output;
+  output.end = (...given) => {
+    const callback = given.find((value) => typeof value === 'function');
+    if (given[0] != null && given[0] !== callback) output.write(given[0]);
+    queueMicrotask(() => {
+      output.emit('finish');
+      callback?.();
+    });
+    return output;
+  };
   Object.assign(output, { fd, print, isTTY: terminal?.tty[fd] ?? false, _type: terminal?.tty[fd] ? 'tty' : 'pipe', columns: 80 });
   if (!output.isTTY) return output;
   return Object.assign(output, cursor, {
