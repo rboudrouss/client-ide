@@ -91,6 +91,15 @@ matplotlib_SHA := ec01b645840dd1996df21ee37f208cd8ba57644779fa20464010638013d320
 pillow_URL := https://files.pythonhosted.org/packages/8c/21/c2bcdd5906101a30244eaffc1b6e6ce71a31bd0742a01eb89e660ebfac2d/pillow-12.2.0.tar.gz
 pillow_SHA := a830b1a40919539d07806aa58e1b114df53ddd43213d9c8b75847eee6c0182b5
 
+pydantic_core_URL := https://files.pythonhosted.org/packages/fb/63/0ceb815a7762576027ce388544c573d440574f95afb1302a2496b96db548/pydantic_core-2.50.5.tar.gz
+pydantic_core_SHA := 1e740886083ff95530d694e6a3f09ed914bcf92a496d16acd307c6c3484fc36d
+
+rpds_py_URL := https://files.pythonhosted.org/packages/df/04/a77c9b884034402146cfca306ee4d350f2d42551f21a4b8a31a51755f740/rpds_py-2026.12.2.tar.gz
+rpds_py_SHA := 25ef24f80492d603a231817ccbbb31c89807cc871b4cc092f326eb16d2682f81
+
+jiter_URL := https://files.pythonhosted.org/packages/9a/20/8c1f26cf52b727ffa85be9d914f43ddc99c9480a92730590e558968ce637/jiter-0.21.0.tar.gz
+jiter_SHA := 7c16b3907517644790b72a5c1616096caf355a018ef4431273b15493ce0b1eb8
+
 freetype_URL := https://downloads.sourceforge.net/project/freetype/freetype2/2.14.1/freetype-2.14.1.tar.xz
 freetype_SHA := 32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc
 
@@ -392,7 +401,8 @@ $(PYTHON)/.configured: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(foreach li
 	touch $@
 
 EXTENSIONS := $(BUILD)/python-extensions
-PYTHON_EXTENSIONS := numpy contourpy kiwisolver matplotlib pandas pillow
+PYTHON_RUST_EXTENSIONS := pydantic_core rpds_py jiter
+PYTHON_EXTENSIONS := numpy contourpy kiwisolver matplotlib pandas pillow $(PYTHON_RUST_EXTENSIONS)
 export WASI_SDK := $(SRC)/wasi-sdk
 export PYTHON_BUILD := $(PYTHON)
 export PYTHON_SOURCE := $(SRC)/python
@@ -412,6 +422,24 @@ $(EXTENSIONS)/%.built: $(SRC)/%/.fetched $(foreach source,cython meson pybind11 
 	PYTHONPATH=$(SRC)/meson python3 $(or $($*_MESON),-m mesonbuild.mesonmain) setup $(EXTENSIONS)/$* $(SRC)/$* \
 	  --cross-file $(CURDIR)/deps/python/extensions/cross.ini --buildtype release -Db_lto=false -Dwerror=false $($*_OPTIONS)
 	PYTHONPATH=$(SRC)/meson $(NICE) ninja -C $(EXTENSIONS)/$* -j $(JOBS)
+	touch $@
+
+PYTHON_RUST := $(BUILD)/python-rust
+pydantic_core_CRATE := pydantic-core lib_pydantic_core.a _pydantic_core
+rpds_py_CRATE := rpds-py librpds.a rpds
+jiter_CRATE := jiter-python libjiter_python.a jiter
+
+$(PYTHON_RUST_EXTENSIONS:%=$(EXTENSIONS)/%.built): export RUSTUP_HOME := $(BUILD)/rust/rustup
+$(PYTHON_RUST_EXTENSIONS:%=$(EXTENSIONS)/%.built): export CARGO_HOME := $(BUILD)/rust/cargo
+$(PYTHON_RUST_EXTENSIONS:%=$(EXTENSIONS)/%.built): export PYO3_CONFIG_FILE := $(CURDIR)/deps/python/extensions/pyo3.txt
+$(PYTHON_RUST_EXTENSIONS:%=$(EXTENSIONS)/%.built): export CARGO_PROFILE_RELEASE_LTO := thin
+$(PYTHON_RUST_EXTENSIONS:%=$(EXTENSIONS)/%.built): $(EXTENSIONS)/%.built: $(SRC)/%/.fetched deps/python/extensions/pyo3.txt
+	mkdir -p $(EXTENSIONS)/$*
+	rustup toolchain install $(rust_VERSION) --profile minimal --target wasm32-wasip1-threads --no-self-update
+	cd $(SRC)/$*
+	$(NICE) cargo +$(rust_VERSION) rustc -p $(word 1,$($*_CRATE)) --lib --release --locked -j $(JOBS) \
+	  --crate-type staticlib --target wasm32-wasip1-threads --target-dir $(PYTHON_RUST)
+	cp $(PYTHON_RUST)/wasm32-wasip1-threads/release/$(word 2,$($*_CRATE)) $(EXTENSIONS)/$*/$(word 3,$($*_CRATE)).native.so
 	touch $@
 
 PILLOW := $(EXTENSIONS)/pillow
@@ -557,9 +585,11 @@ $(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/floa
 
 MATPLOTLIB_FONTS := $(OUT)/guest/fontlist-v390.json
 
+PYTHON_PURE_PACKAGES := pydantic-2.14.4
+
 $(OUT)/guest/python-packages: deps/python/extensions/modules.txt
 	mkdir -p $(@D)
-	cut -d' ' -f1 $< | sort -u > $@
+	{ cut -d' ' -f1 $< | tr _ -; echo $(PYTHON_PURE_PACKAGES); } | sort -u > $@
 
 APK := $(BUILD)/apk
 APK_SOURCES = $(filter-out %/crypto_openssl.c %/io_url_wget.c %/template.c %/apk-static.c,$(wildcard $(SRC)/apk/src/*.c)) \

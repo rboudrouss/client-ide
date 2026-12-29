@@ -39,10 +39,13 @@ await compare('windows', 'DISPLAY=:7');
 await check('apk del py3-matplotlib-tk python3-tkinter', { user: 'root' });
 await test('tkinter needs no package', 'DISPLAY=:7 python3 -c "import tkinter, sys; print(tkinter.Tk().winfo_exists(), sys.executable)"', '1 /opt/wasm/bin/python3\n');
 await test('NumPy is native, even after an effect', 'python3 -c "print(1, flush=True); import numpy, sys; print(numpy.arange(4).sum(), sys.executable)"', '1\n6 /opt/wasm/bin/python3\n');
-await test('pip installs the version which is native', 'python3 -m venv --system-site-packages /tmp/arrays && /tmp/arrays/bin/pip install -q --disable-pip-version-check --ignore-installed numpy && /tmp/arrays/bin/python -c "import numpy, sys; print(numpy.__file__, numpy.arange(4).sum(), sys.executable)"', '/tmp/arrays/lib/python3.14/site-packages/numpy/__init__.py 6 /tmp/arrays/bin/python\n');
+await test('pip installs the version which is native', 'python3 -m venv --system-site-packages /tmp/arrays && /tmp/arrays/bin/pip install -q --disable-pip-version-check --ignore-installed numpy && /tmp/arrays/bin/python -c "import numpy, sys; print(numpy.__file__, numpy.arange(4).sum(), sys.maxsize)"', '/tmp/arrays/lib/python3.14/site-packages/numpy/__init__.py 6 2147483647\n');
 await test('Matplotlib comes from pip, without a display either', `/tmp/arrays/bin/pip install -q --disable-pip-version-check --ignore-installed matplotlib && /tmp/arrays/bin/python -c "
 import matplotlib.pyplot as plt, sys
 plt.plot([1, 2]); plt.savefig('/tmp/plot.pdf'); print(plt.get_backend(), plt.__file__, sys.executable)"`, 'agg /tmp/arrays/lib/python3.14/site-packages/matplotlib/pyplot.py /tmp/arrays/bin/python\n');
+await check('/tmp/arrays/bin/pip install -q --disable-pip-version-check pydantic jsonschema jiter');
+await test('pydantic comes with the version which is native', '/tmp/arrays/bin/python -c "import pydantic_core, sys; print(pydantic_core.__version__, sys.maxsize)"', '2.50.5 2147483647\n');
+await compare('models', 'PYTHONPATH=/tmp/arrays/lib/python3.14/site-packages');
 await test('unless another one is asked', 'pip download -q --disable-pip-version-check --no-deps -d /tmp/other "numpy>2.4.6" && ls /tmp/other', /^numpy-(?!2\.4\.6)/);
 await test('zstd', `python3 -c "from compression import zstd; print(zstd.decompress(zstd.compress(b'text' * 1000)) == b'text' * 1000)"`, 'True\n');
 await test('too deep a recursion is an exception', 'python3 /mnt/python/recursion.py', '50000\n50000\n');

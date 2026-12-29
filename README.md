@@ -157,7 +157,7 @@ dune and ocamlformat are built like ocamllsp. dune runs its commands, watches fi
 
 ## Python
 
-CPython is built with wasi-sdk and its threads, for the platform it would have on Alpine, so that it reads the `.pyc` files and the modules of Alpine's package. `subprocess`, `threading`, `socket`, `select`, `signal`, `sqlite3`, `pty` and the compression modules work. What is missing: `os.fork` and what needs it (`preexec_fn`), `curses`, `readline`, and packages with extensions in C other than those below. `/usr/bin/python3` is still Alpine's, for those. `mmap` works on a copy of the file, and writes the pages which have changed when it is flushed or closed. `multiprocessing` starts its processes with `spawn`, without shared memory: a program that uses `Value`, `Array` or `Barrier` needs Alpine's Python. `ctypes` has its types, and calls some functions of CPython, but it neither loads libraries for Linux nor makes callbacks: WebAssembly only calls a function with the signature it was compiled with.
+CPython is built with wasi-sdk and its threads, for the platform it would have on Alpine, so that it reads the `.pyc` files and the modules of Alpine's package. `subprocess`, `threading`, `socket`, `select`, `signal`, `sqlite3`, `pty` and the compression modules work. What is missing: `os.fork` and what needs it (`preexec_fn`), `curses`, and packages with extensions in C other than those below. `/usr/bin/python3` is still Alpine's, for those. `mmap` works on a copy of the file, and writes the pages which have changed when it is flushed or closed. `multiprocessing` starts its processes with `spawn`, without shared memory: a program that uses `Value`, `Array` or `Barrier` needs Alpine's Python. `ctypes` has its types, and calls some functions of CPython, but it neither loads libraries for Linux nor makes callbacks: WebAssembly only calls a function with the signature it was compiled with.
 
 The page already does the TLS of what leaves the guest, so `ssl` leaves it to do so: it works for requests to port 443, and for nothing else. `pip` runs natively with it, in half a second instead of 7 for `pip --version`. It takes the wheels for every platform first, then those of Alpine, which only `/usr/bin/python3` can load. A program that stops because it cannot load such an extension starts again with that one, unless it has already printed, written or started something.
 
@@ -165,11 +165,13 @@ It starts in 0.13 s against 0.3 emulated, and computes 7 to 11 times faster.
 
 A package that has both an extension and the Python source it comes from, like those compiled by Cython or mypyc, uses the source.
 
-The extensions of NumPy, pandas, Matplotlib, Pillow, contourpy and kiwisolver are linked into it: when Python looks for one of them in a package of the same version, installed by `apk` or `pip`, it gets the native one. `pip` prefers these versions, those of Alpine, unless the project asks for others, and takes the wheel for glibc when there is none for musl, as its extensions are not used. Importing pandas takes 1 second instead of 14.
+The extensions of NumPy, pandas, Matplotlib, Pillow, contourpy, kiwisolver, pydantic, rpds (for `jsonschema`) and jiter (for the SDKs of OpenAI and Anthropic) are linked into it: when Python looks for one of them in a package of the same version, installed by `apk` or `pip`, it gets the native one. `pip` prefers these versions, those of Alpine, unless the project asks for others, and takes the wheel for glibc when there is none for musl, as its extensions are not used. Importing pandas takes 1 second instead of 14.
+
+The Rust ones, pydantic's, rpds and jiter, are ordinary crates compiled for `wasm32-wasip1-threads` as static libraries. pydantic passes its own tests, validates 38 times faster than emulated, and a FastAPI application starts and answers in 1.8 s instead of 16.
 
 The page gives basedpyright the source of the packages that the project imports, those of its `.venv` if it has one, so that they are completed and checked.
 
-`import numpy` takes 0.25 s instead of 2.5, and computations are 4 to 18 times faster. Its own tests pass, except those which need `ctypes` and a few described below. `deps/numpy/patches` fills two gaps:
+`import numpy` takes 0.25 s instead of 2.5, and computations are 4 to 18 times faster. Its own tests pass, except those which load a library with `ctypes` and a few described below. About 72,000 of pandas' tests do too, and 7 fail: they expect 32-bit integers on such a platform, or a file that is not published. `deps/numpy/patches` fills two gaps:
 
 - WebAssembly has no floating-point status flags, from which NumPy gets its warnings. They are deduced from the inputs and the results of each loop instead. An underflow and an overflow in `dot` go unnoticed.
 - NumPy's default integer is that of an address, so 32 bits here. It is made of 64 bits, as on Linux. Only the results which are indices (`argsort`, `nonzero`...) have 32.

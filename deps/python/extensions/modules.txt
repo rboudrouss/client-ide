@@ -72,3 +72,6 @@ pillow-12.2.0 PIL/_imagingmath
 pillow-12.2.0 PIL/_imagingmorph
 pillow-12.2.0 PIL/_imagingtk
 pillow-12.2.0 PIL/_webp
+pydantic_core-2.50.5 pydantic_core/_pydantic_core
+rpds_py-2026.12.2 rpds/rpds
+jiter-0.21.0 jiter/jiter
