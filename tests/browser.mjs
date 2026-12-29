@@ -77,7 +77,7 @@ export async function openIde({ screenshots, ignored } = {}) {
       if (Date.now() - start > timeout) throw new Error(`never happened: ${check}`);
     }
   };
-  const untilFile = (path, content) => until(async () => (await inGuest(`cat ${path}`)).stdout.trim() === content);
+  const untilFile = (path, content, limit) => until(async () => (await inGuest(`cat ${path}`)).stdout.trim() === content, limit);
 
   const finish = async () => {
     await close();

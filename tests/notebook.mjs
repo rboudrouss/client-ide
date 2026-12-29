@@ -61,7 +61,7 @@ await test('a missing module is installed, and the cell runs again', async () =>
   await open('module.ipynb', 'import six\nopen("/tmp/six", "w").write(six.__name__)');
   await runAll();
   await page.getByRole('button', { name: 'Install', exact: true }).click({ timeout: 20_000 });
-  await untilFile('/tmp/six', 'six');
+  await untilFile('/tmp/six', 'six', 60_000);
 });
 await test('a notebook uses the environment of its directory', async () => {
   await close();

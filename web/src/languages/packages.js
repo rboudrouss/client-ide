@@ -24,11 +24,8 @@ export async function missingPackages(vm, packages) {
   return packages.filter((name) => !present.has(name));
 }
 
-export async function installPackages(vm, wanted, progress) {
-  const packages = await missingPackages(vm, wanted);
-  if (!packages.length) return;
-  await checkSpace(vm, packages);
-  const { stdout, stderr, ended } = await vm.spawn('sh', ['-c', 'exec apk add --wait 600 "$@" 2>&1', 'sh', ...packages], { pty: false, env: ENVIRONMENT });
+export async function runWithProgress(vm, command, options, progress) {
+  const { stdout, stderr, ended } = await vm.spawn('sh', ['-c', 'exec "$@" 2>&1', 'sh', ...command], { pty: false, ...options });
   stderr.cancel();
   let output = '';
   await stdout.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({
@@ -39,4 +36,11 @@ export async function installPackages(vm, wanted, progress) {
   }));
   const { code } = await ended;
   if (code !== 0) throw new Error(lastLineOf(output));
+}
+
+export async function installPackages(vm, wanted, progress) {
+  const packages = await missingPackages(vm, wanted);
+  if (!packages.length) return;
+  await checkSpace(vm, packages);
+  await runWithProgress(vm, ['apk', 'add', '--wait', '600', ...packages], { env: ENVIRONMENT }, progress);
 }

@@ -7,8 +7,8 @@ import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
 import { HOME } from '../environment.js';
 import { PROJECT } from '../projects/current.js';
+import { needsLinux, proposeModules } from '../python/modules.js';
 import { Kernel } from './kernel.js';
-import { installModule, needsLinux } from './modules.js';
 import { CellOutput } from './output.js';
 import './trust.js';
 
@@ -38,8 +38,13 @@ class Session {
   }
 
   async #environment() {
+    if (this.#program) return this.#program;
     const { stdout } = await (await this.#guest).exec('sh', ['-c', FIND_ENVIRONMENT], { cwd: directoryOf(this.#notebook) });
     return stdout.trim() || undefined;
+  }
+
+  async python() {
+    return await this.#environment() ?? DEFAULT_PYTHON;
   }
 
   async #start(program) {
@@ -51,7 +56,7 @@ class Session {
   }
 
   async #find() {
-    const program = this.#program ?? await this.#environment();
+    const program = await this.#environment();
     if (program) return this.#start(program);
     const prepared = this.#prepared;
     this.#prepared = undefined;
@@ -126,7 +131,7 @@ export function registerNotebooks(guest) {
 
   const help = async (cell, error, session) => {
     if (error.missing) {
-      const isInstalled = await installModule(await guest, error.missing);
+      const isInstalled = await proposeModules(await guest, [error.missing.split('.')[0]], { python: await session.python() });
       if (isInstalled) await run([cell], cell.notebook);
     } else if (needsLinux(error)) {
       const choice = await vscode.window.showWarningMessage(`${error.message.split(' ')[0].split('/').at(-1)} only exists for Linux: the notebook has to run in an emulated Python, which is slower.`, 'Restart and Run Above');

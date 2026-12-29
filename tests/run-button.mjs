@@ -42,4 +42,24 @@ await test('a missing language is installed first', async () => {
   await runFile();
   await untilFile('/tmp/lua', 'lua');
 });
+await test('a missing module is installed, and the program runs again', async () => {
+  await write('modules.py', 'import json\nimport six\nopen("/tmp/six", "w").write(six.__name__)\n');
+  await openFile('modules.py');
+  await runFile();
+  await page.getByText('The module six is not installed.').first().waitFor({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Install and Run', exact: true }).click();
+  await untilFile('/tmp/six', 'six', 60_000);
+});
+await test('an import which is not known is installed from the editor', async () => {
+  await write('unknown.py', 'import tomlkit\n');
+  await openFile('unknown.py');
+  await page.locator('.squiggly-error').first().waitFor({ timeout: 40_000 });
+  await page.getByRole('tab', { name: 'unknown.py' }).click();
+  await page.locator('.monaco-editor .view-line').getByText('tomlkit').first().click();
+  await page.keyboard.press('Control+.');
+  await page.getByText('Install tomlkit').first().waitFor({ timeout: 20_000 });
+  await page.keyboard.press('Enter');
+  await until(async () => (await inGuest('python -P -c "import tomlkit"')).exitCode === 0, 60_000);
+  await until(async () => await page.locator('.squiggly-error').count() === 0, 30_000);
+});
 await finish();

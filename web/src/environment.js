@@ -9,6 +9,7 @@ export const ENVIRONMENT = {
   GOFLAGS: `-p=${PARALLELISM}`,
   NPM_CONFIG_PREFIX: `${HOME}/.local`,
   PIP_BREAK_SYSTEM_PACKAGES: '1',
+  PIP_DISABLE_PIP_VERSION_CHECK: '1',
   NODE_EXTRA_CA_CERTS: '/usr/local/share/ca-certificates/client-ide.crt',
   NIX_SSL_CERT_FILE: '/etc/ssl/certs/ca-certificates.crt',
   REQUESTS_CA_BUNDLE: '/etc/ssl/certs/ca-certificates.crt',

@@ -2,7 +2,7 @@ import { KeyCode, KeyMod } from '@codingame/monaco-vscode-api/vscode/vs/base/com
 import { Codicon } from '@codingame/monaco-vscode-api/vscode/vs/base/common/codicons';
 import { MenuId } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/common/actions';
 import { ContextKeyExpr } from '@codingame/monaco-vscode-api/vscode/vs/platform/contextkey/common/contextkey';
-import { relative } from '@jspm/core/nodelibs/path';
+import { dirname, relative } from '@jspm/core/nodelibs/path';
 import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
 import { ENVIRONMENT } from '../environment.js';
@@ -13,6 +13,7 @@ import { isPage } from '../ports/pages.js';
 import { openPage } from '../ports/ports.js';
 import { PROJECT } from '../projects/current.js';
 import { readProjectFile } from '../projects/files.js';
+import { missingModules, proposeModules } from '../python/modules.js';
 import { areAlike, commandFor, isRunnable, programOf, RUNNABLE } from './programs.js';
 import { runInTerminal } from './terminal.js';
 
@@ -30,6 +31,12 @@ async function installFor(vm, command, file) {
     (progress) => installPackages(vm, language.tools ?? language.packages, progress));
 }
 
+async function completeModules(vm, command, file, text) {
+  const python = programOf(command);
+  const modules = await missingModules(vm, python, dirname(file), text);
+  if (modules.length && await proposeModules(vm, modules, { python, action: 'Install and Run' })) await runInTerminal(vm, command);
+}
+
 async function runFile(guest) {
   const { document } = vscode.window.activeTextEditor ?? {};
   if (!document) throw new Error('No file is open.');
@@ -42,6 +49,7 @@ async function runFile(guest) {
   const command = await commandFor(file, document.getText(), readProjectFile);
   await installFor(vm, command, file);
   await runInTerminal(vm, command);
+  if (areAlike(file, 'a.py')) await completeModules(vm, command, file, document.getText());
 }
 
 export function registerRunCommands(guest) {

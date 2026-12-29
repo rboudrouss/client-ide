@@ -3,6 +3,7 @@ import serverUrl from 'browser-basedpyright/dist/pyright.worker.js?url';
 import { LanguageClient, RevealOutputChannelOn } from 'vscode-languageclient/browser';
 import * as vscode from 'vscode';
 import ipython from './ipython.pyi?raw';
+import { onDidInstallModules, proposeModulesInEditor } from './modules.js';
 import { importsOf, InstalledPackages } from './packages.js';
 
 const LANGUAGE = 'python';
@@ -135,6 +136,8 @@ export async function startPythonServer(files, root, guest) {
   const server = new PythonServer(guest);
   await server.start(await Promise.all((await findFiles(files, root)).map(async (resource) => [resource.path, await read(resource)])));
 
+  proposeModulesInEditor(guest);
+  onDidInstallModules(() => server.lookForPackagesLater());
   files.onDidChangeFile((changes) => changes.forEach(async ({ type, resource }) => {
     if (!SOURCE.test(resource.path) || isSkipped(resource.path.slice(root.path.length)) || isOpenInEditor(resource.toString())) return;
     if (type === FileChangeType.DELETED) server.deleted(resource);
