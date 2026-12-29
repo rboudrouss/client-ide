@@ -15,7 +15,7 @@
 +//  a pointer if its integers are longer and only read as 'intp_t'.
 +
 +static PyObject *__Pyx_AsIndices(PyObject *obj, const __Pyx_TypeInfo *dtype, int flags) {
-+  if (sizeof(Py_ssize_t) < 8 && !(flags & PyBUF_WRITABLE) && strcmp(dtype->name, "intp_t") == 0) {
++  if (sizeof(Py_ssize_t) < 8 && !(flags & PyBUF_WRITABLE) && (strcmp(dtype->name, "intp_t") == 0 || strcmp(dtype->name, "const intp_t") == 0)) {
 +    int is_long = 0;
 +    PyObject *type = PyObject_GetAttrString(obj, "dtype"), *text = type ? PyObject_GetAttrString(type, "str") : NULL;
 +    if (text) is_long = PyUnicode_Check(text) && PyUnicode_CompareWithASCIIString(text, "<i8") == 0;
