@@ -1,8 +1,6 @@
 import { dirname, join } from '@jspm/core/nodelibs/path';
 
 const FOR_LINUX = /^(.+)-linux-arm64-(?:musl|gnu)$/;
-const LIGHTNING_CSS = 'lightningcss';
-
 function startLightningCss(loader, directory) {
   const from = loader.requireFrom(join(directory, 'index.mjs'));
   const { Environment, napi } = from('napi-wasm');
@@ -16,6 +14,17 @@ function startLightningCss(loader, directory) {
   return { ...environment.exports, bundleAsync: createBundleAsync(environment) };
 }
 
+function startBinding(loader, directory) {
+  const binding = loader.requireFrom(directory)(directory);
+  delete binding.__napiBindingTarget;
+  return binding;
+}
+
+const OTHERS = {
+  lightningcss: ['lightningcss-wasm', startLightningCss],
+  '@rollup/rollup': ['@rollup/wasm-node', (loader, directory) => loader.requireFrom(directory)(join(directory, 'dist/native.js'))],
+};
+
 export function loadWebAssembly(loader, bridge, filename) {
   const from = loader.requireFrom(filename);
   let directory = dirname(filename);
@@ -23,11 +32,7 @@ export function loadWebAssembly(loader, bridge, filename) {
   const { name, version } = from(join(directory, 'package.json'));
   const [, library] = FOR_LINUX.exec(name) ?? [];
   if (!library) return undefined;
-  const isLightningCss = library === LIGHTNING_CSS;
-  const found = bridge.callSync('webAssemblyPackage', [isLightningCss ? 'lightningcss-wasm' : `${library}-wasm32-wasi`, version]);
-  if (!found) return undefined;
-  if (isLightningCss) return startLightningCss(loader, found);
-  const binding = from(found);
-  delete binding.__napiBindingTarget;
-  return binding;
+  const [replacement, start] = OTHERS[library] ?? [`${library}-wasm32-wasi`, startBinding];
+  const found = bridge.callSync('webAssemblyPackage', [replacement, version]);
+  return found && start(loader, found);
 }
