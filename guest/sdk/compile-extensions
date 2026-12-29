@@ -42,9 +42,17 @@ def lacks_compiled(distribution):
     return not is_built_in(distribution) and any(not compiled_path(path).exists() for path in extensions_of(distribution))
 
 
+def record_of(distribution):
+    return next((distribution.locate_file(file) for file in distribution.files or [] if file.name == 'RECORD'), '')
+
+
+def is_ours(distribution):
+    return os.access(record_of(distribution), os.W_OK)
+
+
 def record(distribution, paths):
     root = pathlib.Path(distribution.locate_file(''))
-    with open(distribution.locate_file(next(file for file in distribution.files if file.name == 'RECORD')), 'a', newline='') as file:
+    with open(record_of(distribution), 'a', newline='') as file:
         for path in paths:
             content = path.read_bytes()
             digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b'=').decode()
@@ -81,9 +89,11 @@ def main():
     parser.add_argument('packages', nargs='*', help='those installed which only have extensions for Linux by default')
     names = parser.parse_args().packages
     try:
-        distributions = [importlib.metadata.distribution(name) for name in names] or [each for each in importlib.metadata.distributions() if lacks_compiled(each)]
+        distributions = [importlib.metadata.distribution(name) for name in names] or [each for each in importlib.metadata.distributions() if is_ours(each) and lacks_compiled(each)]
     except importlib.metadata.PackageNotFoundError as error:
         sys.exit(f'{error} is not installed.')
+    if system := [each.name for each in distributions if not is_ours(each)]:
+        sys.exit(f'{", ".join(system)}: installed by the system, so compile-extensions has to run as root.')
     problems = [problem for distribution in distributions if not is_built_in(distribution) and (problem := compile_extensions(distribution))]
     if problems:
         sys.exit('\n'.join(problems))
