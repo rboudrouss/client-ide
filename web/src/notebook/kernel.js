@@ -1,4 +1,5 @@
 import source from './kernel.py?raw';
+import { linesOf } from '../lines.js';
 import { projectEnvironment } from '../projects/environment.js';
 
 export class Kernel {
@@ -25,12 +26,7 @@ export class Kernel {
   }
 
   async* #read(stdout) {
-    let rest = '';
-    for await (const text of stdout.pipeThrough(new TextDecoderStream())) {
-      const lines = (rest + text).split('\n');
-      rest = lines.pop();
-      for (const line of lines) yield JSON.parse(line);
-    }
+    for await (const line of linesOf(stdout)) yield JSON.parse(line);
   }
 
   send = (request) => this.#writer.write(new TextEncoder().encode(`${JSON.stringify(request)}\n`));
