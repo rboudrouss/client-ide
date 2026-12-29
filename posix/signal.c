@@ -16,6 +16,19 @@ UL_IMPORT("sigfd") int32_t ul_sigfd(void);
 static struct sigaction actions[SIGNALS];
 static _Atomic sigset_t blocked, pending;
 
+#ifdef _REENTRANT
+static pthread_t main_thread;
+static _Thread_local sigset_t blocked_by_thread;
+
+__attribute__((constructor)) static void remember_main_thread(void) {
+  main_thread = pthread_self();
+}
+
+static int is_main_thread(void) {
+  return pthread_equal(pthread_self(), main_thread);
+}
+#endif
+
 static sigset_t bit(int signal) {
   return 1ull << (signal - 1);
 }
@@ -131,19 +144,31 @@ int __wrap_raise(int signal) {
   return 0;
 }
 
-int sigprocmask(int how, const sigset_t *set, sigset_t *previous) {
-  sigset_t old = blocked;
-  if (previous) *previous = old;
-  if (!set) return 0;
+static int change_mask(int how, sigset_t set, sigset_t *mask) {
   switch (how) {
-    case SIG_BLOCK: blocked |= *set; break;
-    case SIG_UNBLOCK: blocked &= ~*set; break;
-    case SIG_SETMASK: blocked = *set; break;
+    case SIG_BLOCK: *mask |= set; break;
+    case SIG_UNBLOCK: *mask &= ~set; break;
+    case SIG_SETMASK: *mask = set; break;
     default: errno = EINVAL; return -1;
   }
-  blocked &= ~(bit(SIGKILL) | bit(SIGSTOP));
-  sigset_t changed = old ^ blocked;
-  if (old & ~blocked) run_signal_handlers();
+  *mask &= ~(bit(SIGKILL) | bit(SIGSTOP));
+  return 0;
+}
+
+int sigprocmask(int how, const sigset_t *set, sigset_t *previous) {
+#ifdef _REENTRANT
+  if (!is_main_thread()) {
+    if (previous) *previous = blocked_by_thread;
+    return set ? change_mask(how, *set, &blocked_by_thread) : 0;
+  }
+#endif
+  sigset_t old = blocked, new = old;
+  if (previous) *previous = old;
+  if (!set) return 0;
+  if (change_mask(how, *set, &new)) return -1;
+  blocked = new;
+  sigset_t changed = old ^ new;
+  if (old & ~new) run_signal_handlers();
   for (int signal = 1; signal < SIGNALS; signal++)
     if (changed & bit(signal)) apply(signal);
   return 0;

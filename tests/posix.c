@@ -4,6 +4,7 @@
 #include <linux_errno.h>
 #include <netdb.h>
 #include <poll.h>
+#include <pthread.h>
 #include <pty.h>
 #include <pwd.h>
 #include <signal.h>
@@ -155,6 +156,27 @@ static void check_signals(void) {
   check(signal(SIGUSR1, SIG_IGN) == catch && !shell(command) && !usleep(1000), "an ignored signal does nothing");
 }
 
+#ifdef _REENTRANT
+static void *block_all(void *argument) {
+  sigset_t all, blocked;
+  sigfillset(&all);
+  pthread_sigmask(SIG_SETMASK, &all, NULL);
+  pthread_sigmask(SIG_SETMASK, NULL, &blocked);
+  *(int *)argument = sigismember(&blocked, SIGTERM);
+  return NULL;
+}
+
+static void check_masks_of_threads(void) {
+  pthread_t thread;
+  sigset_t blocked;
+  int is_blocked = 0;
+  check(!pthread_create(&thread, NULL, block_all, &is_blocked) && !pthread_join(thread, NULL) && is_blocked
+        && !sigprocmask(SIG_BLOCK, NULL, &blocked) && !sigismember(&blocked, SIGTERM), "a thread blocks signals for itself");
+}
+#else
+static void check_masks_of_threads(void) {}
+#endif
+
 static void check_sockets(void) {
   int pair[2], one = 1;
   char text[INET6_ADDRSTRLEN];
@@ -280,6 +302,7 @@ int main(int argc, char **argv) {
   check(getpid() > 1 && getppid() > 1, "getpid");
   check_files();
   check_signals();
+  check_masks_of_threads();
   check_sockets();
   check_system();
   return failures > 0;
