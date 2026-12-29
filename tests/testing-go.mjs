@@ -39,8 +39,7 @@ await test('the tests of Go are listed', async () => {
 await test('they run, with their subtests', async () => {
   await palette('Test: Run All Tests');
   await inTree(/TestZero.*Passed/).waitFor({ timeout: 90_000 });
-  await inTree(/TestDouble.*Failed/).click();
-  await page.keyboard.press('ArrowRight');
+  await inTree(/TestDouble.*Failed/).locator('.monaco-tl-twistie.collapsible').click();
   await inTree(/^one.*Passed/).waitFor();
   await inTree(/two_words.*Failed/).waitFor();
 });
