@@ -2,7 +2,7 @@ import { AbstractMessageReader, AbstractMessageWriter, BaseLanguageClient, Revea
 import * as vscode from 'vscode';
 import { PROJECT } from './projects/current.js';
 import { projectEnvironment } from './projects/environment.js';
-import { startPythonServer } from './python-server.js';
+import { startPythonServer } from './python/server.js';
 import { GUEST_SERVERS } from './servers.js';
 
 const SEPARATOR = '\r\n\r\n';
@@ -99,7 +99,7 @@ export const restartLanguageServers = () => Promise.all([...running].map((client
 
 export function startLanguageServers(guest, files, prepareFor) {
   const waiting = new Set([
-    { languages: ['python'], start: () => startPythonServer(files, vscode.Uri.file(PROJECT)) },
+    { languages: ['python'], start: () => startPythonServer(files, vscode.Uri.file(PROJECT), guest) },
     ...GUEST_SERVERS.map((server) => ({ languages: server.languages, start: () => start(new GuestLanguageClient(guest, server)) })),
   ]);
   const startFor = ({ languageId, uri }) => {
