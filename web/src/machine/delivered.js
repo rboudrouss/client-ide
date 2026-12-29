@@ -1,4 +1,5 @@
 import { files } from 'virtual:machine-files';
+import { fetchPersistently } from '../network/persistent-fetch.js';
 
 const PROGRAM = /^\/programs\/|\.sh$/;
 const TIME_LIMIT = 300_000;
@@ -9,7 +10,7 @@ export const siteAddress = (path) => new URL(`/${path}`, self.location.origin).h
 const missing = (path) => Object.assign(new Error(`${path} is not a file of the site`), { code: 'ENOENT' });
 
 async function download(path, size, onOtherVersion) {
-  const response = await fetch(siteAddress(path.slice(1)));
+  const response = await fetchPersistently(siteAddress(path.slice(1)), { method: 'GET', headers: new Headers() });
   if (!response.ok) throw new Error(`${response.url}: ${response.status}`);
   const content = new Uint8Array(await response.arrayBuffer());
   if (content.length === size) return content;

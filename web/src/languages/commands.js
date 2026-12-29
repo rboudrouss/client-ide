@@ -1,6 +1,7 @@
 import { MenuId } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/common/actions';
 import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
+import { repeated } from '../network/persistent-fetch.js';
 import { PROJECT } from '../projects/current.js';
 import { installPackages } from './packages.js';
 import { LANGUAGES } from './list.js';
@@ -15,12 +16,16 @@ async function createExample({ file, content, files }) {
   await vscode.window.showTextDocument(vscode.Uri.file(`${PROJECT}/${file}`));
 }
 
+const INTERRUPTED = /Failed to fetch/;
+
+const installExtension = (id) => repeated(() => vscode.commands.executeCommand('workbench.extensions.installExtension', id), (error) => INTERRUPTED.test(error.message));
+
 async function addLanguage(guest, language) {
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Adding ${language.name}` }, async (progress) => {
     await installPackages(await guest, language.packages, progress);
     for (const extension of language.extensions) {
       progress.report({ message: extension });
-      await vscode.commands.executeCommand('workbench.extensions.installExtension', extension);
+      await installExtension(extension);
     }
   });
   await createExample(language);

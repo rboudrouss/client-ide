@@ -8,6 +8,7 @@ import { basename } from '@jspm/core/nodelibs/path';
 import { Uri } from 'vscode';
 import { installLanguagesOf } from '../languages/extensions.js';
 import { LIVE_SESSION } from '../live/address.js';
+import { fetchPersistently } from '../network/persistent-fetch.js';
 import { tarStream } from '../tar.js';
 import { ZipArchive } from '../zip.js';
 import { APPLICATION, archivePath, BUILT_IN_EXTENSIONS, EXTENSIONS, EXTENSIONS_CACHE, EXTENSIONS_DATA, inMachine } from './paths.js';
@@ -36,7 +37,7 @@ const UNPACK = `
 
 async function download({ assets }) {
   for (const uri of [assets.download.uri, assets.download.fallbackUri]) {
-    const response = await fetch(uri).catch(() => undefined);
+    const response = await fetchPersistently(uri, { method: 'GET', headers: new Headers() }).catch(() => undefined);
     if (response?.ok) return response.blob();
   }
   throw new Error('the extension could not be downloaded');

@@ -1,5 +1,6 @@
 import { programs } from 'virtual:machine-files';
 import { addressIn } from '../../../vm/stub.mjs';
+import { repeated } from '../network/persistent-fetch.js';
 import { siteAddress } from './delivered.js';
 
 const USED_BY = {
@@ -24,7 +25,7 @@ function moduleAt(address, options) {
 
 export function compile(file) {
   const address = addressIn(file);
-  return address && moduleAt(address).catch(() => moduleAt(address));
+  return address && repeated(() => moduleAt(address));
 }
 
 const programsFor = (paths) => ['busybox-wasm', ...[...new Set(paths.map((path) => LANGUAGES[path.slice(path.lastIndexOf('.') + 1)]))].flatMap((language) => USED_BY[language] ?? [])];

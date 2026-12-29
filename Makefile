@@ -758,6 +758,7 @@ preview: image site
 
 test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/command-check.mjs
+	node tests/persistent-fetch.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/apk.mjs $(OUT)
 	node tests/busybox.mjs $(OUT)
