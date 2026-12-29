@@ -1,4 +1,4 @@
-const FILE_OPERATIONS = ['stat', 'lstat', 'readdir', 'read', 'write', 'mkdir', 'rename', 'remove'];
+const FILE_OPERATIONS = ['stat', 'lstat', 'readdir', 'read', 'write', 'mkdir', 'rename', 'remove', 'chmod'];
 
 class RemoteProcess {
   #control;

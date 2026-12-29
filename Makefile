@@ -794,6 +794,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/gopls.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/folder.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/git.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/github.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/node.mjs

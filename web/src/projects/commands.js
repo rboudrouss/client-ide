@@ -2,6 +2,7 @@ import { MenuId } from '@codingame/monaco-vscode-api/vscode/vs/platform/actions/
 import * as vscode from 'vscode';
 import { registerCommand } from '../commands.js';
 import { ENVIRONMENT } from '../environment.js';
+import { canOpenFolders, chooseFolder, forgetFolder } from '../folder/folder.js';
 import { openSharePanel } from '../share/panel.js';
 import { listProjects } from '../storage.js';
 import { download } from './download.js';
@@ -57,6 +58,13 @@ export function registerProjectCommands(guest) {
     if (name) goTo(addressOf(name));
   }, 11);
 
+  if (canOpenFolders) {
+    command('folder', 'Open Folder of This Computer...', async () => {
+      const name = await chooseFolder();
+      if (name) goTo(addressOf(name));
+    }, 11);
+  }
+
   command('clone', 'Open Git Repository...', async () => {
     const text = await vscode.window.showInputBox({
       title: 'Open a Git repository',
@@ -83,6 +91,7 @@ export function registerProjectCommands(guest) {
     if (!name) return;
     const answer = await vscode.window.showWarningMessage(`Delete ${name} and all its files?`, { modal: true, detail: 'It exists only in this browser.' }, 'Delete');
     if (answer !== 'Delete') return;
+    await forgetFolder(name);
     await (await guest).deleteProject(name);
     if (name === NAME) goTo('/');
   }, 16);

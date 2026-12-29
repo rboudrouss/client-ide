@@ -2,6 +2,7 @@ import { getService, ILanguageService, IModelService } from '@codingame/monaco-v
 import { getIconClasses } from '@codingame/monaco-vscode-api/vscode/vs/editor/common/services/getIconClasses';
 import { FileKind } from '@codingame/monaco-vscode-api/vscode/vs/platform/files/common/files';
 import * as vscode from 'vscode';
+import { canOpenFolders } from '../folder/folder.js';
 import { addLanguage } from '../languages/commands.js';
 import { LANGUAGES } from '../languages/list.js';
 import { TOOLKITS } from '../languages/toolkits.js';
@@ -52,6 +53,7 @@ export async function createWelcome(guest) {
     element('div', { className: 'columns' },
       element('div', {}, element('h2', {}, 'Start'),
         command('new-folder', 'New Project...', 'project.new'),
+        ...(canOpenFolders ? [command('folder-opened', 'Open Folder of This Computer...', 'project.folder')] : []),
         command('repo-clone', 'Open Git Repository...', 'project.clone'),
         command('file-zip', 'Import Archive...', 'project.import'),
         command('share', 'Share This Project...', 'project.share')),
