@@ -585,11 +585,9 @@ $(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/floa
 
 MATPLOTLIB_FONTS := $(OUT)/guest/fontlist-v390.json
 
-PYTHON_PURE_PACKAGES := pydantic-2.14.4
-
-$(OUT)/guest/python-packages: deps/python/extensions/modules.txt
+$(OUT)/guest/python-packages: deps/python/extensions/modules.txt deps/python/extensions/preferred.txt
 	mkdir -p $(@D)
-	{ cut -d' ' -f1 $< | tr _ -; echo $(PYTHON_PURE_PACKAGES); } | sort -u > $@
+	{ cut -d' ' -f1 $< | tr _ -; cat deps/python/extensions/preferred.txt; } | sort -u > $@
 
 APK := $(BUILD)/apk
 APK_SOURCES = $(filter-out %/crypto_openssl.c %/io_url_wget.c %/template.c %/apk-static.c,$(wildcard $(SRC)/apk/src/*.c)) \
