@@ -1,6 +1,7 @@
 import { ENVIRONMENT } from '../environment.js';
 import { errorNamed } from '../machine-files.js';
 import { answerFromBrowser } from '../network/fetch.js';
+import { NpmRegistry } from '../network/npm-registry.js';
 import { writeSharedAnswer } from './shared-answer.js';
 import THREAD_WORKER from './thread.worker.js?worker&url';
 
@@ -12,6 +13,7 @@ const WEBASSEMBLY_PACKAGES = '/home/user/.cache/client-ide/node';
 const INSTALL_WEBASSEMBLY = `
 [ -d "$1/node_modules/$2" ] && exit
 mkdir -p "$1" && cd "$1" && npm install --prefix . --no-save --no-package-lock --no-audit --no-fund --ignore-scripts --force --cpu=wasm32 "$2@$3"`;
+const npmRegistry = new NpmRegistry(answerFromBrowser);
 const describe = ({ message, code, syscall, path }) => ({ message, code, syscall, path });
 
 let nextVsockPort = FIRST_VSOCK_PORT;
@@ -210,7 +212,7 @@ export class NodeHost {
     const request = { method, headers: new Headers(headers), body: body?.length ? body : undefined };
     const response = LOOPBACK.test(new URL(url).hostname)
       ? await (await this.#machine).fetch(url, request)
-      : await answerFromBrowser({ url, ...request });
+      : npmRegistry.answers(url, request) ? await npmRegistry.answer(url, request) : await answerFromBrowser({ url, ...request });
     const { status, statusText, body: content } = response;
     return { result: { status, statusText, headers: [...response.headers], body: content }, streams: content ? [content] : [] };
   }

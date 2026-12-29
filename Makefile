@@ -813,6 +813,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/command-check.mjs
 	node tests/inert.mjs
 	node tests/persistent-fetch.mjs
+	node tests/npm-registry.mjs
 	node tests/run.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/apk.mjs $(OUT)

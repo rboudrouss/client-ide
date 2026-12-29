@@ -70,6 +70,11 @@ function resuming(response, url, options) {
   return new Response(body, response);
 }
 
+export async function fetchTwice(url, options) {
+  if (options.method !== 'GET') return fetch(url, options);
+  return fetch(url, options).catch(() => wait(DELAYS[0]).then(() => fetch(url, options)));
+}
+
 export async function fetchPersistently(url, options) {
   if (options.method !== 'GET' && options.method !== 'HEAD') return fetch(url, options);
   const response = await answered(url, options);
