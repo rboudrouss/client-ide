@@ -8,6 +8,7 @@
 #include <pty.h>
 #include <pwd.h>
 #include <signal.h>
+#include <sys/time.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -153,6 +154,10 @@ static void check_signals(void) {
   posix_spawnp(&pid, "sleep", NULL, NULL, (char *[]){ "sleep", "0.2", NULL }, environ);
   check(!sigwait(&set, &waited) && waited == SIGCHLD && waitpid(pid, &status, 0) == pid, "sigwait waits for a child");
   sigprocmask(SIG_UNBLOCK, &set, NULL);
+  signal(SIGALRM, catch);
+  start = now();
+  check(!setitimer(ITIMER_REAL, &(struct itimerval){ .it_value.tv_usec = 200000 }, NULL) && pause() < 0 && errno == EINTR && caught == SIGALRM && now() - start >= 0.2 && now() - start < 5, "setitimer and pause");
+  check(!alarm(9) && alarm(0) == 9 && !alarm(0), "alarm says what was left");
   check(signal(SIGUSR1, SIG_IGN) == catch && !shell(command) && !usleep(1000), "an ignored signal does nothing");
 }
 

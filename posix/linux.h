@@ -75,6 +75,8 @@ enum {
   SYS_ppoll = 73,
   SYS_newfstatat = 79,
   SYS_fstat = 80,
+  SYS_getitimer = 102,
+  SYS_setitimer = 103,
   SYS_sched_getaffinity = 123,
   SYS_kill = 129,
   SYS_setpriority = 140,

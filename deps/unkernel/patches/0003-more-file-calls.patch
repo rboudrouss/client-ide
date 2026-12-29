@@ -1,6 +1,6 @@
 --- a/guest/src/kwwasi.c
 +++ b/guest/src/kwwasi.c
-@@ -1289,6 +1289,12 @@
+@@ -1289,6 +1289,14 @@
  	{ SYS_fchown, 3, 0, ANY, { F, I, I } },
  	{ SYS_fchownat, 5, 0, ANY, { F, S, I, I, I } },
  	{ SYS_mknodat, 4, 0, ANY, { F, S, I, I } },
@@ -10,6 +10,8 @@
 +	{ SYS_flistxattr, 3, 1, ANY, { F, OUTN(2, 1), I } },
 +	{ SYS_fremovexattr, 2, 0, ANY, { F, S } },
 +	{ SYS_sync, 0, 0, ANY, { I } },
++	{ SYS_getitimer, 2, 0, ANY, { I, OUT(32) } },
++	{ SYS_setitimer, 3, 0, ANY, { I, IN(32), OUT(32) } },
  	{ SYS_inotify_init1, 1, 0, ANY, { I } },
  	{ SYS_inotify_add_watch, 3, 0, ANY, { F, S, I } },
  	{ SYS_inotify_rm_watch, 2, 0, ANY, { F, I } },

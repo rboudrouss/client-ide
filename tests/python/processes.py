@@ -1,4 +1,4 @@
-import os, signal, subprocess, sys, threading, time
+import asyncio, os, signal, subprocess, sys, threading, time
 
 print(subprocess.run("echo $NAME; exit 3", shell=True, env={"NAME": "value"}, capture_output=True))
 print(subprocess.check_output([sys.executable, "-c", "import sys; print(sys.stdin.read()[::-1])"], input="abc", text=True))
@@ -26,6 +26,24 @@ print(time.monotonic() - start >= 0.5)
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
 os.kill(os.getpid(), signal.SIGUSR1)
 print(signal.sigwait({signal.SIGUSR1}).name)
+
+def too_long(number, frame):
+    raise TimeoutError(signal.Signals(number).name)
+
+signal.signal(signal.SIGALRM, too_long)
+signal.setitimer(signal.ITIMER_REAL, 0.2, 5)
+try:
+    time.sleep(10)
+except TimeoutError as error:
+    print(error, 4 < signal.setitimer(signal.ITIMER_REAL, 0)[0] <= 5, signal.alarm(3), signal.alarm(0))
+
+async def stopped():
+    stop = asyncio.Event()
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
+    threading.Timer(0.2, signal.pthread_kill, (threading.main_thread().ident, signal.SIGTERM)).start()
+    await asyncio.wait_for(stop.wait(), 5)
+    print("stopped")
+asyncio.run(stopped())
 
 threading.Timer(0.2, os.kill, (os.getpid(), signal.SIGINT)).start()
 try:

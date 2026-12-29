@@ -17,6 +17,8 @@ int setpgid(pid_t pid, pid_t group);
 pid_t getsid(pid_t pid);
 pid_t setsid(void);
 int nice(int increment);
+unsigned alarm(unsigned seconds);
+int pause(void);
 
 uid_t getuid(void);
 uid_t geteuid(void);

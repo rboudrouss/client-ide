@@ -6,6 +6,7 @@
 #endif
 #include <__typedef_sigset_t.h>
 #include_next <signal.h>
+#include <pthread.h>
 #include <sys/types.h>
 
 #ifdef __cplusplus
@@ -34,6 +35,8 @@ int killpg(pid_t group, int signal);
 int sigaction(int signal, const struct sigaction *action, struct sigaction *previous);
 int sigprocmask(int how, const sigset_t *set, sigset_t *previous);
 int pthread_sigmask(int how, const sigset_t *set, sigset_t *previous);
+int pthread_kill(pthread_t thread, int signal);
+int siginterrupt(int signal, int interrupts);
 int sigpending(sigset_t *set);
 int sigwait(const sigset_t *set, int *signal);
 int sigemptyset(sigset_t *set);

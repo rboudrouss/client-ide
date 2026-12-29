@@ -3,6 +3,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <wasi/api.h>
 #include "linux.h"
@@ -15,6 +16,7 @@ UL_IMPORT("sigfd") int32_t ul_sigfd(void);
 
 static struct sigaction actions[SIGNALS];
 static _Atomic sigset_t blocked, pending;
+static _Atomic unsigned handled;
 
 #ifdef _REENTRANT
 static pthread_t main_thread;
@@ -65,6 +67,7 @@ static void run_handler(int signal) {
   }
   if (action.sa_flags & SA_RESETHAND) sigaction(signal, &(struct sigaction){ .sa_handler = SIG_DFL }, NULL);
   action.sa_handler(signal);
+  handled++;
 }
 
 static void run_pending_handlers(void) {
@@ -142,6 +145,20 @@ int __wrap_raise(int signal) {
   if (!has_handler(signal) || blocked & bit(signal)) return kill(getpid(), signal);
   run_handler(signal);
   return 0;
+}
+
+int siginterrupt(int signal, int interrupts) {
+  if (!valid(signal)) return -1;
+  if (interrupts) actions[signal].sa_flags &= ~SA_RESTART;
+  else actions[signal].sa_flags |= SA_RESTART;
+  return 0;
+}
+
+int pause(void) {
+  unsigned before = handled;
+  while (handled == before) usleep(POLL_MICROSECONDS);
+  errno = EINTR;
+  return -1;
 }
 
 static int change_mask(int how, sigset_t set, sigset_t *mask) {
@@ -235,6 +252,29 @@ int kill(pid_t pid, int signal) {
 
 int killpg(pid_t group, int signal) {
   return kill(-group, signal);
+}
+
+int pthread_kill(pthread_t thread, int signal) {
+  return signal && kill(getpid(), signal) ? errno : 0;
+}
+
+int getitimer(int which, struct itimerval *value) {
+  int64_t times[4];
+  if (checked(ul_call(SYS_getitimer, ul_imm(which), ul_out(times, sizeof times))) < 0) return -1;
+  *value = (struct itimerval){ { times[0], times[1] }, { times[2], times[3] } };
+  return 0;
+}
+
+int setitimer(int which, const struct itimerval *restrict value, struct itimerval *restrict previous) {
+  int64_t times[] = { value->it_interval.tv_sec, value->it_interval.tv_usec, value->it_value.tv_sec, value->it_value.tv_usec };
+  if (previous && getitimer(which, previous)) return -1;
+  return checked(ul_call(SYS_setitimer, ul_imm(which), ul_in(times, sizeof times), ul_imm(0)));
+}
+
+unsigned alarm(unsigned seconds) {
+  struct itimerval value = { .it_value.tv_sec = seconds }, previous = { 0 };
+  setitimer(ITIMER_REAL, &value, &previous);
+  return previous.it_value.tv_sec + (previous.it_value.tv_usec >= 500000 || (!previous.it_value.tv_sec && previous.it_value.tv_usec));
 }
 
 static __wasi_errno_t interruptible(__wasi_errno_t error) {
