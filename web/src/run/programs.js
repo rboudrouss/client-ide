@@ -26,9 +26,23 @@ const inProject = (marker, command, otherwise) => async (source) => {
   return root === undefined ? otherwise(source) : from(root, command);
 };
 
+const TESTED = /^\s*(async\s+)?def test_|^class Test/m;
+const STARTS_ITSELF = /\b(uvicorn|app|application|server)\.run\(|\b(unittest|pytest)\.main\(/;
+
+function pythonArguments({ file, name, text }) {
+  const path = quoted(file);
+  if (name === 'manage') return `${path} runserver`;
+  if (/^\s*import streamlit\b/m.test(text)) return `-m streamlit run ${path}`;
+  if (STARTS_ITSELF.test(text)) return path;
+  if (/=\s*(fastapi\.)?FastAPI\(/.test(text)) return `-m fastapi dev ${path}`;
+  if (/=\s*(flask\.)?Flask\(/.test(text)) return `-m flask --app ${path} run --debug`;
+  if (/^test_|_test$/.test(name) && TESTED.test(text)) return `-m ${/^\s*(from|import) unittest\b/m.test(text) ? 'unittest' : 'pytest'} ${path}`;
+  return path;
+}
+
 async function python(source) {
   const root = await source.above('.venv/pyvenv.cfg');
-  return `${root === undefined ? 'python' : started(`${root}/.venv/bin/python`)} ${quoted(source.file)}`;
+  return `${root === undefined ? 'python' : started(`${root}/.venv/bin/python`)} ${pythonArguments(source)}`;
 }
 
 async function go({ file, directory, above }) {
@@ -118,6 +132,12 @@ export async function commandFor(file, text, readFile) {
 export function programOf(command) {
   const words = command.replace(/^\(cd \S+ && /, '').split(' ');
   return words.find((word) => !word.includes('='));
+}
+
+const MODULES = { fastapi: 'fastapi_cli' };
+export function moduleOf(command) {
+  const [, module] = / -m (\w+) /.exec(command) ?? [];
+  return MODULES[module] ?? module;
 }
 
 export const isRunnable = (file) => languageOf(file) in PROGRAMS;

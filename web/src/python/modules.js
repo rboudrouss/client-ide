@@ -10,7 +10,7 @@ const SYSTEM_PYTHONS = [PYTHON, '/usr/bin/python3'];
 const FOR_LINUX = /is compiled for Linux/;
 const PACKAGES = { matplotlib: ['py3-matplotlib'], numpy: ['py3-numpy'], pandas: ['py3-pandas'], PIL: ['py3-pillow'], scipy: ['py3-scipy'], tkinter: [] };
 const NAMES_FOR_PIP = {
-  attr: 'attrs', bs4: 'beautifulsoup4', Crypto: 'pycryptodome', cv2: 'opencv-python-headless', dateutil: 'python-dateutil', docx: 'python-docx', dotenv: 'python-dotenv', fitz: 'pymupdf', git: 'gitpython',
+  attr: 'attrs', bs4: 'beautifulsoup4', Crypto: 'pycryptodome', cv2: 'opencv-python-headless', dateutil: 'python-dateutil', docx: 'python-docx', dotenv: 'python-dotenv', fastapi_cli: 'fastapi[standard]', fitz: 'pymupdf', git: 'gitpython',
   jwt: 'pyjwt', magic: 'python-magic', OpenGL: 'pyopengl', PIL: 'pillow', pptx: 'python-pptx', serial: 'pyserial', skimage: 'scikit-image', sklearn: 'scikit-learn', slugify: 'python-slugify', usb: 'pyusb', yaml: 'pyyaml', zmq: 'pyzmq',
 };
 const REQUIREMENTS = 'requirements.txt';
@@ -32,12 +32,13 @@ const normalized = (name) => name.toLowerCase().replaceAll(/[-_.]+/g, '-');
 async function argumentsForPip(modules) {
   const requirements = await readProjectFile(REQUIREMENTS).catch(() => '');
   const required = new Set(requirements.split('\n').map((line) => normalized(/^\s*([\w.-]*)/.exec(line)[1])));
-  const names = modules.map(distributionOf);
+  const names = [...new Set(modules.map(distributionOf))];
   return names.every((name) => required.has(normalized(name))) ? ['-r', REQUIREMENTS] : names;
 }
 
-export async function missingModules(vm, python, directory, text) {
+export async function missingModules(vm, python, directory, text, started) {
   const names = new Set([...text.matchAll(ALWAYS_IMPORTED)].map(([, name]) => name));
+  if (started) names.add(started);
   if (!names.size) return [];
   const { stdout } = await vm.exec(python, ['-P', '-c', FIND_MISSING, directory, ...names], { cwd: PROJECT, env: ENVIRONMENT });
   return stdout.split(/\s+/).filter(Boolean);

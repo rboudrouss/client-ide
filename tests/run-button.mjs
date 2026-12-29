@@ -50,6 +50,15 @@ await test('a missing module is installed, and the program runs again', async ()
   await page.getByRole('button', { name: 'Install and Run', exact: true }).click();
   await untilFile('/tmp/six', 'six', 60_000);
 });
+await test('a web application is served, and shown', async () => {
+  await write('served.py', 'from flask import Flask\napp = Flask(__name__)\n@app.get("/")\ndef home(): return "<h1>served</h1>"\n');
+  await openFile('served.py');
+  await runFile();
+  await page.getByText('The module flask is not installed.').first().waitFor({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Install and Run', exact: true }).click();
+  await page.locator('.notifications-toasts').getByRole('button', { name: 'Open Preview' }).click({ timeout: 60_000 });
+  await until(async () => (await Promise.all(page.frames().map((frame) => frame.locator('h1').getByText('served').isVisible().catch(() => false)))).includes(true), 20_000);
+});
 await test('an import which is not known is installed from the editor', async () => {
   await write('unknown.py', 'import tomlkit\n');
   await openFile('unknown.py');

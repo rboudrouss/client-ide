@@ -14,7 +14,7 @@ import { openPage } from '../ports/ports.js';
 import { PROJECT } from '../projects/current.js';
 import { readProjectFile } from '../projects/files.js';
 import { missingModules, proposeModules } from '../python/modules.js';
-import { areAlike, commandFor, isRunnable, programOf, RUNNABLE } from './programs.js';
+import { areAlike, commandFor, isRunnable, moduleOf, programOf, RUNNABLE } from './programs.js';
 import { runInTerminal } from './terminal.js';
 
 const CAN_RUN = ContextKeyExpr.regex('resourceExtname', new RegExp(`^\\.(html?|svg|${RUNNABLE.join('|')})$`, 'i'));
@@ -33,7 +33,7 @@ async function installFor(vm, command, file) {
 
 async function completeModules(vm, command, file, text) {
   const python = programOf(command);
-  const modules = await missingModules(vm, python, dirname(file), text);
+  const modules = await missingModules(vm, python, dirname(file), text, moduleOf(command));
   if (modules.length && await proposeModules(vm, modules, { python, action: 'Install and Run' })) await runInTerminal(vm, command);
 }
 
