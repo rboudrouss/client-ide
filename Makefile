@@ -641,7 +641,7 @@ PYTHON_EXTENSION_LIBS := freetype jpeg webp
 PYTHON_WRAPPED := _Py_read _Py_write _PyImport_FindSharedFuncptr pthread_create
 PYTHON_FROZEN := $(wildcard deps/python/modules/*.py) $(addprefix $(SRC)/numpy/numpy/_core/,_type_aliases.py arrayprint.py) $(addprefix $(SRC)/python/Lib/multiprocessing/,context.py heap.py)
 
-$(OUT)/bin/python3: $(PYTHON)/.configured $(foreach file,modules.c float-status.c libraries.c libraries.h extensions/modules.txt libraries/packages.txt,deps/python/$(file)) $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(PYTHON)/_ctypes.built $(OUT)/lib/tk8.6/tk.tcl
+$(OUT)/bin/python3: $(PYTHON)/.configured $(foreach file,modules.c float-status.c libraries.c libraries.h extensions/modules.txt libraries/packages.txt symbols-on-demand.mjs,deps/python/$(file)) $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(PYTHON)/_ctypes.built $(OUT)/lib/tk8.6/tk.tcl
 	mkdir -p $(@D)
 	cd $(PYTHON)
 	for source in $(abspath $(PYTHON_FROZEN)); do
@@ -663,10 +663,11 @@ $(OUT)/bin/python3: $(PYTHON)/.configured $(foreach file,modules.c float-status.
 	symbols $(addprefix $(SYSROOT)/lib/$(THREADS)/,libc.a libsetjmp.a eh/libc++.a eh/libc++abi.a eh/libunwind.a) $$($(THREADS_CC) --print-libgcc-file-name) $(POSIX)/threads/libposix.a | \
 	  grep -vE '^(|__wrap_.*|_*main(_.*)?|_start|_initialize)$$' | sed 's/.*/--export=&\n--export-if-defined=__wrap_&/' >> exports.txt
 	echo --export=pthread_atfork >> exports.txt
-	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o libraries.o -Wl,@$(PYTHON)/exports.txt -Wl,--export-table,--growable-table,--export=malloc,--export=__stack_pointer $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(patsubst %.c,ctypes/%.o,$(notdir $(CTYPES))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
+	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o libraries.o -Wl,@$(PYTHON)/exports.txt -Wl,--export-table,--growable-table,--initial-memory=16777216,--export=malloc,--export=__stack_pointer $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(patsubst %.c,ctypes/%.o,$(notdir $(CTYPES))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
 	  -lwasi-emulated-mman -fwasm-exceptions -lsetjmp -lc++ -lc++abi -lunwind -lc-printscan-long-double -Wl,-z,muldefs $(PYTHON_WRAPPED:%=-Wl,--wrap=%)" \
 	  -W $(SRC)/python/Programs/python.c python
-	$(SRC)/wasi-sdk/bin/llvm-strip python -o $@
+	$(SRC)/wasi-sdk/bin/llvm-strip python -o python.stripped
+	node $(CURDIR)/deps/python/symbols-on-demand.mjs python.stripped $@ _start wasi_thread_start malloc
 	for name in python python3.14; do ln -sf python3 $(OUT)/bin/$$name; done
 
 MATPLOTLIB_FONTS := $(OUT)/guest/fontlist-v390.json

@@ -51,9 +51,26 @@ function describe(module) {
   return library;
 }
 
+const constant = (value) => new WebAssembly.Global({ value: 'i32' }, value);
+const mutable = (value) => new WebAssembly.Global({ value: 'i32', mutable: true }, value);
+
+function symbolsOf({ module, instance }) {
+  const { symbols: table, load_symbols: load, ...exports } = instance.exports;
+  const { functions, variables } = JSON.parse(decoder.decode(WebAssembly.Module.customSections(module, 'client-ide.symbols')[0]));
+  table.grow(functions.length);
+  load();
+  const positions = new Map(functions.map((name, position) => [name, position]));
+  return (symbol) => {
+    if (positions.has(symbol)) return table.get(positions.get(symbol));
+    if (Object.hasOwn(variables, symbol)) return constant(variables[symbol]);
+    return exports[symbol];
+  };
+}
+
 export default (program) => {
   const libraries = new Map();
   let indexes;
+  let symbolOfProgram;
 
   const view = () => new DataView(program.memory.buffer);
   const textAt = (address) => {
@@ -93,9 +110,9 @@ export default (program) => {
     const { size, alignment, entries, needed, optional } = describe(module);
     for (const library of needed) if (!libraries.has(library)) throw new LackingLibrary(library);
 
-    const scopes = [exports, ...needed.map((library) => libraries.get(library))];
+    symbolOfProgram ??= symbolsOf(program);
     const find = (symbol) => {
-      const found = exports[`__wrap_${symbol}`] ?? scopes.find((scope) => symbol in scope)?.[symbol];
+      const found = symbolOfProgram(`__wrap_${symbol}`) ?? symbolOfProgram(symbol) ?? needed.map((library) => libraries.get(library)[symbol]).find((each) => each !== undefined);
       if (found === undefined && !optional.has(symbol)) throw new Error(`it lacks ${symbol}`);
       return found;
     };
@@ -117,8 +134,6 @@ export default (program) => {
       indexes.set(target, tableBase + entries + position);
     });
 
-    const constant = (value) => new WebAssembly.Global({ value: 'i32' }, value);
-    const variable = (value) => new WebAssembly.Global({ value: 'i32', mutable: true }, value);
     const imports = {
       env: { memory: program.memory, __indirect_function_table: table, __stack_pointer: exports.__stack_pointer, __memory_base: constant(memoryBase), __table_base: constant(tableBase) },
       [FUNCTION]: {},
@@ -126,8 +141,8 @@ export default (program) => {
     };
     for (const { module: from, name: symbol } of imported) {
       if (symbol in imports[from]) continue;
-      if (from === FUNCTION) imports[from][symbol] = variable(indexOf(table, find(symbol)) ?? 0);
-      else if (from === VARIABLE) imports[from][symbol] = variable(find(symbol)?.value ?? 0);
+      if (from === FUNCTION) imports[from][symbol] = mutable(indexOf(table, find(symbol)) ?? 0);
+      else if (from === VARIABLE) imports[from][symbol] = mutable(find(symbol)?.value ?? 0);
       else imports[from][symbol] = find(symbol) ?? (() => { throw new Error(`there is no ${symbol}`); });
     }
 
