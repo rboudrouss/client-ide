@@ -1,3 +1,4 @@
+#include <Python.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -22,6 +23,9 @@ struct library {
 
 __attribute__((import_module("client-ide"), import_name("link")))
 enum link_status link_module(const void *bytes, size_t size, struct library *library, library_function *function, char *message, size_t room);
+
+__attribute__((import_module("client-ide"), import_name("count_parameters")))
+int count_parameters(PyCFunctionWithKeywords function);
 
 static struct library *_Atomic first;
 static _Thread_local struct library *last_linked;
@@ -76,6 +80,29 @@ void link_missing_libraries(void) {
   }
 }
 
+uintptr_t _PyWasi_FirstLinkedFunction = UINTPTR_MAX;
+
+PyObject *_PyWasi_TrampolineCall(PyCFunctionWithKeywords function, PyObject *self, PyObject *args, PyObject *keywords) {
+  static signed char *counts;
+  static size_t known;
+  size_t index = (uintptr_t)function - _PyWasi_FirstLinkedFunction;
+  if (index >= known) {
+    size_t wanted = (index + 1) * 2;
+    signed char *larger = realloc(counts, wanted);
+    if (!larger) return PyErr_NoMemory();
+    memset(larger + known, -1, wanted - known);
+    counts = larger;
+    known = wanted;
+  }
+  if (counts[index] < 0) counts[index] = count_parameters(function);
+  switch (counts[index]) {
+    case 0: return ((PyObject *(*)(void))function)();
+    case 1: return ((PyObject *(*)(PyObject *))function)(self);
+    case 2: return ((PyObject *(*)(PyObject *, PyObject *))function)(self, args);
+    default: return function(self, args, keywords);
+  }
+}
+
 static void discard(struct library *library) {
   free((char *)library->name);
   free((char *)library->path);
@@ -91,7 +118,10 @@ library_function link_library(const char *name, const char *path, const char *sy
   library->path = strdup(path);
   library->symbol = symbol ? strdup(symbol) : NULL;
   library_function function;
-  if (link_with_needed(library, &function)) return function;
+  if (link_with_needed(library, &function)) {
+    if (library->table < _PyWasi_FirstLinkedFunction) _PyWasi_FirstLinkedFunction = library->table;
+    return function;
+  }
   discard(library);
   return NULL;
 }

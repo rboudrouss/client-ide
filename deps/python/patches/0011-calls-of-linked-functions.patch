@@ -1,0 +1,57 @@
+--- a/Include/internal/pycore_emscripten_trampoline.h
++++ b/Include/internal/pycore_emscripten_trampoline.h
+@@ -48,6 +48,43 @@
+                          (PyObject*)(closure), NULL)
+ 
+ 
++#elif defined(__wasi__)
++
++// Only the functions of libraries linked at run time need it: those of the program come before them in the table.
++extern uintptr_t _PyWasi_FirstLinkedFunction;
++
++PyObject*
++_PyWasi_TrampolineCall(PyCFunctionWithKeywords func,
++                       PyObject* self,
++                       PyObject* args,
++                       PyObject* kw);
++
++#define _PyWasi_IsLinked(func) \
++    ((uintptr_t)(func) >= _PyWasi_FirstLinkedFunction)
++
++#define _PyWasi_CAST(func) \
++    ((PyCFunctionWithKeywords)(void(*)(void))(func))
++
++#define _PyCFunction_TrampolineCall(meth, self, args) \
++    (_PyWasi_IsLinked(meth) \
++     ? _PyWasi_TrampolineCall(_PyWasi_CAST(meth), (self), (args), NULL) \
++     : (meth)((self), (args)))
++
++#define _PyCFunctionWithKeywords_TrampolineCall(meth, self, args, kw) \
++    (_PyWasi_IsLinked(meth) \
++     ? _PyWasi_TrampolineCall((meth), (self), (args), (kw)) \
++     : (meth)((self), (args), (kw)))
++
++#define descr_set_trampoline_call(set, obj, value, closure) \
++    (_PyWasi_IsLinked(set) \
++     ? (int)_PyWasi_TrampolineCall(_PyWasi_CAST(set), (obj), (value), (PyObject*)(closure)) \
++     : (set)((obj), (value), (closure)))
++
++#define descr_get_trampoline_call(get, obj, closure) \
++    (_PyWasi_IsLinked(get) \
++     ? _PyWasi_TrampolineCall(_PyWasi_CAST(get), (obj), (PyObject*)(closure), NULL) \
++     : (get)((obj), (closure)))
++
+ #else // defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE)
+ 
+ #define _PyCFunction_TrampolineCall(meth, self, args) \
+--- a/Include/internal/pycore_object.h
++++ b/Include/internal/pycore_object.h
+@@ -1000,7 +1000,7 @@
+  * Third party code unintentionally rely on problematic fpcasts. The call
+  * trampoline mitigates common occurrences of bad fpcasts on Emscripten.
+  */
+-#if !(defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE))
++#if !(defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE)) && !defined(__wasi__)
+ #define _PyCFunction_TrampolineCall(meth, self, args) \
+     (meth)((self), (args))
+ #define _PyCFunctionWithKeywords_TrampolineCall(meth, self, args, kw) \

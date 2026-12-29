@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Compile the extensions of installed Python packages to WebAssembly, next to those for Linux."""
+import argparse
+import base64
+import csv
+import hashlib
+import importlib.metadata
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+SDK = pathlib.Path(__file__).resolve().parent.parent
+SUFFIX = '.wasm32.so'
+MAGIC = b'\0asm'
+VIRTUAL_ENVIRONMENT = '.venv/bin/python'
+BUILT_IN = set((SDK / 'python-packages').read_text().split())
+
+
+def compiled_path(path):
+    return path.with_name(path.name.partition('.')[0] + SUFFIX)
+
+
+def is_webassembly(path):
+    with open(path, 'rb') as file:
+        return file.read(len(MAGIC)) == MAGIC
+
+
+def extensions_of(distribution):
+    paths = [pathlib.Path(distribution.locate_file(file)) for file in distribution.files or [] if file.suffix == '.so']
+    return [path for path in paths if not path.name.startswith('lib') and path.exists() and not is_webassembly(path)]
+
+
+def is_built_in(distribution):
+    return bool(distribution.name) and f'{re.sub(r"[-_.]+", "-", distribution.name).lower()}-{distribution.version}' in BUILT_IN
+
+
+def lacks_compiled(distribution):
+    return not is_built_in(distribution) and any(not compiled_path(path).exists() for path in extensions_of(distribution))
+
+
+def record(distribution, paths):
+    root = pathlib.Path(distribution.locate_file(''))
+    with open(distribution.locate_file(next(file for file in distribution.files if file.name == 'RECORD')), 'a', newline='') as file:
+        for path in paths:
+            content = path.read_bytes()
+            digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b'=').decode()
+            csv.writer(file, lineterminator='\n').writerow([path.relative_to(root).as_posix(), f'sha256={digest}', len(content)])
+
+
+def compile_extensions(distribution):
+    name = distribution.name
+    with tempfile.TemporaryDirectory() as directory:
+        command = [sys.executable, '-m', 'pip', 'wheel', '--no-deps', '--no-cache-dir', '--no-binary', name, '--wheel-dir', directory, f'{name}=={distribution.version}']
+        if subprocess.run(command).returncode:
+            return f'{name} does not compile to WebAssembly.'
+        added = []
+        with zipfile.ZipFile(next(pathlib.Path(directory).glob('*.whl'))) as wheel:
+            for member in wheel.namelist():
+                content = wheel.read(member) if member.endswith('.so') else b''
+                if not content.startswith(MAGIC):
+                    continue
+                target = compiled_path(pathlib.Path(distribution.locate_file(member)))
+                if not target.exists():
+                    added.append(target)
+                target.write_bytes(content)
+    record(distribution, added)
+    if lacks_compiled(distribution):
+        return f'The extensions of {name} do not all compile to WebAssembly.'
+    print(f'{name} runs natively from now on.')
+    return None
+
+
+def main():
+    if sys.prefix == sys.base_prefix and os.path.exists(VIRTUAL_ENVIRONMENT):
+        os.execv(VIRTUAL_ENVIRONMENT, [VIRTUAL_ENVIRONMENT, *sys.argv])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('packages', nargs='*', help='those installed which only have extensions for Linux by default')
+    names = parser.parse_args().packages
+    try:
+        distributions = [importlib.metadata.distribution(name) for name in names] or [each for each in importlib.metadata.distributions() if lacks_compiled(each)]
+    except importlib.metadata.PackageNotFoundError as error:
+        sys.exit(f'{error} is not installed.')
+    problems = [problem for distribution in distributions if not is_built_in(distribution) and (problem := compile_extensions(distribution))]
+    if problems:
+        sys.exit('\n'.join(problems))
+
+
+main()

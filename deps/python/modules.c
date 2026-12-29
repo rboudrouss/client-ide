@@ -8,6 +8,7 @@
 #include "libraries.h"
 #include "program.h"
 #include "module_ssl.h"
+#include "module_sysconfigdata.h"
 #include "module_mmap.h"
 #include "module_readline.h"
 #include "module_multiprocessing.h"
@@ -48,6 +49,7 @@ static const struct _frozen modules[] = {
   { "mmap", _Py_M__mmap, sizeof _Py_M__mmap, 0 },
   { "_multiprocessing", _Py_M___multiprocessing, sizeof _Py_M___multiprocessing, 0 },
   { "_posixshmem", _Py_M___posixshmem, sizeof _Py_M___posixshmem, 0 },
+  { "_sysconfigdata__linux_aarch64-linux-musl", _Py_M__sysconfigdata, sizeof _Py_M__sysconfigdata, 0 },
   { "readline", _Py_M__readline, sizeof _Py_M__readline, 0 },
   { "multiprocessing.heap", _Py_M__heap, sizeof _Py_M__heap, 0 },
   { "multiprocessing.context", _Py_M__context, sizeof _Py_M__context, 0 },
@@ -62,6 +64,7 @@ static const char *const HARMLESS[] = {
 };
 
 static bool has_effects, lacks_extension;
+static char first_lacking[PATH_MAX];
 
 static void start_again_on_linux(void);
 
@@ -137,6 +140,7 @@ static void start_again_on_linux(void) {
   if (!started) return PyErr_Clear();
   argv[0] = starts_with(started, NATIVE_DIRECTORY) ? LINUX_PYTHON : (char *)started;
   PyRun_SimpleString(STOP_RESOURCE_TRACKER);
+  if (*first_lacking && isatty(STDERR_FILENO)) dprintf(STDERR_FILENO, "\033[2m%s is compiled for Linux only, so this program is emulated: \"compile-extensions %s\" makes it native.\033[0m\n", first_lacking, first_lacking);
   execv(LINUX_PYTHON, argv);
 }
 
@@ -165,11 +169,23 @@ static dl_funcptr find_extension(const char *path) {
   return NULL;
 }
 
+static bool is_webassembly(const char *path) {
+  char magic[4];
+  int file = open(path, O_RDONLY);
+  if (file < 0) return false;
+  bool is_module = read(file, magic, sizeof magic) == sizeof magic && memcmp(magic, "\0asm", sizeof magic) == 0;
+  close(file);
+  return is_module;
+}
+
 static dl_funcptr find_library(const char *name, const char *path) {
   const char *file = strrchr(path, '/'), *dot = strchr(file ? file : path, '.');
   if (!file || !dot) return NULL;
   char symbol[NAME_MAX], library[PATH_MAX];
   snprintf(symbol, sizeof symbol, "PyInit_%s", name);
+  snprintf(library, sizeof library, "%.*s.wasm32.so", (int)(dot - path), path);
+  if (is_webassembly(library)) return link_library(path, library, symbol);
+  if (is_webassembly(path)) return link_library(path, path, symbol);
   for (const char *start = file; start; start = start > path ? memrchr(path, '/', start - path) : NULL) {
     for (size_t i = 0; i < Py_ARRAY_LENGTH(packages); i++) {
       snprintf(library, sizeof library, SHARED_LIBRARIES "%s%.*s.so", packages[i], (int)(dot - start), start);
@@ -179,11 +195,19 @@ static dl_funcptr find_library(const char *name, const char *path) {
   return NULL;
 }
 
+static void note_lacking(const char *path) {
+  const char *packages = strstr(path, "-packages/");
+  if (!packages) return;
+  packages += strlen("-packages/");
+  snprintf(first_lacking, sizeof first_lacking, "%.*s", (int)strcspn(packages, "/."), packages);
+}
+
 dl_funcptr __real__PyImport_FindSharedFuncptr(const char *prefix, const char *name, const char *path, FILE *file);
 dl_funcptr __wrap__PyImport_FindSharedFuncptr(const char *prefix, const char *name, const char *path, FILE *file) {
   dl_funcptr extension = find_extension(path);
   if (!extension) extension = find_library(name, path);
   if (extension) return extension;
+  if (!lacks_extension) note_lacking(path);
   lacks_extension = true;
   return __real__PyImport_FindSharedFuncptr(prefix, name, path, file);
 }

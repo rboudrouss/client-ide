@@ -29,7 +29,7 @@ await check(`
   mount --bind / /tmp/root
   mkdir -p /tmp/root/opt/wasm
   rm -f /tmp/root/etc/profile.d/wasm.sh
-  cp -a /opt/wasm/bin /opt/wasm/lib /opt/wasm/go /tmp/root/opt/wasm
+  cp -a /opt/wasm/bin /opt/wasm/lib /opt/wasm/sdk /opt/wasm/go /tmp/root/opt/wasm
   cp -a /opt/wasm/stubs/. /tmp/root/opt/wasm
   install -D /opt/wasm/guest/files /tmp/root/usr/lib/client-ide/files
   install -D /opt/wasm/guest/wlandr /tmp/root/usr/lib/client-ide/wlandr
@@ -37,6 +37,7 @@ await check(`
   install -D /opt/wasm/guest/nil /tmp/root/usr/local/bin/nil
   install -D -m 755 /mnt/guest/apk /tmp/root/usr/local/bin/apk
   install -D -m 755 /mnt/guest/nix /tmp/root/usr/local/bin/nix
+  ln -s /opt/wasm/sdk/bin/compile-extensions /tmp/root/usr/local/bin/compile-extensions
   for name in nix-build nix-env nix-instantiate nix-shell; do ln -s nix /tmp/root/usr/local/bin/$name; done
   install -D -m 644 /mnt/guest/nix.conf /tmp/root/etc/nix/nix.conf
   rm -f /tmp/root/etc/profile.d/nix-*.sh

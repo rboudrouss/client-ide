@@ -12,7 +12,7 @@ const encoder = new TextEncoder();
 
 class LackingLibrary extends Error {}
 
-export function describe(module) {
+function describe(module) {
   const [section] = WebAssembly.Module.customSections(module, 'dylink.0');
   if (!section) throw new Error('it is not a shared library');
   const bytes = new Uint8Array(section);
@@ -152,6 +152,8 @@ export default (program) => {
   }
 
   return {
+    count_parameters: (index) => program.instance.exports.__indirect_function_table.get(index).length,
+
     link(address, size, record, result, message, room) {
       let text;
       let status;

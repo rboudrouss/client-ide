@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHttpNetwork } from '../web/src/network/backend.js';
 import { startVm } from '../vm/vm.mjs';
@@ -50,6 +51,12 @@ await compare('models', 'PYTHONPATH=/tmp/arrays/lib/python3.14/site-packages');
 await check('/tmp/arrays/bin/pip install -q --disable-pip-version-check scipy');
 await test('SciPy comes with the version which is native', '/tmp/arrays/bin/python -c "import scipy.linalg, sys; print(scipy.__version__, scipy.linalg.det([[1, 2], [3, 5]]), sys.maxsize)"', '1.18.1 -1.0 2147483647\n');
 await compare('science', 'PYTHONWARNINGS=ignore PYTHONPATH=/tmp/arrays/lib/python3.14/site-packages');
+await check('/tmp/arrays/bin/pip install -q --disable-pip-version-check scikit-learn');
+await test('scikit-learn prints the same as on x86-64', 'PYTHONWARNINGS=ignore /tmp/arrays/bin/python /mnt/python/learning.py', readFileSync(join(import.meta.dirname, 'python/learning.txt'), 'utf8'));
+await test('extensions in C and C++ are compiled from their sources', '/tmp/arrays/bin/pip install -q --disable-pip-version-check --no-binary msgpack,kiwisolver msgpack kiwisolver==1.4.9 --ignore-installed && /tmp/arrays/bin/python /mnt/python/compiled.py', "[1, 'a', 2.5] 3.0 refused 2147483647\n");
+await test('those installed for Linux are too', '/tmp/arrays/bin/pip install -q --disable-pip-version-check regex && /tmp/arrays/bin/python /opt/wasm/sdk/bin/compile-extensions && /tmp/arrays/bin/python -c "import regex, sys; print(len(regex.findall(str(1), str(1121))), sys.maxsize)"', /^regex runs natively from now on\.\n3 2147483647\n/m);
+await test('and still run on Linux', '/tmp/arrays/bin/python -c "import regex, sys, ctypes; ctypes.CDLL(\'libc.so.6\'); print(len(regex.findall(str(1), str(1121))), sys.maxsize > 2 ** 32)"', '3 True\n');
+await test('pip removes both', '/tmp/arrays/bin/pip uninstall -q -y regex && ls -d /tmp/arrays/lib/python3.14/site-packages/regex* || echo none', 'none\n');
 await test('unless another one is asked', 'pip download -q --disable-pip-version-check --no-deps -d /tmp/other "numpy>2.4.6" && ls /tmp/other', /^numpy-(?!2\.4\.6)/);
 await test('zstd', `python3 -c "from compression import zstd; print(zstd.decompress(zstd.compress(b'text' * 1000)) == b'text' * 1000)"`, 'True\n');
 await test('too deep a recursion is an exception', 'python3 /mnt/python/recursion.py', '50000\n50000\n');
