@@ -33,7 +33,7 @@ export async function storeOpened({ digest, name = '', files, origin, ...rest })
     fs.mkdirp(`/${path}`.slice(0, path.lastIndexOf('/') + 1) || '/');
     fs.writeFile(`/${path}`, content, { mode });
   }
-  for (const entry of fs.list('/')) markChanged(`/${entry}`);
+  for (const entry of fs.list('/')) markChanged(`/${entry}`, true);
   await flush();
   return project;
 }

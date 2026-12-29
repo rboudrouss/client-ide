@@ -54,22 +54,23 @@ export async function openProject(name, initialFiles) {
     else fs.writeFile(path, content, { mode });
   });
 
-  const changed = new Set();
+  const changed = new Map();
+  const directories = new Set(paths.filter((path, i) => entries[i].type === 'dir'));
   const project = { fs, isNew: !paths.length };
   let timer;
   let lastSave = 0;
 
-  const save = (store, path) => {
-    const attributes = fs.stat(path);
-    store.delete(path);
-    if (attributes?.type !== 'dir') store.delete(below(path));
-    if (!attributes) return;
-    const { type, mode } = attributes;
+  const save = (store, path, isWhole) => {
+    const { type, mode } = fs.stat(path) ?? {};
+    if (!type) store.delete(path);
+    if (directories.has(path) && (isWhole || type !== 'dir')) store.delete(below(path));
+    if (type !== 'dir') directories.delete(path);
     if (type === 'file') store.put({ type, mode, content: fs.readFile(path) }, path);
     else if (type === 'symlink') store.put({ type, target: fs.readlink(path) }, path);
-    else {
+    else if (type === 'dir') {
+      directories.add(path);
       store.put({ type, mode }, path);
-      for (const name of fs.list(path)) save(store, `${path}/${name}`);
+      if (isWhole) for (const name of fs.list(path)) save(store, `${path}/${name}`, true);
     }
   };
 
@@ -86,25 +87,25 @@ export async function openProject(name, initialFiles) {
     lastSave = Date.now();
     const store = database.transaction(STORE, 'readwrite').objectStore(STORE);
     const saved = [...changed];
-    for (const path of saved) save(store, path);
+    for (const [path, isWhole] of saved) save(store, path, isWhole);
     changed.clear();
     return new Promise((resolve, reject) => {
       store.transaction.oncomplete = resolve;
       store.transaction.onabort = () => {
-        saved.forEach((path) => changed.add(path));
+        saved.forEach(([path, isWhole]) => changed.set(path, isWhole || changed.get(path)));
         project.onFailure?.(store.transaction.error);
         reject(store.transaction.error);
       };
     });
   };
 
-  const markChanged = (path) => {
+  const markChanged = (path, isWhole = false) => {
     if (path === '/' || REBUILT.test(path)) return;
-    changed.add(path);
+    changed.set(path, isWhole || changed.get(path));
     timer ??= setTimeout(() => flush().catch(() => {}), Math.max(0, lastSave + SAVE_DELAY - Date.now()));
   };
 
   Object.assign(project, { flush, markChanged, forgetChanges });
-  if (project.isNew) for (const name of fs.list('/')) markChanged(`/${name}`);
+  if (project.isNew) for (const name of fs.list('/')) markChanged(`/${name}`, true);
   return project;
 }
