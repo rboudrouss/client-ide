@@ -44,7 +44,7 @@ Emulated programs that compute a lot are slow: the server of `redhat.java` takes
 
 ## Usage
 
-Needs Node 26+, pnpm, cmake, ninja, rsync and rustup, and for the OCaml tools [emsdk](https://github.com/emscripten-core/emsdk) in `~/tools/emsdk` and an opam switch:
+Needs Node 26+, pnpm, cmake, ninja, rsync, rustup, clang 21+, bc, bison, flex and e2fsprogs, and for the OCaml tools [emsdk](https://github.com/emscripten-core/emsdk) in `~/tools/emsdk` and an opam switch:
 
 ```sh
 opam switch create client-ide --no-switch ocaml-base-compiler.4.14.4
@@ -66,6 +66,8 @@ make container       # an image that serves the IDE on port 8080
 make deploy          # push it to CONTAINER and deploy the Coolify application COOLIFY_APP
 SITE=https://ide.rboud.com/ node tests/ide.mjs   # drive a deployed IDE in Chromium
 ```
+
+unkernel and its Linux are built from their sources: the optimizer that made the kernel published on 11 December had removed its memory fences, and a program could wait for ever for data that had already come.
 
 An untracked `config.mk` may set the variables at the top of the `Makefile` (`BUILD`, `JOBS`, `EXTRA_PATH`, `COOLIFY_APP`…).
 

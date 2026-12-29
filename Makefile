@@ -259,7 +259,27 @@ POSIX_WRAPPED := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff abort accept 
   usleep
 POSIX_REAL := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff chdir inet_ntop inet_pton sysconf
 
-unkernel: $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
+UNKERNEL_PACKAGE := $(OUT)/unkernel/package/package.json
+unkernel: $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE)
+
+KERNEL := $(BUILD)/kernel
+KERNEL_OUT := $(KERNEL)/vendor/build
+$(KERNEL)/.linked: $(UNKERNEL)/.fetched
+	mkdir -p $(KERNEL)/vendor
+	ln -sfn $(KERNEL)/vendor $(UNKERNEL)/vendor
+	touch $@
+
+$(KERNEL_OUT)/bundle/unkernel.wasm: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched | $(KERNEL)/.linked
+	for step in kernel smp datadisk base; do ZIG=$(SRC)/zig/zig JOBS=$(JOBS) $(NICE) $(UNKERNEL)/kernel/build.sh $$step; done
+
+$(UNKERNEL_PACKAGE): $(KERNEL_OUT)/bundle/unkernel.wasm pnpm-lock.yaml
+	published=$(CURDIR)/node_modules/unkernel
+	cd $(UNKERNEL)
+	pnpm install --frozen-lockfile --ignore-scripts --filter .
+	UNKERNEL_GL=$$published/dist UNKERNEL_VK=$$published/dist/kwvk-naga.wasm $(NICE) node_modules/.bin/obuild
+	mkdir -p $(@D)
+	cp -r dist $(@D)
+	cp $$published/package.json $@
 
 UNPACK := $(BUILD)/unpack
 SYSROOT := $(SRC)/wasi-sdk/share/wasi-sysroot
@@ -284,10 +304,10 @@ $(OUT)/unkernel/kwwasi: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
 	$(SRC)/zig/zig cc -target aarch64-linux-musl -mcpu=generic -static -O2 -s -o $@ $(UNKERNEL)/guest/src/kwwasi.c
 
 $(OUT)/unkernel/node/wasi.mjs: $(UNKERNEL)/.fetched
-	sed -i 's/wasi-entry\.ts"/wasi-entry.mjs"/' $(UNKERNEL)/js/node/wasi.ts $(UNKERNEL)/js/web/wasi.ts
 	for platform in node web; do
 	  node_modules/.bin/esbuild $(UNKERNEL)/js/$$platform/*wasi.ts $(UNKERNEL)/js/$$platform/*wasi-entry.ts \
 	    --bundle --format=esm --target=es2024 --external:node:* --out-extension:.js=.mjs --outdir=$(OUT)/unkernel/$$platform
+	  sed -i 's/wasi-entry\.ts"/wasi-entry.mjs"/' $(OUT)/unkernel/$$platform/*wasi.mjs
 	done
 
 $(POSIX)/threads/% $(OUT)/bin/clangd: THREADS_FLAGS := --target=wasm32-wasip1-threads -pthread
@@ -890,7 +910,7 @@ image: $(OUT)/image.erofs
 
 EROFS_TOOLS := $(UNKERNEL)/vendor/toolchain/erofs-utils/bin
 
-$(EROFS_TOOLS)/mkfs.erofs: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
+$(EROFS_TOOLS)/mkfs.erofs: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched | $(KERNEL)/.linked
 	PATH="$(SRC)/zig:$$PATH" $(NICE) $(UNKERNEL)/guest/tools/erofs-utils.sh
 	touch $@
 
@@ -905,11 +925,11 @@ $(OUT)/guest/wlandr: node_modules/wland/dist/wlandr-linux-arm64.br
 	node -e 'process.stdout.write(zlib.brotliDecompressSync(fs.readFileSync(process.argv[1])))' $< > $@
 	chmod 755 $@
 
-$(OUT)/guest/libgallium.so: vm/mesa.mjs $(SRC)/mesa/.fetched $(OUT)/bin/llvm | $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
+$(OUT)/guest/libgallium.so: vm/mesa.mjs $(SRC)/mesa/.fetched $(OUT)/bin/llvm | $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE)
 	mkdir -p $(BUILD)/mesa $(@D)
 	$(NICE) node vm/mesa.mjs $(OUT) $(SRC)/mesa $(BUILD)/mesa $@
 
-$(BUILD)/nil/bin/nix: vm/nix-answers.mjs | vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
+$(BUILD)/nil/bin/nix: vm/nix-answers.mjs | vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE)
 	mkdir -p $(@D)
 	$(NICE) node vm/nix-answers.mjs $(OUT) $@
 
@@ -931,13 +951,13 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
-$(MATPLOTLIB_FONTS): vm/font-list.mjs | vm/vm.mjs $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/python3 $(OUT)/programs.json
+$(MATPLOTLIB_FONTS): vm/font-list.mjs | vm/vm.mjs $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE) $(OUT)/bin/python3 $(OUT)/programs.json
 	$(NICE) node vm/font-list.mjs $(OUT) $@
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/git $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILT) $(OUT)/sdk/.built | $(OUT)/programs.json
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/git $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILT) $(OUT)/sdk/.built | $(OUT)/programs.json $(UNKERNEL_PACKAGE)
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
-$(OUT)/image.erofs: $(BUILD)/image.tar $(OUT)/programs.json vm/restub.py vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
+$(OUT)/image.erofs: $(BUILD)/image.tar $(OUT)/programs.json vm/restub.py vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs $(UNKERNEL_PACKAGE)
 	python3 vm/restub.py $< $(OUT)/stubs
 	$(NICE) node vm/pack.mjs $(OUT) $(UNKERNEL) $< $@
 
@@ -961,7 +981,7 @@ $(DEBUGGERS): $(wildcard extensions/debuggers/*)
 	cp $^ $(@D)
 VSCODE_EXTENSIONS := $(DEBUGGERS) $(GIT_EXTENSION) $(TYPESCRIPT_EXTENSION) $(GITHUB_EXTENSION)
 
-$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs $(OUT)/unpack/unpack.wasm $(OUT)/node/codec.wasm
+$(OUT)/site/index.html: web/index.html web/ports.html web/vite.config.mjs web/files.mjs web/proxied-hosts.json $(shell find web/src -type f) vm/stub.mjs pnpm-lock.yaml $(VSCODE_EXTENSIONS) $(PROGRAMS) $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE) $(OUT)/unpack/unpack.wasm $(OUT)/node/codec.wasm
 	$(NICE) $(VITE) build -c web/vite.config.mjs
 
 dev: image $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(VSCODE_EXTENSIONS) $(PROGRAMS)

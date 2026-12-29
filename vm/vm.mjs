@@ -2,17 +2,18 @@ import { mkdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createKernel, directBackend, fetchDistro, nodeFs, policyBackend } from 'unkernel';
 import { TRUST } from '../web/src/network/trust.js';
 
 const ALLOWED_HOSTS = new Set(['dl-cdn.alpinelinux.org']);
 const TOOLS = '/opt/wasm';
+export const builtUnkernel = (out) => import(pathToFileURL(join(out, 'unkernel/package/dist/node.mjs')));
 export const PROGRAM_IMPORTS = { 'client-ide': new URL('../web/src/machine/dynamic-linker.js', import.meta.url) };
 const PATH = `${TOOLS}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 const ENVIRONMENT = { PATH, DUNE_JOBS: String(availableParallelism()), GOFLAGS: `-p=${availableParallelism()}` };
 
 export async function startVm({ out, files, apkCache = join(out, '../apk-cache'), mounts = {}, packages = [], certificate, ...options }) {
   mkdirSync(apkCache, { recursive: true });
+  const { createKernel, directBackend, fetchDistro, nodeFs, policyBackend } = await builtUnkernel(out);
   const { laneSetup, serveWasiPrograms } = await import(pathToFileURL(join(out, 'unkernel/node/wasi.mjs')));
   const vm = await createKernel({
     distro: await fetchDistro('alpine'),

@@ -3,14 +3,14 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unl
 import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createKernel, FileDisk } from 'unkernel';
 import { startServer } from '../tests/lsp.mjs';
 import { EXAMPLE } from '../web/src/example.js';
 import { GUEST_SERVERS } from '../web/src/servers.js';
 import { addressIn } from './stub.mjs';
-import { PROGRAM_IMPORTS } from './vm.mjs';
+import { builtUnkernel, PROGRAM_IMPORTS } from './vm.mjs';
 
 const [out, unkernel, tar, image] = process.argv.slice(2);
+const { createKernel, FileDisk } = await builtUnkernel(out);
 const work = join(dirname(tar), 'image');
 const RAW = join(work, 'raw.erofs'), ORDERED = join(work, 'ordered.tar'), LIST = join(work, 'files'), TRACE = join(work, 'trace'), PACKED = join(work, 'packed.erofs');
 const PROJECT = '/home/user/project';
