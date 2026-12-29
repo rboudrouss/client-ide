@@ -808,11 +808,11 @@ $(OUT)/guest/wlandr: node_modules/wland/dist/wlandr-linux-arm64.br
 	node -e 'process.stdout.write(zlib.brotliDecompressSync(fs.readFileSync(process.argv[1])))' $< > $@
 	chmod 755 $@
 
-$(OUT)/guest/libgallium.so: vm/mesa.mjs $(SRC)/mesa/.fetched $(OUT)/bin/llvm $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
+$(OUT)/guest/libgallium.so: vm/mesa.mjs $(SRC)/mesa/.fetched $(OUT)/bin/llvm | $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
 	mkdir -p $(BUILD)/mesa $(@D)
 	$(NICE) node vm/mesa.mjs $(OUT) $(SRC)/mesa $(BUILD)/mesa $@
 
-$(BUILD)/nil/bin/nix: vm/nix-answers.mjs vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
+$(BUILD)/nil/bin/nix: vm/nix-answers.mjs | vm/vm.mjs $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
 	mkdir -p $(@D)
 	$(NICE) node vm/nix-answers.mjs $(OUT) $@
 
@@ -834,7 +834,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
-$(MATPLOTLIB_FONTS): vm/font-list.mjs vm/vm.mjs $(OUT)/unkernel/node/wasi.mjs | $(OUT)/bin/python3 $(OUT)/programs.json
+$(MATPLOTLIB_FONTS): vm/font-list.mjs | vm/vm.mjs $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/python3 $(OUT)/programs.json
 	$(NICE) node vm/font-list.mjs $(OUT) $@
 
 $(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILD)/scipy.built | $(OUT)/programs.json
