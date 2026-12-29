@@ -1,0 +1,21 @@
+--- a/Lib/importlib/_bootstrap_external.py
++++ b/Lib/importlib/_bootstrap_external.py
+@@ -1386,6 +1386,9 @@
+                 init_filename = '__init__' + suffix
+                 full_path = _path_join(base_path, init_filename)
+                 if _path_isfile(full_path):
++                    if (loader_class is ExtensionFileLoader
++                            and _path_isfile(_path_join(base_path, '__init__.py'))):
++                        continue
+                     return self._get_spec(loader_class, fullname, full_path, [base_path], target)
+             else:
+                 # If a namespace package, return the path if we don't
+@@ -1399,6 +1402,8 @@
+                 return None
+             _bootstrap._verbose_message('trying {}', full_path, verbosity=2)
+             if cache_module + suffix in cache:
++                if loader_class is ExtensionFileLoader and cache_module + '.py' in cache:
++                    continue
+                 if _path_isfile(full_path):
+                     return self._get_spec(loader_class, fullname, full_path,
+                                           None, target)
