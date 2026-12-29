@@ -21,6 +21,7 @@ await test('node runs in the browser', () => prints('node -p process.execPath', 
 await test('it can run on Linux instead', () => prints('CLIENT_IDE_NODE=linux node -p process.execPath', '/usr/bin/node'));
 await test('options without an equivalent run on Linux', () => prints('node --check /dev/null && echo fine', 'fine'));
 await test('programs cannot read the storage of the site', () => prints('node -p "[typeof indexedDB, typeof caches, typeof Worker, Function(\'return typeof indexedDB\')()].join()"', 'undefined,undefined,undefined,undefined'));
+await test('functions made of text see what Node provides', () => prints('node -p "new Function(\'a\', \'return [a, process.argv.length, typeof Buffer, typeof global].join()\')(1)"', '1,1,function,object'));
 await test('arguments, the environment and exit codes', async () => {
   const { stdout, exitCode } = await run('A=b node -e "console.log(process.argv.slice(1).join(), process.env.A); process.exitCode = 4" x "y z"');
   deepStrictEqual([stdout, exitCode], ['x,y z b', 4]);
@@ -81,6 +82,13 @@ await test('ports keep a program alive until they are closed', async () => {
       setTimeout(() => workerData.postMessage('late'), 300);
     }
   `)}`, 'late');
+});
+await test('a child that is not waited for does not keep a program alive', async () => {
+  await script('unref.js', 'const child = require("node:child_process").spawn("cat"); child.stdout.on("data", (text) => { console.log(String(text)); child.unref(); child.stdin.unref?.(); child.stdout.unref(); child.stderr.unref(); }); child.stdin.write("read");');
+  await prints('timeout 5 node unref.js', 'read');
+  await prints('pidof cat || echo ended', 'ended');
+  await script('ref.js', 'const child = require("node:child_process").spawn("sh", ["-c", "sleep 0.3; echo late"]); child.stdout.on("data", (text) => console.log(String(text).trim())); child.unref(); child.stdout.unref(); child.ref();');
+  await prints('timeout 5 node ref.js', 'late');
 });
 await test('a server and signals', async () => {
   const server = await script('server.mjs', `

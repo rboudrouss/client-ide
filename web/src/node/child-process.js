@@ -40,8 +40,13 @@ export function createChildProcess(runtime) {
     stdin = null;
     stdout = null;
     stderr = null;
+    #hasEnded = false;
     #release = activity.hold();
-    ref() {}
+    ref() {
+      this.#release();
+      if (!this.#hasEnded) this.#release = activity.hold();
+    }
+
     unref() {
       this.#release();
     }
@@ -65,6 +70,7 @@ export function createChildProcess(runtime) {
 
     _ended(code, signal) {
       Object.assign(this, { exitCode: code, signalCode: signal });
+      this.#hasEnded = true;
       this.#release();
       this.emit('exit', code, signal);
       const open = [this.stdout, this.stderr].filter((stream) => stream && !stream.destroyed && !stream.readableEnded);

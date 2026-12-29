@@ -27,6 +27,7 @@ export class NodeHost {
   #children = new Map();
   #installed = new Map();
   #servers = new Set();
+  #inputs = new Set();
   #workers = new Set();
 
   constructor(machine, files, processes = machine) {
@@ -39,6 +40,7 @@ export class NodeHost {
     for (const stop of this.#watched.values()) stop();
     this.#watched.clear();
     for (const stop of this.#servers) stop();
+    for (const input of this.#inputs) input.abort();
     for (const worker of this.#workers) worker.terminate();
     this.#workers.clear();
   }
@@ -144,8 +146,15 @@ export class NodeHost {
     const child = this.#children.get(key);
     this.#children.delete(key);
     port.onmessage = ({ data: signal }) => child.kill(signal);
-    child.ended.then(({ type, code, signal }) => port.postMessage({ type, code, signal }));
-    const { stdin, stdout, stderr } = child;
+    const input = new AbortController();
+    this.#inputs.add(input);
+    child.ended.then(({ type, code, signal }) => {
+      this.#inputs.delete(input);
+      port.postMessage({ type, code, signal });
+    });
+    const { stdout, stderr } = child;
+    const { readable: written, writable: stdin } = new TransformStream();
+    written.pipeTo(child.stdin, { signal: input.signal, preventAbort: true }).catch(() => child.stdin.close()).catch(() => {});
     const connections = (await child.connections).map(({ readable, writable }) => ({ readable, writable }));
     return { result: { stdin, stdout, stderr, connections }, streams: [stdin, stdout, stderr, ...connections.flatMap(({ readable, writable }) => [readable, writable])] };
   }
