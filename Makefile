@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go git apk busybox image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go git apk busybox image site
+all: unkernel llvm ocaml python go git apk busybox sqlite image site
 
 -include config.mk
 
@@ -201,6 +201,9 @@ monocypher_SHA := 38d07179738c0c90677dba3ceb7a7b8496bcfea758ba1a53e803fed30ae087
 
 sqlite_URL := https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz
 sqlite_SHA := 1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
+
+linenoise_URL := https://github.com/antirez/linenoise/archive/refs/tags/2.0.tar.gz
+linenoise_SHA := 97ad7d4041e11d7fa395819fd773c1892dea89e5292342378a8345692ce89c29
 
 mesa_URL := https://archive.mesa3d.org/mesa-26.1.6.tar.xz
 mesa_SHA := 5296b88a0f1e012e2cb9ada150a2bbadf728ca81e5a4fb2ab43c83a4d2158606
@@ -845,6 +848,19 @@ $(OUT)/bin/busybox-wasm: $(BUSYBOX)/.fetched $(POSIX)/.installed $(shell find de
 	  AR=$(SRC)/wasi-sdk/bin/llvm-ar NM=$(SRC)/wasi-sdk/bin/llvm-nm CFLAGS='$(BUSYBOX_FLAGS)' cmd_busybox__='$(BUSYBOX_LINK)' busybox_unstripped
 	cp $(BUSYBOX)/busybox_unstripped $@
 
+SHELL_OPTIONS := THREADSAFE=0 DQS=0 OMIT_WAL OMIT_LOAD_EXTENSION MAX_MMAP_SIZE=0 ENABLE_FTS3 ENABLE_FTS3_PARENTHESIS ENABLE_FTS4 ENABLE_FTS5 ENABLE_RTREE ENABLE_GEOPOLY \
+  ENABLE_COLUMN_METADATA ENABLE_DBSTAT_VTAB ENABLE_DBPAGE_VTAB ENABLE_STMTVTAB ENABLE_BYTECODE_VTAB ENABLE_EXPLAIN_COMMENTS ENABLE_MATH_FUNCTIONS ENABLE_PERCENTILE \
+  ENABLE_PREUPDATE_HOOK ENABLE_SESSION ENABLE_STAT4
+SHELL_CC := $(NICE) $(WASI_CC) -O2 -D_WASI_EMULATED_MMAN -DHAVE_LINENOISE=1 $(SHELL_OPTIONS:%=-DSQLITE_%) -I$(SRC)/linenoise
+
+sqlite: $(OUT)/bin/sqlite3
+
+$(OUT)/bin/sqlite3: $(SRC)/sqlite/.fetched $(SRC)/linenoise/.fetched $(POSIX)/.installed deps/sqlite/pipes.c deps/sqlite/shell.h
+	mkdir -p $(@D) $(BUILD)/sqlite-shell
+	$(SHELL_CC) -I$(SRC)/sqlite -include deps/sqlite/shell.h -c $(SRC)/sqlite/shell.c -o $(BUILD)/sqlite-shell/shell.o
+	$(SHELL_CC) -c $(SRC)/sqlite/sqlite3.c -o $(BUILD)/sqlite-shell/sqlite3.o
+	$(WASI_CC) -O2 -Wl,--strip-all,-z,stack-size=1048576,--stack-first -o $@ $(BUILD)/sqlite-shell/*.o $(SRC)/linenoise/linenoise.c deps/sqlite/pipes.c -lwasi-emulated-mman
+
 OCAML_TOOLS := ocamlc ocamldep ocamllex ocamlmklib ocamlobjinfo ocamlopt
 WASI_WRAPPED := args_get args_sizes_get clock_res_get clock_time_get environ_get environ_sizes_get \
   fd_fdstat_get fd_pread fd_pwrite fd_read fd_seek fd_write random_get
@@ -969,7 +985,7 @@ $(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
 	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
 	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
@@ -1036,6 +1052,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/python.mjs $(OUT)
 	node tests/go.mjs $(OUT)
 	node tests/git-commands.mjs $(OUT)
+	node tests/sqlite-shell.mjs $(OUT)
 	node tests/gopls.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs
