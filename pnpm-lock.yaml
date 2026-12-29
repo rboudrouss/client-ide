@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
+  '@jspm/core@2.1.0': da8b7180ae5ebd5e48dc5116c2c226904dc891f5f4c4fd4896595c5658842222
   wland@0.1.0-261208-e72f4c9: aac16e99fd5666102742835b44943a78dfcf37275503989c91875f3b3aec1cee
 
 importers:
@@ -275,7 +276,7 @@ importers:
         version: 5.2.0
       '@jspm/core':
         specifier: 2.1.0
-        version: 2.1.0
+        version: 2.1.0(patch_hash=da8b7180ae5ebd5e48dc5116c2c226904dc891f5f4c4fd4896595c5658842222)
       '@tybys/wasm-util':
         specifier: 0.11.0
         version: 0.11.0
@@ -2483,7 +2484,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@jspm/core@2.1.0': {}
+  '@jspm/core@2.1.0(patch_hash=da8b7180ae5ebd5e48dc5116c2c226904dc891f5f4c4fd4896595c5658842222)': {}
 
   '@noble/hashes@2.5.1': {}
 

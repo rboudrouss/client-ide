@@ -1,0 +1,39 @@
+diff --git a/nodelibs/browser/chunk-DEMDiNwt.js b/nodelibs/browser/chunk-DEMDiNwt.js
+index 6724b7a..570161e 100644
+--- a/nodelibs/browser/chunk-DEMDiNwt.js
++++ b/nodelibs/browser/chunk-DEMDiNwt.js
+@@ -51,7 +51,7 @@ function nextTick (fun) {
+   }
+   queue.push(new Item(fun, args));
+   if (queue.length === 1 && !draining)
+-    setTimeout(drainQueue, 0);
++    queueMicrotask(drainQueue);
+ }
+ // v8 likes predictible objects
+ function Item(fun, array) {
+diff --git a/nodelibs/browser/chunk-b0rmRow7.js b/nodelibs/browser/chunk-b0rmRow7.js
+index 03825d9..5cc13eb 100644
+--- a/nodelibs/browser/chunk-b0rmRow7.js
++++ b/nodelibs/browser/chunk-b0rmRow7.js
+@@ -161,7 +161,7 @@ function dew() {
+     queue.push(new Item(fun, args));
+ 
+     if (queue.length === 1 && !draining) {
+-      runTimeout(drainQueue);
++      queueMicrotask(drainQueue);
+     }
+   }; // v8 likes predictible objects
+ 
+diff --git a/nodelibs/browser/process.js b/nodelibs/browser/process.js
+index da45a26..7630218 100644
+--- a/nodelibs/browser/process.js
++++ b/nodelibs/browser/process.js
+@@ -51,7 +51,7 @@ function nextTick (fun) {
+   }
+   queue.push(new Item(fun, args));
+   if (queue.length === 1 && !draining)
+-    setTimeout(drainQueue, 0);
++    queueMicrotask(drainQueue);
+ }
+ // v8 likes predictible objects
+ function Item(fun, array) {

@@ -2,3 +2,4 @@ allowBuilds:
   esbuild: true
 patchedDependencies:
   wland@0.1.0-261208-e72f4c9: deps/npm/wland@0.1.0-261208-e72f4c9.patch
+  '@jspm/core@2.1.0': deps/npm/@jspm/core@2.1.0.patch
