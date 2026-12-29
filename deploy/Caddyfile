@@ -25,6 +25,26 @@
 		respond "This machine is not running any more." 404
 	}
 
+	@webviews header_regexp ide Host ^([^.]+)-webviews\.(.+)$
+	handle @webviews {
+		header {
+			Cross-Origin-Embedder-Policy credentialless
+			Cross-Origin-Resource-Policy cross-origin
+			Content-Security-Policy "frame-ancestors 'self' https://{re.ide.1}.{re.ide.2}"
+			X-Content-Type-Options nosniff
+			Cache-Control "public, max-age=31536000, immutable"
+			-Server
+		}
+		@served path /assets/*
+		handle @served {
+			root * /srv
+			file_server {
+				precompressed br gzip
+			}
+		}
+		respond 404
+	}
+
 	handle @proxied {
 		header {
 			>Content-Security-Policy "sandbox; default-src 'none'"

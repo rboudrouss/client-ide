@@ -1,6 +1,6 @@
 import { openIde } from './browser.mjs';
 
-const { page, test, palette, inGuest, until, untilFile, guestReady, finish } = await openIde({ screenshots: process.argv[2], ignored: /Canceled/ });
+const { page, openPage, test, palette, inGuest, until, untilFile, guestReady, finish } = await openIde({ screenshots: process.argv[2], ignored: /Canceled/ });
 
 const notebook = (...cells) => JSON.stringify({
   cells: cells.map((source) => ({ cell_type: 'code', execution_count: null, metadata: {}, outputs: [], source })),
@@ -70,11 +70,22 @@ await test('a notebook uses the environment of its directory', async () => {
   await runAll();
   await untilFile('/tmp/prefix', '/home/user/project/.venv');
 });
-await test('a notebook with active content asks before it opens', async () => {
+await test('what a cell shows has no access to the IDE', async () => {
   await close();
-  await inGuest('cat > active.ipynb', JSON.stringify({ cells: [{ cell_type: 'markdown', metadata: {}, source: '<img src=x onerror="parent.stolen = 1">' }], metadata: {}, nbformat: 4, nbformat_minor: 5 }));
-  await page.getByRole('treeitem', { name: 'active.ipynb' }).click();
-  await page.getByText('Do you trust the authors of this notebook?').waitFor({ timeout: 20_000 });
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  await open('script.ipynb', `from IPython.display import HTML
+HTML('''<p id="verdict"></p><script>
+try { verdict.textContent = "read " + window.top.localStorage.length; } catch (error) { verdict.textContent = "refused: " + error.name; }
+</script>''')`);
+  await runAll();
+  await outputs.getByText('refused: SecurityError').waitFor({ timeout: 20_000 });
+});
+await test('a notebook of someone else with active content asks before it opens', async () => {
+  const other = await openPage('?project=shared-notebook');
+  await other.waitForFunction(() => window.vm, undefined, { timeout: 60_000 });
+  const notebook = JSON.stringify({ cells: [{ cell_type: 'markdown', metadata: {}, source: '<img src=x onerror="parent.stolen = 1">' }], metadata: {}, nbformat: 4, nbformat_minor: 5 });
+  await other.evaluate((input) => window.vm.exec('sh', ['-c', 'cat > /home/user/shared-notebook/active.ipynb'], { input }), notebook);
+  await other.getByRole('treeitem', { name: 'active.ipynb' }).click({ timeout: 30_000 });
+  await other.getByText('Do you trust the authors of this notebook?').waitFor({ timeout: 20_000 });
+  await other.close();
 });
 await finish();

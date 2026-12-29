@@ -65,7 +65,7 @@ SITE=https://ide.rboud.com/ node tests/ide.mjs   # drive a deployed IDE in Chrom
 
 An untracked `config.mk` may set the variables at the top of the `Makefile` (`BUILD`, `JOBS`, `EXTRA_PATH`, `COOLIFY_APP`…).
 
-The server sends static files, passes the requests to the proxied hosts on (`deploy/`) and keeps the short links in `/data/shares`, which needs a volume (`server/`): everything else runs in the browser. It needs two names: previews of `ide.example.com` are served at `ide-ports.example.com`, by the same container. On `localhost`, use `http://ide.localhost:4173`, whose previews are at `ports.ide.localhost`.
+The server sends static files, passes the requests to the proxied hosts on (`deploy/`) and keeps the short links in `/data/shares`, which needs a volume (`server/`): everything else runs in the browser. It needs three names: the previews of `ide.example.com` are served at `ide-ports.example.com`, and what extensions and notebooks show at `ide-webviews.example.com`, by the same container, so that neither has access to the page of the IDE. On `localhost`, use `http://ide.localhost:4173`: they are at `ports.ide.localhost` and `webviews.ide.localhost`.
 
 ## Layout
 

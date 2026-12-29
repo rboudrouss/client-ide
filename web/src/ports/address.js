@@ -6,8 +6,3 @@ export function parseAddress(pathname) {
   const [match, machine, port, path] = ADDRESS.exec(pathname) ?? [];
   return match && { machine, port: Number(port), path };
 }
-
-export function portsOrigin(ide) {
-  const { protocol, host, hostname } = new URL(ide);
-  return `${protocol}//${/(^|\.)localhost$/.test(hostname) ? `ports.${host}` : host.replace(/^[^.]+/, '$&-ports')}`;
-}

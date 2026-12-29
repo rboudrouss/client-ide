@@ -48,6 +48,7 @@ import { registerSharePanel, showLiveStatus } from './share/panel.js';
 import { startWorker } from './service-worker/start.js';
 import { secrets, temporarySecrets } from './secrets.js';
 import { services } from './services.js';
+import { isolateWebviews } from './webviews.js';
 import { registerWelcome, showWelcome } from './welcome/tab.js';
 import { GuestTerminals } from './terminal.js';
 
@@ -103,6 +104,7 @@ const openWorkspace = async (workspace) => {
 };
 const readme = (await machine.files.readdir(PROJECT)).map(({ name }) => name).find((name) => /^readme\.md$/i.test(name));
 
+isolateWebviews();
 await initialize(services(new GuestTerminals(guest)), document.querySelector('#workbench'), {
   workspaceProvider: { trusted: true, workspace: { folderUri: vscode.Uri.file(PROJECT) }, open: openWorkspace },
   enableWorkspaceTrust: isFromElsewhere() && !IS_EMBEDDED && !session,

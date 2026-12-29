@@ -1,4 +1,4 @@
-import { portsOrigin } from './address.js';
+import { portsOrigin } from '../origins.js';
 
 export const ORIGIN = portsOrigin(window.location.origin);
 const PAGE = `${ORIGIN}/ports.html`;
