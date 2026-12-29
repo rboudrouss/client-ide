@@ -19,13 +19,12 @@ async function exampleCommand({ file, content, tools, modules }) {
   return tools ? `apk add ${tools.join(' ')} && ${command}` : command;
 }
 
-async function createExample({ file, content, files }) {
+async function writeExample({ file, content, files }) {
   for (const [path, text] of Object.entries({ ...files, [file]: content })) {
     const uri = vscode.Uri.file(`${PROJECT}/${path}`);
     if (await vscode.workspace.fs.stat(uri).then(() => true, () => false)) continue;
     await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(text));
   }
-  await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(`${PROJECT}/${file}`));
 }
 
 const INTERRUPTED = /Failed to fetch/;
@@ -45,9 +44,10 @@ async function installLanguage(guest, language) {
 
 export async function addLanguage(guest, language) {
   await installLanguage(guest, language);
-  await createExample(language);
+  await writeExample(language);
+  if (!isPage(language.file) && isRunnable(language.file)) proposeInTerminal(await exampleCommand(language));
+  await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(`${PROJECT}/${language.file}`));
   if (isPage(language.file)) await openPage(guest, language.file);
-  else if (isRunnable(language.file)) proposeInTerminal(await exampleCommand(language));
 }
 
 const askFor = (guest, choices, title, placeHolder) => async () => {

@@ -10,6 +10,10 @@ const SHELLS = ['bash', SHELL];
 const withoutMissing = (env) => Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === 'string'));
 
 const processes = new Map();
+const started = new vscode.EventEmitter();
+const submitted = new vscode.EventEmitter();
+export const onDidStartProcess = started.event;
+export const onDidSubmitLine = submitted.event;
 export const processOf = async (terminal) => processes.get(await terminal.processId);
 
 class GuestProcess extends SimpleTerminalProcess {
@@ -41,6 +45,7 @@ class GuestProcess extends SimpleTerminalProcess {
     this.#process.resolve(process);
     processes.set(this.id, process);
     this.#run(process);
+    started.fire(process);
     return undefined;
   }
 
@@ -57,7 +62,10 @@ class GuestProcess extends SimpleTerminalProcess {
   }
 
   async input(data) {
-    if (data.includes(ENTER)) expectOtherServers();
+    if (data.includes(ENTER)) {
+      expectOtherServers();
+      submitted.fire();
+    }
     (await this.#process.promise).write(data);
   }
 

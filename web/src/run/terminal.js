@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { PROJECT } from '../projects/current.js';
-import { processOf } from '../terminal.js';
+import { onDidStartProcess, onDidSubmitLine, processOf } from '../terminal.js';
 
 const INTERRUPT = '\x03';
 const ERASE_LINE = '\x15';
@@ -39,10 +39,29 @@ async function chooseTerminal(vm) {
   return { terminal: vscode.window.createTerminal(), isInProject: true };
 }
 
-export function proposeInTerminal(command) {
+let proposal;
+const propose = ({ terminal, command }) => terminal.sendText(`${ERASE_LINE}${command}`, false);
+
+onDidSubmitLine(() => { proposal = undefined; });
+onDidStartProcess(async (process) => {
+  const current = proposal;
+  if (!current) return;
+  for (const start = Date.now(); Date.now() - start < LONGEST_END; await wait(50)) {
+    if (await processOf(current.terminal) !== process) continue;
+    const isAnother = current.process && current.process !== process;
+    current.process = process;
+    if (isAnother && proposal === current) propose(current);
+    return;
+  }
+});
+
+export async function proposeInTerminal(command) {
   const terminal = vscode.window.activeTerminal ?? vscode.window.createTerminal();
   terminal.show(true);
-  terminal.sendText(`${ERASE_LINE}${command}`, false);
+  const current = { terminal, command };
+  proposal = current;
+  propose(current);
+  current.process = await processOf(terminal);
 }
 
 export async function runInTerminal(vm, command) {
