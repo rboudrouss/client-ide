@@ -47,6 +47,7 @@ await check(`
   date -u +%Y%m%d%H%M%S > /tmp/root/usr/lib/kw-image
   install -D /opt/wasm/unkernel/kwwasi /tmp/root/opt/wasm/unkernel/kwwasi
   sh /mnt/guest/patch-pip.sh
+  rm /usr/share/git-core/templates/hooks/*.sample
   /opt/wasm/guest/fc-cache -s
   sed -i 's/(awk /(busybox awk /' /tmp/root/usr/lib/kw/rc
   grep -q '(busybox awk ' /tmp/root/usr/lib/kw/rc
