@@ -92,6 +92,7 @@ const openNodePort = () => {
 registerSharePanel(guest, machine);
 startScreen(machine);
 
+registerRunCommands(guest);
 const openWorkspace = async (workspace) => {
   const { path } = workspace?.folderUri ?? {};
   if (path && dirname(path) !== HOME) return false;
@@ -126,7 +127,6 @@ watchVersion();
 reportBrokenLink();
 if (IS_EMBEDDED) arrangeEmbedded();
 registerLanguageCommands(guest);
-registerRunCommands(guest);
 registerWelcome(guest);
 if (!vscode.workspace.isTrusted) await (await getService(ILifecycleService)).when(LifecyclePhase.Eventually);
 if (machine.canWrite) vscode.commands.executeCommand('workbench.action.terminal.focus');
