@@ -555,6 +555,8 @@ $(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/floa
 	$(SRC)/wasi-sdk/bin/llvm-strip python -o $@
 	for name in python python3.14; do ln -sf python3 $(OUT)/bin/$$name; done
 
+MATPLOTLIB_FONTS := $(OUT)/guest/fontlist-v390.json
+
 $(OUT)/guest/python-packages: deps/python/extensions/modules.txt
 	mkdir -p $(@D)
 	cut -d' ' -f1 $< | sort -u > $@
@@ -740,7 +742,10 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/guest/python-packages | $(OUT)/programs.json
+$(MATPLOTLIB_FONTS): vm/font-list.mjs vm/vm.mjs $(OUT)/unkernel/node/wasi.mjs | $(OUT)/bin/python3 $(OUT)/programs.json
+	$(NICE) node vm/font-list.mjs $(OUT) $@
+
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) | $(OUT)/programs.json
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar $(OUT)/programs.json vm/restub.py vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs

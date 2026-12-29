@@ -19,7 +19,8 @@ await check(`
   { echo 'package main'; go list std | grep -Ev '(^|/)(internal|vendor)(/|$)' | sed 's/.*/import _ "&"/'; echo 'func main() {}'; } > main.go
   go vet main.go
   gopls check main.go
-  find ~/.cache -type f -exec touch -d ${NEVER_TRIMMED} {} +
+  install -D -m 644 -t ~/.cache/matplotlib /opt/wasm/guest/fontlist-*.json
+  find ~/.cache/go-build ~/.cache/gopls -type f -exec touch -d ${NEVER_TRIMMED} {} +
 `);
 await check(`
   set -e
