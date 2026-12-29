@@ -5,6 +5,7 @@ import { IdentifierRole } from 'sucrase/dist/esm/parser/tokenizer/index.js';
 
 const OPTIONS = { production: true, disableESTransforms: true };
 const KEYWORD_LENGTH = 'import'.length;
+export const COMMONJS_EXPORTS = '$$commonJsExports';
 export const NOT_COMMONJS = /import statement outside a module|Unexpected token 'export'|import\.meta/;
 
 const withoutHashbang = (source) => source.replace(/^#!.*/, '');
@@ -24,6 +25,9 @@ const ownImports = (imports) => imports.flatMap(({ type, importStart, importEnd 
   return type === 'import-meta' ? [[importStart, importEnd, '$$importMeta']] : [];
 });
 
+const identifierFor = (name) => (name === 'module.exports' ? COMMONJS_EXPORTS : name.replaceAll(/[^\w$]/g, '_'));
+const quotedExports = (exports, source) => exports.filter(({ start }) => /["']/.test(source[start])).map(({ start, end, name }) => [start, end, identifierFor(name)]);
+
 function withOwnRequire(source) {
   if (!/\brequire\b/.test(source)) return source;
   const { tokens } = parse(source, false, false, false);
@@ -34,8 +38,8 @@ function withOwnRequire(source) {
 
 export function moduleToCommonJs(original) {
   const source = withoutHashbang(original);
-  const [imports] = findImports(source);
-  const { code } = transform(withOwnRequire(withReplacements(source, ownImports(imports))), { ...OPTIONS, transforms: ['imports'] });
+  const [imports, exports] = findImports(source);
+  const { code } = transform(withOwnRequire(withReplacements(source, [...ownImports(imports), ...quotedExports(exports, source)].sort(([one], [other]) => one - other))), { ...OPTIONS, transforms: ['imports'] });
   return { code, imports: [...new Set(imports.filter(({ type }) => type !== 'dynamic').map(({ specifier }) => specifier).filter(Boolean))] };
 }
 

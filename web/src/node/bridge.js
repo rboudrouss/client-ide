@@ -51,4 +51,10 @@ export class Bridge {
     this.#port.postMessage({ adopted: port1 }, [port1]);
     return port2;
   }
+
+  startWorker(name, settings, transfer) {
+    const { port1, port2 } = new MessageChannel();
+    this.#port.postMessage({ worker: { name, settings, control: port1 } }, [port1, ...transfer]);
+    return port2;
+  }
 }

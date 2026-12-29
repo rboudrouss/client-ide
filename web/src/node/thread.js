@@ -1,8 +1,6 @@
-import THREAD_WORKER from './thread.worker.js?worker&url';
 import { readableFrom, writableTo } from './streams.js';
 
-export function startThread({ bridge, Worker }, settings, { message, error, exit }) {
-  const worker = new Worker(new URL(THREAD_WORKER, import.meta.url), { type: 'module', name: settings.script });
+export function startThread({ bridge }, settings, { message, error, exit }) {
   const host = bridge.openPort();
   const { port1, port2 } = new MessageChannel();
   const [stdin, stdout, stderr] = Array.from({ length: 3 }, () => new TransformStream());
@@ -12,7 +10,7 @@ export function startThread({ bridge, Worker }, settings, { message, error, exit
   const terminate = async (code = 1, signal = null) => {
     if (!isRunning) return;
     isRunning = false;
-    worker.terminate();
+    control.postMessage('terminate');
     port1.close();
     for (const writer of Object.values(writers)) writer.close().catch(() => {});
     exit(code, signal);
@@ -24,12 +22,11 @@ export function startThread({ bridge, Worker }, settings, { message, error, exit
     else if (data.output) writers[data.output].write(data.bytes).catch(() => {});
     else message(data.message);
   };
-  worker.onerror = (event) => {
-    event.preventDefault?.();
-    error(event.error ?? new Error(event.message));
+  const control = bridge.startWorker(settings.script, { ...settings, host, port: port2, stdin: stdin.readable }, [host, port2, stdin.readable, ...settings.transfer ?? []]);
+  control.onmessage = ({ data }) => {
+    error(new Error(data));
     terminate(1);
   };
-  worker.postMessage({ ...settings, transfer: undefined, host, port: port2, stdin: stdin.readable }, [host, port2, stdin.readable, ...settings.transfer ?? []]);
 
   return {
     stdin: writableTo(stdin.writable),

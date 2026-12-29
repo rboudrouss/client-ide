@@ -1,5 +1,5 @@
 import { dirname, extname, join, resolve } from '@jspm/core/nodelibs/path';
-import { asNamespace, moduleToCommonJs, NOT_COMMONJS, withDynamicImports, withoutTypes } from './esm.js';
+import { asNamespace, COMMONJS_EXPORTS, moduleToCommonJs, NOT_COMMONJS, withDynamicImports, withoutTypes } from './esm.js';
 
 const REQUIRED = new Set(['node', 'require', 'module-sync', 'default']);
 const IMPORTED = new Set(['node', 'import', 'module-sync', 'default']);
@@ -52,6 +52,7 @@ export class Loader {
   #globals;
   #external;
   #useLinux;
+  #loadNative;
   #packages = new Map();
   #listings;
   #required = new Map();
@@ -68,13 +69,14 @@ export class Loader {
 
   Module = createModuleClass(this);
 
-  constructor({ listings, fs, modules, globals, external = () => undefined, useLinux = () => {} }) {
+  constructor({ listings, fs, modules, globals, external = () => undefined, useLinux = () => {}, loadNative = () => undefined }) {
     this.#fs = fs;
     this.#listings = listings;
     this.#modules = modules;
     this.#globals = { ...globals, Function: this.Function };
     this.#external = external;
     this.#useLinux = useLinux;
+    this.#loadNative = loadNative;
   }
 
   #package(directory) {
@@ -239,7 +241,8 @@ export class Loader {
       evaluation.catch(() => {});
       throw Object.assign(new Error(`require() cannot be used on an ES module with top-level await: ${filename}`), { code: 'ERR_REQUIRE_ASYNC_MODULE' });
     }
-    return this.cache[filename].exports;
+    const { exports } = this.cache[filename];
+    return !importer && Object.hasOwn(Object(exports), COMMONJS_EXPORTS) ? exports[COMMONJS_EXPORTS] : exports;
   }
 
   #evaluate(filename, importer) {
@@ -264,6 +267,12 @@ export class Loader {
         return undefined;
       }
       if (extension === '.node') {
+        const loaded = this.#loadNative(filename);
+        if (loaded) {
+          module.exports = loaded;
+          module.loaded = true;
+          return undefined;
+        }
         this.#useLinux();
         throw Object.assign(new Error(`${filename}: native modules cannot be loaded in a browser`), { code: 'ERR_DLOPEN_FAILED' });
       }

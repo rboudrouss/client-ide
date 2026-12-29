@@ -1,4 +1,4 @@
-import { Buffer } from '@jspm/core/nodelibs/buffer';
+import { Buffer } from './buffer.js';
 import EventEmitter from '@jspm/core/nodelibs/events';
 import { Readable, Writable } from '@jspm/core/nodelibs/stream';
 import { trackedStream } from './activity.js';

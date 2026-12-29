@@ -2,7 +2,6 @@ import { resolve } from '@jspm/core/nodelibs/path';
 import { createRuntime } from './runtime.js';
 import { readableFrom } from './streams.js';
 
-const { Worker } = self;
 const NOT_IN_NODE = ['indexedDB', 'caches', 'Worker'];
 for (let owner = self; owner; owner = Object.getPrototypeOf(owner)) NOT_IN_NODE.forEach((name) => delete owner[name]);
 
@@ -32,7 +31,7 @@ self.onmessage = async ({ data: settings }) => {
     },
   };
   const runtime = createRuntime({
-    port: host, env, cwd, pid, argv: [...evaluated ? [] : [resolve(cwd, script)], ...args], execArgv, stdin: stdin && readableFrom(stdin), parent, hasChannel: isProcess, thread: isProcess || isMain ? undefined : { workerData, threadId }, program, Worker,
+    port: host, env, cwd, pid, argv: [...evaluated ? [] : [resolve(cwd, script)], ...args], execArgv, stdin: stdin && readableFrom(stdin), parent, hasChannel: isProcess, thread: isProcess || isMain ? undefined : { workerData, threadId }, program,
   });
   const { activity, bridge, process, modules, loader } = runtime;
   const fail = (error) => {

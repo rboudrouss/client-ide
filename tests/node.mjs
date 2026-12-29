@@ -70,6 +70,18 @@ await test('programs, threads and other Node processes', async () => {
     }
   `)}`, 'aarch64\n3\nthere and back\n2\n42');
 });
+await test('ports keep a program alive until they are closed', async () => {
+  await prints(`node ${await script('ports.mjs', `
+    import { isMainThread, MessageChannel, parentPort, Worker, workerData } from 'node:worker_threads';
+    if (isMainThread) {
+      const { port1, port2 } = new MessageChannel();
+      port1.on('message', (message) => { console.log(message); port1.close(); });
+      new Worker(new URL(import.meta.url), { workerData: port2, transferList: [port2] }).unref();
+    } else {
+      setTimeout(() => workerData.postMessage('late'), 300);
+    }
+  `)}`, 'late');
+});
 await test('a server and signals', async () => {
   const server = await script('server.mjs', `
     import { createServer } from 'node:http';
@@ -87,6 +99,29 @@ await test('npm installs packages, and their programs run', async () => {
   await script('eslint.config.js', "module.exports = [{ rules: { 'no-undef': 'error' } }];");
   const { stdout } = await run(`npx eslint ${await script('undefined.js', 'missing();')}`);
   if (!stdout.includes("'missing' is not defined")) throw new Error(stdout);
+});
+await test('one in Rust runs in the browser when it exists in WebAssembly', async () => {
+  const installed = await inGuest('mkdir -p /tmp/rust && cd /tmp/rust && echo "{}" > package.json && npm install --no-audit --no-fund rolldown@1.6.0 lightningcss@1.33.0');
+  if (installed.exitCode !== 0) throw new Error(installed.stderr);
+  await inGuest('cat > /tmp/rust/bundle.mjs', `
+    import { writeFileSync } from 'node:fs';
+    import lightningcss, { transform } from 'lightningcss';
+    import { rolldown } from 'rolldown';
+    writeFileSync('one.js', 'export const one = 1, two = 2;');
+    writeFileSync('main.js', 'import { one } from "./one.js"; console.log(one);');
+    const bundle = await rolldown({ input: './main.js' });
+    const { output: [{ code }] } = await bundle.generate({ minify: true });
+    await bundle.close();
+    console.log(code.includes('two'), code.includes('console.log'));
+    console.log(String(transform({ filename: 'a.css', code: Buffer.from('a { color: rgba(1, 2, 3, .5) }'), minify: true }).code), process.execPath);
+  `);
+  await prints('cd /tmp/rust && node bundle.mjs', 'false true\na{color:#01020380} /opt/wasm/bin/node');
+});
+await test('a server killed by a signal leaves its port', async () => {
+  const server = 'require("node:http").createServer((_, response) => response.end("served")).listen(4321, () => console.log("ready"))';
+  for (let i = 0; i < 2; i++) {
+    await prints(`rm -f /tmp/ready; (node -e '${server}' > /tmp/ready 2>&1 &); until grep -q . /tmp/ready; do sleep 0.05; done; cat /tmp/ready; wget -qO- http://localhost:4321; pkill -INT -x node; until ! pidof node > /dev/null; do sleep 0.05; done; sleep 0.2`, 'ready\nserved');
+  }
 });
 await test('a package with native code runs on Linux', async () => {
   await run('npm install --no-audit --no-fund rollup@4');

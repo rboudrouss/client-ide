@@ -276,6 +276,9 @@ importers:
       '@jspm/core':
         specifier: 2.1.0
         version: 2.1.0
+      '@tybys/wasm-util':
+        specifier: 0.11.0
+        version: 0.11.0
       byline:
         specifier: ^5.0.0
         version: 5.0.0
@@ -996,6 +999,9 @@ packages:
 
   '@tokenizer/token@1.0.0':
     resolution: {integrity: sha512-Tjk9lFJpKHumVDx+AnOG4JZcdIiD2gbuJxDxaaS+5RJc3uM7vlxrH8UxTMehO1wg6JARkcohRqaECQ3vyw39gw==}
+
+  '@tybys/wasm-util@0.11.0':
+    resolution: {integrity: sha512-oZBODGcCWOTG/dwGvFD4g64CORqLPRFHqVNvBDUo6dtA5mXvdEdj58FxHhgxlGBuuRXmcYoL1qTlx0+HyVS+2w==}
 
   '@types/trusted-types@2.0.7':
     resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
@@ -2543,6 +2549,8 @@ snapshots:
       - supports-color
 
   '@tokenizer/token@1.0.0': {}
+
+  '@tybys/wasm-util@0.11.0': {}
 
   '@types/trusted-types@2.0.7':
     optional: true

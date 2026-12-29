@@ -42,7 +42,7 @@ async function createSharedRuntime() {
   self.Worker = nestedWorker(NativeWorker, self.Worker);
   const [{ createRuntime }, port] = await Promise.all([import('../node/runtime.js'), nodePort.promise]);
   const env = await environmentFrom(port);
-  return createRuntime({ port, pid: await pidOf(port), env, cwd: HOME, external: (request, from) => provided(request, from), Worker: NativeWorker });
+  return createRuntime({ port, pid: await pidOf(port), env, cwd: HOME, external: (request, from) => provided(request, from) });
 }
 const startRuntime = () => (runtime ??= createSharedRuntime());
 installDebugAdapters(startRuntime);

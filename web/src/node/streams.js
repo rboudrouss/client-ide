@@ -1,4 +1,4 @@
-import { Buffer } from '@jspm/core/nodelibs/buffer';
+import { Buffer } from './buffer.js';
 import { Duplex, Readable, Writable } from '@jspm/core/nodelibs/stream';
 
 export function readFrom(stream, activity) {

@@ -1,11 +1,17 @@
+import { ENVIRONMENT } from '../environment.js';
 import { errorNamed } from '../machine-files.js';
 import { answerFromBrowser } from '../network/fetch.js';
 import { writeSharedAnswer } from './shared-answer.js';
+import THREAD_WORKER from './thread.worker.js?worker&url';
 
 const RELAY = '/usr/lib/client-ide/site/programs/relay';
 const FIRST_VSOCK_PORT = 0x10000;
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
 const NEWLINE = 10;
+const WEBASSEMBLY_PACKAGES = '/home/user/.cache/client-ide/node';
+const INSTALL_WEBASSEMBLY = `
+[ -d "$1/node_modules/$2" ] && exit
+mkdir -p "$1" && cd "$1" && npm install --prefix . --no-save --no-package-lock --no-audit --no-fund --ignore-scripts --force --cpu=wasm32 "$2@$3"`;
 const describe = ({ message, code, syscall, path }) => ({ message, code, syscall, path });
 
 let nextVsockPort = FIRST_VSOCK_PORT;
@@ -17,6 +23,9 @@ export class NodeHost {
   #processes;
   #watched = new Map();
   #children = new Map();
+  #installed = new Map();
+  #servers = new Set();
+  #workers = new Set();
 
   constructor(machine, files, processes = machine) {
     this.#machine = machine;
@@ -27,6 +36,9 @@ export class NodeHost {
   dispose() {
     for (const stop of this.#watched.values()) stop();
     this.#watched.clear();
+    for (const stop of this.#servers) stop();
+    for (const worker of this.#workers) worker.terminate();
+    this.#workers.clear();
   }
 
   openPort() {
@@ -36,7 +48,8 @@ export class NodeHost {
   }
 
   adopt(port) {
-    port.onmessage = async ({ data: { adopted, message, id, shared, method, args } }) => {
+    port.onmessage = async ({ data: { adopted, worker, message, id, shared, method, args } }) => {
+      if (worker) return this.#startWorker(worker);
       if (message) return this.receive(message);
       if (adopted) return this.adopt(adopted);
       const answer = {};
@@ -50,6 +63,22 @@ export class NodeHost {
       }
       return shared ? writeSharedAnswer(shared, answer) : port.postMessage({ id, ...answer }, transfer);
     };
+  }
+
+  #startWorker({ name, settings, control }) {
+    const { host, port, stdin, transfer = [] } = settings;
+    const worker = new Worker(new URL(THREAD_WORKER, import.meta.url), { type: 'module', name });
+    this.#workers.add(worker);
+    worker.onerror = (event) => {
+      event.preventDefault();
+      control.postMessage(event.message);
+    };
+    control.onmessage = () => {
+      this.#workers.delete(worker);
+      worker.terminate();
+      control.close();
+    };
+    worker.postMessage(settings, [host, port, stdin, ...transfer]);
   }
 
   async #answer(method, args) {
@@ -84,6 +113,19 @@ export class NodeHost {
         resolve(connection);
       });
     });
+  }
+
+  async $webAssemblyPackage(name, version) {
+    const directory = `${WEBASSEMBLY_PACKAGES}/${name}@${version}`;
+    const wanted = this.#installed.get(directory) ?? this.#installWebAssembly(directory, name, version);
+    this.#installed.set(directory, wanted);
+    return { result: await wanted ? `${directory}/node_modules/${name}` : undefined };
+  }
+
+  async #installWebAssembly(directory, name, version) {
+    const vm = await this.#machine;
+    const { exitCode } = await vm.exec('sh', ['-c', INSTALL_WEBASSEMBLY, 'sh', directory, name, version], { cwd: '/', env: ENVIRONMENT });
+    return exitCode === 0;
   }
 
   async $spawn(key, file, args, { pipes = 0, ...options }) {
@@ -150,10 +192,13 @@ export class NodeHost {
     const listener = vm.vsock.listen(vsockPort, ({ readable, writable }) => connections.postMessage({ readable, writable }, [readable, writable]));
     try {
       const { answer, writable } = await this.#relay(['listen', ...path ? [path] : [host, port], vsockPort], 'listen');
-      connections.onmessage = () => {
+      const stop = () => {
+        this.#servers.delete(stop);
         writable.close().catch(() => {});
         listener.close();
       };
+      this.#servers.add(stop);
+      connections.onmessage = stop;
       return { result: answer };
     } catch (error) {
       listener.close();

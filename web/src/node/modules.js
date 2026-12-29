@@ -1,6 +1,6 @@
 import { win32 } from '@codingame/monaco-vscode-api/vscode/vs/base/common/path';
 import assert from '@jspm/core/nodelibs/assert';
-import buffer, { Buffer } from '@jspm/core/nodelibs/buffer';
+import buffer from '@jspm/core/nodelibs/buffer';
 import constants from '@jspm/core/nodelibs/constants';
 import cryptoLibrary from '@jspm/core/nodelibs/crypto';
 import events, { EventEmitter } from '@jspm/core/nodelibs/events';
@@ -11,6 +11,7 @@ import streams from '@jspm/core/nodelibs/stream';
 import stringDecoder from '@jspm/core/nodelibs/string_decoder';
 import url from '@jspm/core/nodelibs/url';
 import zlib from '@jspm/core/nodelibs/zlib';
+import { Buffer } from './buffer.js';
 import { createChildProcess } from './child-process.js';
 import { withoutTypes } from './esm.js';
 import { createFs } from './fs.js';
@@ -22,6 +23,7 @@ import { readableFrom, writableTo } from './streams.js';
 import { ReadStream, WriteStream } from './terminal.js';
 import { startThread } from './thread.js';
 import util, { styleText } from './util.js';
+import { createWasi } from './wasi.js';
 
 const HOME = '/home/user';
 const extend = (target, additions) => Object.defineProperties(target, Object.getOwnPropertyDescriptors(additions));
@@ -126,7 +128,7 @@ const cryptoModule = Object.assign(Object.create(cryptoLibrary), cryptoLibrary, 
   createHash: (name) => {
     const hash = cryptoLibrary.createHash(name.toLowerCase().replace(/^(sha)-(\d)/, '$1$2'));
     const { digest } = hash;
-    hash.digest = (encoding) => (encoding === 'base64url' ? digest.call(hash, 'base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : digest.call(hash, encoding));
+    hash.digest = (encoding) => (encoding === 'base64url' ? digest.call(hash).toString(encoding) : digest.call(hash, encoding));
     return hash;
   },
   getRandomValues: (array) => crypto.getRandomValues(array),
@@ -256,6 +258,7 @@ function createWorkerThreads(runtime, thread, parent) {
   class Worker extends EventEmitter {
     #thread;
     #release = runtime.activity.hold();
+    #hasEnded = false;
 
     constructor(script, { workerData, eval: evaluated = false, env, argv = [], transferList = [], stdout, stderr } = {}) {
       super();
@@ -268,6 +271,7 @@ function createWorkerThreads(runtime, thread, parent) {
         message: (message) => this.emit('message', message),
         error: (error) => this.emit('error', error),
         exit: (code) => {
+          this.#hasEnded = true;
           this.#release();
           this.emit('exit', code ?? 1);
         },
@@ -283,7 +287,10 @@ function createWorkerThreads(runtime, thread, parent) {
       await this.#thread.terminate(1);
       return 1;
     };
-    ref() {}
+    ref() {
+      this.#release();
+      if (!this.#hasEnded) this.#release = runtime.activity.hold();
+    }
     unref() {
       this.#release();
     }
@@ -368,6 +375,7 @@ export function createModules(runtime, { thread, parent }) {
     util: ownUtil,
     v8: { getHeapStatistics: () => ({ total_heap_size: 2 ** 27, used_heap_size: 2 ** 26, heap_size_limit: 2 ** 31 }), setFlagsFromString() {}, serialize: unavailable('v8.serialize'), deserialize: unavailable('v8.deserialize'), cachedDataVersionTag: () => 0 },
     vm,
+    wasi: createWasi(fs, process),
     worker_threads: createWorkerThreads(runtime, thread, parent),
     zlib,
   };

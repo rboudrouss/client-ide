@@ -1,4 +1,4 @@
-import { Buffer } from '@jspm/core/nodelibs/buffer';
+import { Buffer } from './buffer.js';
 import { Readable, Writable } from '@jspm/core/nodelibs/stream';
 
 const ESCAPE = '\u001b[';

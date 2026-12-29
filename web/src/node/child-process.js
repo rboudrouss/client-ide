@@ -1,4 +1,4 @@
-import { Buffer } from '@jspm/core/nodelibs/buffer';
+import { Buffer } from './buffer.js';
 import EventEmitter from '@jspm/core/nodelibs/events';
 import { parseOptions } from './options.js';
 import { EXEC_PATH, newPid } from './process.js';
