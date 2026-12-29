@@ -783,7 +783,7 @@ $(OUT)/bin/git: $(SRC)/git/.fetched $(shell find deps/git -type f) $(GIT_LIBS)/l
 	cp $(GIT)/git $@
 
 BUSYBOX := $(SRC)/busybox
-BUSYBOX_FLAGS = -I$(CURDIR)/deps/busybox/include -I$(CURDIR)/posix -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS -Wno-everything
+BUSYBOX_FLAGS = -O2 -fno-strict-aliasing -I$(CURDIR)/deps/busybox/include -I$(CURDIR)/posix -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS -Wno-everything
 BUSYBOX_LINK = $(WASI_CC) -O2 -Wl,--strip-all,-z,stack-size=1048576,--stack-first,--undefined=__main_argc_argv -o $$@ linux.o $$(core-y) $$(libs-y) \
   -lwasi-emulated-mman -lwasi-emulated-process-clocks
 
@@ -795,7 +795,7 @@ $(OUT)/bin/busybox-wasm: $(BUSYBOX)/.fetched $(POSIX)/.installed $(shell find de
 	grep -vwF -e CONFIG_SH_IS_ASH -e "$$(cut -d = -f 1 deps/busybox/config)" $(BUSYBOX)/.config > $(BUSYBOX)/defaults
 	cat $(BUSYBOX)/defaults deps/busybox/config > $(BUSYBOX)/.config
 	(yes n || true) | head -n 1000 | $(MAKE) -C $(BUSYBOX) oldconfig
-	$(WASI_CC) -O2 -c deps/busybox/linux.c -o $(BUSYBOX)/linux.o
+	$(WASI_CC) -O2 -Iposix -c deps/busybox/linux.c -o $(BUSYBOX)/linux.o
 	$(NICE) $(MAKE) -C $(BUSYBOX) -j $(JOBS) SKIP_STRIP=y HOSTCC=cc CC=$(WASI_CC) LD=$(SRC)/wasi-sdk/bin/wasm-ld \
 	  AR=$(SRC)/wasi-sdk/bin/llvm-ar NM=$(SRC)/wasi-sdk/bin/llvm-nm CFLAGS='$(BUSYBOX_FLAGS)' cmd_busybox__='$(BUSYBOX_LINK)' busybox_unstripped
 	cp $(BUSYBOX)/busybox_unstripped $@

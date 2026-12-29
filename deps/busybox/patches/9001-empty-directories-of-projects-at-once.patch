@@ -1,0 +1,20 @@
+--- a/coreutils/rm.c
++++ b/coreutils/rm.c
+@@ -40,6 +40,8 @@
+ /* This is a NOEXEC applet. Be very careful! */
+ 
+ int rm_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
++void empty_at_once(const char *directory);
++
+ int rm_main(int argc UNUSED_PARAM, char **argv)
+ {
+ 	int status = 0;
+@@ -61,6 +63,8 @@
+ 		do {
+ 			const char *base = bb_get_last_path_component_strip(*argv);
+ 
++			if (!DOT_OR_DOTDOT(base) && flags == (FILEUTILS_FORCE | FILEUTILS_RECUR))
++				empty_at_once(*argv);
+ 			if (DOT_OR_DOTDOT(base)) {
+ 				bb_simple_error_msg("can't remove '.' or '..'");
+ 			} else if (remove_file(*argv, flags) >= 0) {

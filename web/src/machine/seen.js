@@ -1,7 +1,9 @@
-import { dirname } from '@jspm/core/nodelibs/path';
+import { basename, dirname, join } from '@jspm/core/nodelibs/path';
 
 const CHILD_LOOKUPS = ['open', 'create', 'mkdir', 'symlink', 'readlink', 'remove', 'setattr'];
 const MISSING_NAME_CACHED = 2000;
+const EMPTYING = '.client-ide-empty';
+const EMPTIED = { code: 'ENODATA', errno: 61 };
 
 export class SeenByMachine {
   #fs;
@@ -17,6 +19,13 @@ export class SeenByMachine {
       };
     }
     this.statfs = () => fs.statfs();
+    const { mkdir } = this;
+    this.mkdir = (path, ...args) => (basename(path) === EMPTYING ? this.#empty(dirname(path)) : mkdir(path, ...args));
+  }
+
+  #empty(directory) {
+    for (const name of this.#fs.list(directory)) this.#fs.rm(join(directory, name), { recursive: true });
+    throw Object.assign(new Error('The directory is empty now'), EMPTIED);
   }
 
   #remember(directory) {

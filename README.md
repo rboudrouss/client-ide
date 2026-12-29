@@ -12,7 +12,7 @@ Early prototype, at [ide.rboud.com](https://ide.rboud.com): VS Code's workbench 
 | OCaml | the 4.14 compilers, dune, ocamlformat, ocamllsp |
 | Python | CPython 3.14 with its standard library |
 | Go | the whole toolchain 1.26, gopls, and the programs it compiles |
-| The system | `git`, `apk`, and `grep`, `sed`, `awk`, `sort`, `diff`, `gzip`, `xxd` and 26 others of busybox |
+| The system | `git`, `apk`, and `grep`, `sed`, `awk`, `sort`, `find`, `tar`, `gzip`, `sha256sum`, `rm` and 42 others of busybox |
 
 The compilers produce the same files as Alpine's, and `git` and the commands of busybox the same output.
 
@@ -133,10 +133,12 @@ Commands of busybox (`tests/busybox.mjs`), in milliseconds:
 
 | | Emulated | WASI |
 | --- | --- | --- |
-| `grep -rn` in `/usr/include` | 4044 | 357 |
-| `awk`, 20,000 lines | 436 | 35 |
-| `sort` on two keys, 20,000 lines | 6094 | 210 |
-| `gunzip` of 200 KB | 64 | 25 |
+| `grep -rn` in `/usr/include` | 3968 | 346 |
+| `awk`, 20,000 lines | 869 | 82 |
+| `sort` on two keys, 20,000 lines | 6144 | 160 |
+| `/usr/include` through `tar -cz` and `tar -xz` | 4048 | 1624 |
+| `xxd` of 300 KB | 1311 | 111 |
+| `gunzip` of 200 KB | 63 | 16 |
 | `grep` in a missing file | 5 | 8 |
 
 clangd and Python are built with threads (WASI's `wasi-threads`), which need a cross-origin isolated page. It comes without the checks of clang-tidy.
