@@ -38,7 +38,7 @@ const UNPACK = `
 async function download({ assets }) {
   for (const uri of [assets.download.uri, assets.download.fallbackUri]) {
     const response = await fetchPersistently(uri, { method: 'GET', headers: new Headers() }).catch(() => undefined);
-    if (response?.ok) return response.blob();
+    if (response?.ok) return response.bytes();
   }
   throw new Error('the extension could not be downloaded');
 }
@@ -66,7 +66,7 @@ export async function restoreExtensions(vm) {
     const directory = decodeURIComponent(request.url).split('/').at(-1).replace(/\.vsix$/, '');
     if (present.has(directory)) return;
     const archive = await cache.match(request);
-    await unpack(vm, directory, await archive.blob()).catch((error) => console.error(error.message));
+    await unpack(vm, directory, await archive.bytes()).catch((error) => console.error(error.message));
   }));
   return vm;
 }

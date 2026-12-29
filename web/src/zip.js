@@ -36,6 +36,11 @@ function inflate(bytes) {
   return new Response(readable).bytes();
 }
 
+const inMemory = (bytes) => ({
+  slice: (...range) => inMemory(bytes.slice(...range)),
+  stream: () => new Response(bytes).body,
+  arrayBuffer: () => new Response(bytes).arrayBuffer(),
+});
 const view = async (blob) => new DataView(await blob.arrayBuffer());
 
 export class ZipArchive {
@@ -47,7 +52,8 @@ export class ZipArchive {
     this.#entries = entries;
   }
 
-  static async open(blob) {
+  static async open(content) {
+    const blob = content instanceof Uint8Array ? inMemory(content) : content;
     const tail = await view(blob.slice(-END_SIZE - MAX_COMMENT));
     let end = tail.byteLength - END_SIZE;
     while (end >= 0 && tail.getUint32(end, true) !== END_OF_DIRECTORY) end--;
