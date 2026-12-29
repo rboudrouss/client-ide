@@ -12,9 +12,9 @@ Early prototype, at [ide.rboud.com](https://ide.rboud.com): VS Code's workbench 
 | OCaml | the 4.14 compilers, dune, ocamlformat, ocamllsp |
 | Python | CPython 3.14 with its standard library |
 | Go | the whole toolchain 1.26, gopls, and the programs it compiles |
-| The system | `apk`, and `grep`, `sed`, `awk`, `sort`, `diff`, `gzip`, `xxd` and 26 others of busybox |
+| The system | `git`, `apk`, and `grep`, `sed`, `awk`, `sort`, `diff`, `gzip`, `xxd` and 26 others of busybox |
 
-The compilers produce the same files as Alpine's, and the commands of busybox the same output.
+The compilers produce the same files as Alpine's, and `git` and the commands of busybox the same output.
 
 ## What it does
 
@@ -33,7 +33,7 @@ The compilers produce the same files as Alpine's, and the commands of busybox th
 - **Folders of the computer.** *Project: Open Folder of This Computer...* makes a project of a folder and keeps both the same: what a program or the editor writes goes to the folder, and what other programs change there arrives in the project. A file changed on both sides is asked about, and emptying one side deletes nothing from the other. `node_modules`, `_build`, `target`, `.venv` and `__pycache__` stay on their side. Needs a Chromium browser, and folders of less than 512 MB.
 - **Sharing.** The *Share* panel makes a link of the project, of chosen files or of the open one, at the current line. The files are in the link itself. For a repository, the link only has its address, its commit and what changed since. It can also ask the visitor to install the same packages and extensions, run a command and show its port. A visitor signed in to GitHub is warned before the command runs, unless it only reads files of the project: a program could use the sign-in. *Shorten* keeps the same content on the server for a chosen time, encrypted with a key that only the link has. The panel also gives a QR code, a badge for a README, and an `<iframe>` that runs in any page of Chromium browsers.
 - **Live sessions.** The same panel invites others to the project as it is: they type in the same files, see each other's cursors, and use the terminals, language servers and previews of the machine of the host, or only look. Everything passes through the server of the IDE (`/api/live`), encrypted with a key that only the link has. A session ends with the tab that started it.
-- **Git** is the extension of VS Code with Alpine's `git`. *Clone* and *Publish to GitHub* sign in with a personal access token, kept in IndexedDB.
+- **Git** is the extension of VS Code. *Clone* and *Publish to GitHub* sign in with a personal access token, kept in IndexedDB.
 - **Previews.** *Ports: Open Preview...* shows a server of the guest, in the IDE or in a tab. Its pages are on another origin, so they cannot read the IDE or its projects. Cookies, WebSockets, routers and hot reloads (Vite) work there.
 - **Network.** Programs of the guest reach HTTP and HTTPS addresses only. The page sends their requests: directly when the site allows it, else through a proxy that accepts the package registries and Git hosts of `web/proxied-hosts.json`. These requests, with the credentials of a `git push`, then pass through the server of the IDE.
 - **Tabs** share one machine, its files and its processes, even on different projects. When the tab that runs it is closed, the others start again.
@@ -199,6 +199,20 @@ What is missing:
 The image comes with the standard library compiled, and with gopls's analysis of it: 160 MB, without which a first build takes minutes.
 
 `deps/go/patches/0002-hash-of-a-nil-interface-on-wasm.patch` fixes a crash when a nil interface is looked up in a map of more than about 900 entries. It is upstream's [#83042](https://github.com/golang/go/issues/83042), fixed after Go 1.27.5.
+
+## Git
+
+`git` is built from the version that Alpine has, `tests/git/commands.sh` prints the same with both. WebAssembly has no `fork`: `deps/git/patches` starts programs with `posix_spawn`, and the automatic maintenance goes on in the background once it has told `git` that it no longer needs it. The scripts and the rarely used programs of `/usr/libexec/git-core` are still Alpine's.
+
+`git-remote-https` leaves the TLS to the page, as Python does: `deps/curl/page.c` is a TLS library for curl which sends everything in plain text. For another port than 443 or a server of the guest, it hands over to Alpine's.
+
+| | Emulated | Native |
+| --- | --- | --- |
+| `git clone` of Flask (13 MB) | 14 to 28 s | 4 to 5 s |
+| `git index-pack` of its 26,000 objects | 11 s | 1.4 s |
+| `git log --oneline` | 1.7 s | 0.4 s |
+| `git blame` of a file of 1,700 lines | 1.2 s | 0.15 s |
+| `git config user.name` | 3.4 ms | 6.2 ms |
 
 ## Download size
 

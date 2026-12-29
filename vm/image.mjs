@@ -55,6 +55,8 @@ await check(`
     [ "$(readlink $path)" = /bin/busybox ] || continue
     ln -sf /opt/wasm/bin/busybox-wasm /tmp/root$path
   done
+  ln -sf /opt/wasm/bin/git /tmp/root/usr/bin/git
+  ln -sf /opt/wasm/bin/git-remote-https /tmp/root/usr/libexec/git-core/git-remote-https
   tar -C /tmp/root -cf /mnt/out/${basename(tar)} --sort=name --numeric-owner ${EXCLUDED.map((path) => `--exclude='./${path}/*'`).join(' ')} .
 `, { user: 'root' });
 await vm.stop();

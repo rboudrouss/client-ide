@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go apk busybox image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go git apk busybox image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go apk busybox image site
+all: unkernel llvm ocaml python go git apk busybox image site
 
 -include config.mk
 
@@ -204,6 +204,15 @@ mesa_SHA := 5296b88a0f1e012e2cb9ada150a2bbadf728ca81e5a4fb2ab43c83a4d2158606
 
 rust_VERSION := 1.98.1
 
+git_URL := https://www.kernel.org/pub/software/scm/git/git-2.54.1.tar.xz
+git_SHA := ca988eb9af7d8770339df7cdc38106fec8244664ff886840767cb9be3ef0e16c
+
+curl_URL := https://curl.se/download/curl-8.24.0.tar.xz
+curl_SHA := fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
+
+pcre2_URL := https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.bz2
+pcre2_SHA := 7fab184d17d8f24f52deb4eb3782af7484541913cbc75295c5d292b1cf9e1a1d
+
 nil_URL := https://github.com/oxalica/nil/archive/refs/tags/2025-06-13.tar.gz
 nil_SHA := 8c4123717827d6e386925a40bacfeb9ee9bc619c6a09edf92c20582ad2d09663
 
@@ -240,6 +249,7 @@ $(foreach package,cython meson $(HOST_PYTHON_PACKAGES),$(SRC)/$(package)/.fetche
 
 UNKERNEL := $(SRC)/unkernel
 WASI_CC := $(SRC)/wasi-sdk/bin/clang
+SJLJ := -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false
 POSIX := $(BUILD)/posix
 POSIX_SOURCES := $(wildcard posix/*.c)
 POSIX_SOURCES := $(filter-out posix/emscripten.c posix/ocaml-spawn.c,$(POSIX_SOURCES))
@@ -370,7 +380,7 @@ freetype_LIBRARY := libfreetype.a
 freetype_SOURCES := src/base/ft{base,init,debug,bbox,bdf,bitmap,cid,fstype,gasp,glyph,gxval,mm,otval,patent,pfr,stroke,synth,type1,winfnt}.c \
   builds/unix/ftsystem.c src/{autofit/autofit,bdf/bdf,cache/ftcache,cff/cff,cid/type1cid,gzip/ftgzip,lzw/ftlzw,pcf/pcf,pfr/pfr,psaux/psaux,pshinter/pshinter}.c \
   src/{psnames/psnames,raster/raster,sdf/sdf,sfnt/sfnt,smooth/smooth,svg/svg,truetype/truetype,type1/type1,type42/type42,winfonts/winfnt}.c
-freetype_FLAGS := -DFT2_BUILD_LIBRARY -I$(SRC)/freetype/include -D_WASI_EMULATED_MMAN -DHAVE_UNISTD_H -DHAVE_FCNTL_H -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false
+freetype_FLAGS := -DFT2_BUILD_LIBRARY -I$(SRC)/freetype/include -D_WASI_EMULATED_MMAN -DHAVE_UNISTD_H -DHAVE_FCNTL_H $(SJLJ)
 webp_LIBRARY := libwebp.a
 webp_SOURCES := sharpyuv/*.c src/{dec,demux,dsp,enc,mux,utils}/*.c
 webp_FLAGS := -I$(SRC)/webp -I$(SRC)/webp/src
@@ -535,7 +545,7 @@ TK := $(BUILD)/tk
 TK_ROOT := $(TK)/root
 TK_CONFIGURE_OPTIONS := --host=aarch64-alpine-linux-musl --build=x86_64-linux-gnu --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
   --disable-shared --enable-static
-TK_FLAGS := -O2 -Wno-implicit-function-declaration -D_WASI_EMULATED_MMAN -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false
+TK_FLAGS := -O2 -Wno-implicit-function-declaration -D_WASI_EMULATED_MMAN $(SJLJ)
 TK_ENVIRONMENT = PKG_CONFIG_PATH= PKG_CONFIG_SYSROOT_DIR=$(TK_ROOT) PKG_CONFIG_LIBDIR=$(TK_ROOT)/usr/lib/pkgconfig:$(TK_ROOT)/usr/share/pkgconfig \
   CC="$(THREADS_CC)" CC_FOR_BUILD=cc AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib NM=$(SRC)/wasi-sdk/bin/llvm-nm \
   CFLAGS="$(TK_FLAGS) $($*_FLAGS)" CPPFLAGS=-I$(TK_ROOT)/usr/include LDFLAGS=-L$(TK_ROOT)/usr/lib PATH="$(TK)/host/bin:$$PATH"
@@ -710,6 +720,60 @@ $(OUT)/programs/apk: $(foreach name,apk mbedtls zlib zstd,$(SRC)/$(name)/.fetche
 	wait
 	$(WASI_CC) -O2 -Wl,--strip-all,-z,stack-size=1048576,--stack-first $(APK_WRAPPED:%=-Wl,--wrap=%) -o $@ $${objects[@]} -lwasi-emulated-mman
 
+GIT := $(BUILD)/git
+GIT_LIBS := $(BUILD)/git-libs
+CURL_OPTIONS := --disable-shared --without-ssl --with-zlib --without-brotli --without-zstd --without-nghttp2 --without-libpsl --without-libidn2 \
+  $(addprefix --disable-,alt-svc dict docs doh file ftp gopher hsts imap ipfs ldap manual mqtt ntlm pop3 rtsp smb smtp telnet tftp threaded-resolver unix-sockets websockets)
+CURL_FLAGS := -D_GNU_SOURCE -D_WASI_EMULATED_MMAN -DHAVE_CONFIG_H -DBUILDING_LIBCURL -DCURL_STATICLIB -DUSE_RUSTLS \
+  $(addprefix -I,$(GIT_LIBS)/curl/lib $(SRC)/curl/include $(SRC)/curl/lib $(SRC)/zlib)
+CURL_SOURCES = $(filter-out %/vtls/rustls.c,$(wildcard $(SRC)/curl/lib/*.c $(SRC)/curl/lib/*/*.c)) $(CURDIR)/deps/curl/page.c
+PCRE2_FLAGS := -DHAVE_CONFIG_H -DPCRE2_CODE_UNIT_WIDTH=8 -DPCRE2_STATIC -DSUPPORT_PCRE2_8 -DSUPPORT_UNICODE $(addprefix -I,$(GIT_LIBS)/pcre2 $(GIT_LIBS)/include $(SRC)/pcre2/src)
+PCRE2_SOURCES = $(filter-out $(addprefix %/pcre2,_dftables.c _fuzzsupport.c _jit_test.c demo.c grep.c posix.c posix_test.c test.c),$(wildcard $(SRC)/pcre2/src/*.c)) $(GIT_LIBS)/pcre2/pcre2_chartables.c
+
+define archive
+mkdir -p $(basename $@)-objects
+objects=()
+for source in $(2); do
+  object=$(basename $@)-objects/$$(basename $$(dirname $$source))-$$(basename $$source .c).o
+  objects+=($$object)
+  while (( $$(jobs -rp | wc -l) >= $(JOBS) )); do wait -n; done
+  $(NICE) $(THREADS_CC) -O2 $(1) -c $$source -o $$object &
+done
+wait
+$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $${objects[@]}
+endef
+
+git: $(OUT)/bin/git
+
+$(GIT_LIBS)/libcurl.a: $(SRC)/curl/.fetched deps/curl/page.c $(PYTHON_LIBS)/zlib.built
+	mkdir -p $(GIT_LIBS)/curl
+	cd $(GIT_LIBS)/curl
+	$(SRC)/curl/configure $(CURL_OPTIONS) --host=aarch64-linux-musl --disable-dependency-tracking \
+	  CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib CPPFLAGS=-I$(SRC)/zlib \
+	  LDFLAGS="-L$(PYTHON_LIBS)/zlib -Wl,--import-memory,--export-memory,--max-memory=1073741824" LIBS=-lwasi-emulated-mman
+	sed -i 's/^#define HAVE_ALARM 1/#undef HAVE_ALARM/' lib/curl_config.h
+	$(call archive,$(SJLJ) $(CURL_FLAGS),$(CURL_SOURCES))
+
+$(GIT_LIBS)/libpcre2-8.a: $(SRC)/pcre2/.fetched $(POSIX)/threads/.installed
+	mkdir -p $(GIT_LIBS)/{include,pcre2}
+	cp $(SRC)/pcre2/src/config.h.generic $(GIT_LIBS)/pcre2/config.h
+	cp $(SRC)/pcre2/src/pcre2.h.generic $(GIT_LIBS)/include/pcre2.h
+	cp $(SRC)/pcre2/src/pcre2_chartables.c.dist $(GIT_LIBS)/pcre2/pcre2_chartables.c
+	$(call archive,$(PCRE2_FLAGS),$(PCRE2_SOURCES))
+
+$(OUT)/bin/git: $(SRC)/git/.fetched $(shell find deps/git -type f) $(GIT_LIBS)/libcurl.a $(GIT_LIBS)/libpcre2-8.a
+	mkdir -p $(GIT)
+	cp -r $(SRC)/git/. $(GIT)
+	cp deps/git/config.mak $(GIT)
+	$(THREADS_CC) -O2 $(SJLJ) -Ideps/git/include -c deps/git/wasi.c -o $(GIT_LIBS)/wasi.o
+	$(NICE) $(MAKE) -C $(GIT) -j $(JOBS) uname_S=WASI CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar \
+	  CFLAGS="-O2 -D_WASI_EMULATED_MMAN -DCURL_STATICLIB -DPCRE2_STATIC $(addprefix -I,$(CURDIR)/deps/git/include $(GIT_LIBS)/include $(SRC)/curl/include $(SRC)/zlib)" \
+	  LDFLAGS="$(GIT_LIBS)/wasi.o -L$(GIT_LIBS) -L$(PYTHON_LIBS)/zlib -lsetjmp -lwasi-emulated-mman -Wl,--import-memory,--export-memory,--max-memory=4294967296 -Wl,-z,stack-size=1048576,--stack-first,--strip-all" \
+	  git git-remote-http
+	mkdir -p $(@D)
+	cp $(GIT)/git-remote-http $(OUT)/bin/git-remote-https
+	cp $(GIT)/git $@
+
 BUSYBOX := $(SRC)/busybox
 BUSYBOX_FLAGS = -I$(CURDIR)/deps/busybox/include -I$(CURDIR)/posix -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS -Wno-everything
 BUSYBOX_LINK = $(WASI_CC) -O2 -Wl,--strip-all,-z,stack-size=1048576,--stack-first,--undefined=__main_argc_argv -o $$@ linux.o $$(core-y) $$(libs-y) \
@@ -852,7 +916,7 @@ $(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
 	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
 	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
@@ -862,7 +926,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 $(MATPLOTLIB_FONTS): vm/font-list.mjs | vm/vm.mjs $(OUT)/unkernel/node/wasi.mjs $(OUT)/bin/python3 $(OUT)/programs.json
 	$(NICE) node vm/font-list.mjs $(OUT) $@
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILT) $(OUT)/sdk/.built | $(OUT)/programs.json
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/git $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILT) $(OUT)/sdk/.built | $(OUT)/programs.json
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar $(OUT)/programs.json vm/restub.py vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs
@@ -914,6 +978,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/ocamllsp.mjs $(OUT)
 	node tests/python.mjs $(OUT)
 	node tests/go.mjs $(OUT)
+	node tests/git-commands.mjs $(OUT)
 	node tests/gopls.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs

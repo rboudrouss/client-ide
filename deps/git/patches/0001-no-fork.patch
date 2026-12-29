@@ -1,0 +1,176 @@
+--- a/compat/posix.h
++++ b/compat/posix.h
+@@ -113,7 +113,11 @@
+ #include <assert.h>
+ #include <regex.h>
+ #include <utime.h>
++#ifdef __wasi__
++#include <wasi.h>
++#else
+ #include <syslog.h>
++#endif
+ #if !defined(NO_POLL_H)
+ #include <poll.h>
+ #elif !defined(NO_SYS_POLL_H)
+--- a/run-command.h
++++ b/run-command.h
+@@ -142,6 +142,7 @@
+ 
+ 	unsigned stdout_to_stderr:1;
+ 	unsigned clean_on_exit:1;
++	unsigned new_session:1;
+ 	unsigned wait_after_clean:1;
+ 	void (*clean_on_exit_handler)(struct child_process *process);
+ };
+--- a/run-command.c
++++ b/run-command.c
+@@ -17,6 +17,9 @@
+ #include "config.h"
+ #include "packfile.h"
+ #include "compat/nonblock.h"
++#ifdef __wasi__
++#include <spawn.h>
++#endif
+ 
+ void child_process_init(struct child_process *child)
+ {
+@@ -673,6 +676,62 @@
+ 	strbuf_release(&buf);
+ }
+ 
++#ifdef __wasi__
++/* WebAssembly has no fork(): what the child does before execve() is described to posix_spawn(). */
++static void redirect(posix_spawn_file_actions_t *actions, int null_fd,
++		     int is_null, const int *pipe, int end, int given, int fd)
++{
++	if (is_null) {
++		posix_spawn_file_actions_adddup2(actions, null_fd, fd);
++	} else if (pipe) {
++		posix_spawn_file_actions_adddup2(actions, pipe[end], fd);
++		posix_spawn_file_actions_addclose(actions, pipe[0]);
++		posix_spawn_file_actions_addclose(actions, pipe[1]);
++	} else if (given > 2 || (given > 0 && given != fd)) {
++		posix_spawn_file_actions_adddup2(actions, given, fd);
++		if (given > 2)
++			posix_spawn_file_actions_addclose(actions, given);
++	}
++}
++
++static int spawn_command(struct child_process *cmd, const char **argv,
++			 char **childenv, int null_fd,
++			 const int *in, const int *out, const int *err)
++{
++	posix_spawn_file_actions_t actions;
++	posix_spawnattr_t attributes;
++	sigset_t all;
++	int result;
++
++	posix_spawn_file_actions_init(&actions);
++	redirect(&actions, null_fd, cmd->no_stdin, in, 0, cmd->in, 0);
++	redirect(&actions, null_fd, cmd->no_stderr, err, 1, cmd->err, 2);
++	if (!cmd->no_stdout && cmd->stdout_to_stderr)
++		posix_spawn_file_actions_adddup2(&actions, 2, 1);
++	else
++		redirect(&actions, null_fd, cmd->no_stdout, out, 1, cmd->out, 1);
++	if (cmd->dir)
++		posix_spawn_file_actions_addchdir_np(&actions, cmd->dir);
++
++	posix_spawnattr_init(&attributes);
++	sigemptyset(&all);
++	posix_spawnattr_setsigmask(&attributes, &all);
++	posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK |
++				 (cmd->new_session ? POSIX_SPAWN_SETSID : 0));
++
++	result = posix_spawn(&cmd->pid, argv[1], &actions, &attributes,
++			     (char *const *) argv + 1, childenv);
++	if (result == ENOEXEC)
++		result = posix_spawn(&cmd->pid, argv[0], &actions, &attributes,
++				     (char *const *) argv, childenv);
++	if (result)
++		cmd->pid = -1;
++	posix_spawnattr_destroy(&attributes);
++	posix_spawn_file_actions_destroy(&actions);
++	return result;
++}
++#endif
++
+ int start_command(struct child_process *cmd)
+ {
+ 	int need_in, need_out, need_err;
+@@ -783,9 +842,18 @@
+ 	 * never be released in the child process.  This means only
+ 	 * Async-Signal-Safe functions are permitted in the child.
+ 	 */
++#ifdef __wasi__
++	failed_errno = spawn_command(cmd, argv.v, childenv, null_fd,
++				     need_in ? fdin : NULL,
++				     need_out ? fdout : NULL,
++				     need_err ? fderr : NULL);
++	errno = failed_errno;
++	if (0) {
++#else
+ 	cmd->pid = fork();
+ 	failed_errno = errno;
+ 	if (!cmd->pid) {
++#endif
+ 		int sig;
+ 		/*
+ 		 * Ensure the default die/error/warn routines do not get
+@@ -864,8 +932,10 @@
+ 		child_die(CHILD_ERR_ERRNO);
+ 	}
+ 	atfork_parent(&as);
+-	if (cmd->pid < 0)
+-		error_errno("cannot fork() for %s", cmd->args.v[0]);
++	if (cmd->pid < 0) {
++		if (!cmd->silent_exec_failure || errno != ENOENT)
++			error_errno("cannot run %s", cmd->args.v[0]);
++	}
+ 	else if (cmd->clean_on_exit)
+ 		mark_child_for_cleanup(cmd->pid, cmd);
+ 
+@@ -1973,6 +2043,24 @@
+ 	struct child_process maint = CHILD_PROCESS_INIT;
+ 	if (!prepare_auto_maintenance(r, quiet, &maint))
+ 		return 0;
++#ifdef __wasi__
++	/* A command that leads its session detaches by closing its output, see daemonize(). */
++	if (!strcmp(maint.args.v[maint.args.nr - 1], "--detach")) {
++		char buf[1024];
++		ssize_t len;
++
++		maint.no_stdin = 1;
++		maint.out = -1;
++		maint.new_session = 1;
++		if (start_command(&maint))
++			return -1;
++		while ((len = xread(maint.out, buf, sizeof(buf))) > 0)
++			write_in_full(1, buf, len);
++		close(maint.out);
++		child_process_clear(&maint);
++		return 0;
++	}
++#endif
+ 	return run_command(&maint);
+ }
+ 
+--- a/setup.c
++++ b/setup.c
+@@ -2158,7 +2158,16 @@
+ 
+ int daemonize(void)
+ {
+-#ifdef NO_POSIX_GOODIES
++#ifdef __wasi__
++	if (getsid(0) != getpid()) {
++		errno = ENOSYS;
++		return -1;
++	}
++	for (int fd = 0; fd <= 2; fd++)
++		close(fd);
++	sanitize_stdfds();
++	return 0;
++#elif defined(NO_POSIX_GOODIES)
+ 	errno = ENOSYS;
+ 	return -1;
+ #else

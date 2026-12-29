@@ -1,0 +1,50 @@
+--- a/remote-curl.c
++++ b/remote-curl.c
+@@ -24,6 +24,8 @@
+ #include "quote.h"
+ #include "trace2.h"
+ #include "transport.h"
++#include "exec-cmd.h"
++#include "path.h"
+ #include "url.h"
+ #include "write-or-die.h"
+ 
+@@ -1551,6 +1553,26 @@
+ 	return 0;
+ }
+ 
++#ifdef __wasi__
++/* The browser does the TLS of what goes to port 443 of another machine, and of nothing else. */
++static int is_served_by_browser(const char *url)
++{
++	const char *host, *end, *at, *port;
++
++	if (!skip_prefix(url, "https://", &host))
++		return 1;
++	end = host + strcspn(host, "/?#");
++	at = memchr(host, '@', end - host);
++	if (at)
++		host = at + 1;
++	port = memchr(host, ':', end - host);
++	if (*host == '[' || (port && !starts_with(port, ":443/")))
++		return 0;
++	return strspn(host, "0123456789.") < (port ? port : end) - host &&
++	       !istarts_with(host, "localhost");
++}
++#endif
++
+ int cmd_main(int argc, const char **argv)
+ {
+ 	struct strbuf buf = STRBUF_INIT;
+@@ -1570,6 +1592,11 @@
+ 	if (nongit)
+ 		repo_set_hash_algo(the_repository, GIT_HASH_DEFAULT);
+ 
++#ifdef __wasi__
++	if (!is_served_by_browser(argc > 2 ? argv[2] : remote_get(argv[1])->url.v[0]))
++		execv(mkpath("%s/git-remote-http", git_exec_path()), (char *const *) argv);
++#endif
++
+ 	options.verbosity = 1;
+ 	options.progress = !!isatty(2);
+ 	options.thin = 1;
