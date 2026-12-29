@@ -1,0 +1,36 @@
+#!/bin/bash
+compiler=clang
+arguments=(-mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false)
+if [ "${0##*/}" = c++ ]; then
+  compiler=clang++
+  arguments+=(-fwasm-exceptions)
+fi
+is_module=
+for argument; do
+  case $argument in
+    -shared) is_module=yes ;;
+    -I/usr/include/python* |     -Wl,-soname,* | -Wl,--start-group | -Wl,--end-group | -Wl,--as-needed | -Wl,--allow-shlib-undefined | -Wl,-O1 | -fPIC | -lm | -Wl,--version-script* | -Wl,--strip-debug) ;;
+    -DNP_RANDOM_LEGACY=1) arguments+=("$argument" -include "${BASH_SOURCE%/*}/mtrand.h") ;;
+    *) arguments+=("$argument") ;;
+  esac
+done
+if [ -n "$is_module" ]; then
+  {
+    is_output=
+    for argument in "${arguments[@]}"; do
+      [ -n "$is_output" ] && echo "create $argument" && is_output= && continue
+      case $argument in
+        -o) is_output=yes ;;
+      esac
+    done
+    for argument in "${arguments[@]}"; do
+      case $argument in
+        *.o) echo "addmod $argument" ;;
+        *.a) echo "addlib $argument" ;;
+      esac
+    done
+    echo save
+  } | "$WASI_SDK/bin/llvm-ar" -M
+  exit
+fi
+exec "$WASI_SDK/bin/$compiler" --target=wasm32-wasip1-threads -pthread -msimd128 -DFE_INVALID=1 -DFE_DIVBYZERO=2 -DFE_OVERFLOW=4 -DFE_UNDERFLOW=8 "${arguments[@]}" -isystem "$PYTHON_BUILD" -isystem "$PYTHON_SOURCE/Include"

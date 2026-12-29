@@ -1,0 +1,392 @@
+--- a/numpy/_core/src/umath/float_errors.h
++++ b/numpy/_core/src/umath/float_errors.h
+@@ -0,0 +1,270 @@
++#ifndef NUMPY_CORE_SRC_UMATH_FLOAT_ERRORS_H_
++#define NUMPY_CORE_SRC_UMATH_FLOAT_ERRORS_H_
++
++/*
++ * WebAssembly has no floating-point status flags: the errors of a loop are
++ * found from its inputs and its results.
++ */
++#include <math.h>
++#include <stdbool.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "numpy/ndarraytypes.h"
++#include "numpy/npy_math.h"
++#include "numpy/halffloat.h"
++#include "npy_pycompat.h"
++
++/* The inputs of a loop, which its results may overwrite. */
++typedef struct {
++    char *data[NPY_MAXARGS];
++    npy_intp strides[NPY_MAXARGS];
++    char *copies[NPY_MAXARGS];
++    bool is_lost[NPY_MAXARGS];
++} float_watch;
++
++static inline int
++float_parts(int type)
++{
++    switch (type) {
++        case NPY_HALF: case NPY_FLOAT: case NPY_DOUBLE: case NPY_LONGDOUBLE: return 1;
++        case NPY_CFLOAT: case NPY_CDOUBLE: case NPY_CLONGDOUBLE: return 2;
++        default: return 0;
++    }
++}
++
++static inline size_t
++float_size(int type)
++{
++    switch (type) {
++        case NPY_HALF: return sizeof(npy_half);
++        case NPY_FLOAT: return sizeof(npy_float);
++        case NPY_DOUBLE: return sizeof(npy_double);
++        case NPY_LONGDOUBLE: return sizeof(npy_longdouble);
++        case NPY_CFLOAT: return sizeof(npy_cfloat);
++        case NPY_CDOUBLE: return sizeof(npy_cdouble);
++        case NPY_CLONGDOUBLE: return sizeof(npy_clongdouble);
++        default: return 0;
++    }
++}
++
++/* The sign, zero, infinity or NaN of a value: its size may not fit. */
++static inline double
++float_part(int type, const char *data, int part)
++{
++    if (type == NPY_FLOAT || type == NPY_CFLOAT) {
++        npy_float value;
++        memcpy(&value, data + part * sizeof(value), sizeof(value));
++        return value;
++    }
++    if (type == NPY_HALF) {
++        npy_half value;
++        memcpy(&value, data, sizeof(value));
++        return npy_half_to_double(value);
++    }
++    if (type == NPY_LONGDOUBLE || type == NPY_CLONGDOUBLE) {
++        npy_longdouble value;
++        memcpy(&value, data + part * sizeof(value), sizeof(value));
++        return isfinite(value) ? (value > 0) - (value < 0) : (double)value;
++    }
++    npy_double value;
++    memcpy(&value, data + part * sizeof(value), sizeof(value));
++    return value;
++}
++
++static inline bool
++are_finite(int type, const char *data, npy_intp count, npy_intp stride)
++{
++    int parts = float_parts(type);
++    bool is_single = type == NPY_FLOAT || type == NPY_CFLOAT;
++
++    if (parts == 0) {
++        return true;
++    }
++    if (stride == 0) {
++        count = 1;
++    }
++    if (is_single && stride == parts * (npy_intp)sizeof(npy_float)) {
++        npy_uint32 special = 0;
++        for (npy_intp i = 0; i < count * parts; i++) {
++            npy_uint32 bits;
++            memcpy(&bits, data + i * sizeof(bits), sizeof(bits));
++            special |= (bits & 0x7f800000u) == 0x7f800000u;
++        }
++        return !special;
++    }
++    bool is_double = type == NPY_DOUBLE || type == NPY_CDOUBLE;
++    if (is_double && stride == parts * (npy_intp)sizeof(npy_double)) {
++        npy_uint64 special = 0;
++        for (npy_intp i = 0; i < count * parts; i++) {
++            npy_uint64 bits;
++            memcpy(&bits, data + i * sizeof(bits), sizeof(bits));
++            special |= (bits & 0x7ff0000000000000u) == 0x7ff0000000000000u;
++        }
++        return !special;
++    }
++    for (npy_intp i = 0; i < count; i++, data += stride) {
++        for (int part = 0; part < parts; part++) {
++            if (!isfinite(float_part(type, data, part))) {
++                return false;
++            }
++        }
++    }
++    return true;
++}
++
++static inline void
++watch_floats(float_watch *watch, int nin, int nout, const int *types,
++             char *const *data, npy_intp count, const npy_intp *strides)
++{
++    for (int in = 0; in < nin; in++) {
++        watch->data[in] = data[in];
++        watch->strides[in] = strides[in];
++        watch->copies[in] = NULL;
++        watch->is_lost[in] = false;
++        for (int out = nin; float_parts(types[in]) && out < nin + nout; out++) {
++            watch->is_lost[in] |= data[in] == data[out];
++        }
++        if (!watch->is_lost[in] || are_finite(types[in], data[in], count, strides[in])) {
++            continue;
++        }
++        size_t size = float_size(types[in]);
++        npy_intp copied = strides[in] == 0 ? 1 : count;
++        char *copy = malloc(copied * size);
++        if (copy == NULL) {
++            continue;
++        }
++        for (npy_intp i = 0; i < copied; i++) {
++            memcpy(copy + i * size, data[in] + i * strides[in], size);
++        }
++        watch->data[in] = watch->copies[in] = copy;
++        watch->strides[in] = strides[in] == 0 ? 0 : (npy_intp)size;
++        watch->is_lost[in] = false;
++    }
++}
++
++static inline int
++pole_or_overflow(const char *name, int nin, const int *types,
++                 const float_watch *watch, npy_intp i)
++{
++    static const char *const poles[] = {
++        "log", "log2", "log10", "log1p", "reciprocal", "arctanh",
++    };
++
++    for (size_t k = 0; k < sizeof(poles) / sizeof(poles[0]); k++) {
++        if (strcmp(name, poles[k]) == 0) {
++            return NPY_FPE_DIVIDEBYZERO;
++        }
++    }
++    int zero = strstr(name, "divide") || strstr(name, "divmod") ? 1
++             : strstr(name, "power") ? 0 : -1;
++    if (zero < 0 || zero >= nin || !float_parts(types[zero])) {
++        return NPY_FPE_OVERFLOW;
++    }
++    if (watch->is_lost[zero]) {
++        return NPY_FPE_DIVIDEBYZERO;
++    }
++    const char *item = watch->data[zero] + i * watch->strides[zero];
++    for (int part = 0; part < float_parts(types[zero]); part++) {
++        if (float_part(types[zero], item, part) != 0) {
++            return NPY_FPE_OVERFLOW;
++        }
++    }
++    return NPY_FPE_DIVIDEBYZERO;
++}
++
++static inline int
++float_errors(const char *name, int nin, int nout, const int *types,
++             char *const *data, npy_intp count, const npy_intp *strides,
++             const float_watch *watch)
++{
++    int errors = 0;
++
++    for (int out = nin; out < nin + nout; out++) {
++        if (are_finite(types[out], data[out], count, strides[out])) {
++            continue;
++        }
++        bool is_reduction = strides[out] == 0 && count > 1;
++        bool from_nan = false, from_infinity = false;
++        for (npy_intp i = 0; i < count; i++) {
++            bool has_nan = false, has_infinity = false;
++
++            for (int part = 0; part < float_parts(types[out]); part++) {
++                double value = float_part(types[out], data[out] + i * strides[out], part);
++                has_nan |= isnan(value);
++                has_infinity |= isinf(value);
++            }
++            if (!is_reduction) {
++                from_nan = from_infinity = false;
++            }
++            for (int in = 0; in < nin && (has_nan || has_infinity); in++) {
++                if (watch->is_lost[in]) {
++                    continue;
++                }
++                for (int part = 0; part < float_parts(types[in]); part++) {
++                    double value = float_part(
++                            types[in], watch->data[in] + i * watch->strides[in], part);
++                    from_nan |= isnan(value);
++                    from_infinity |= isinf(value);
++                }
++            }
++            if (is_reduction && i < count - 1) {
++                continue;
++            }
++            if (has_nan && !from_nan) {
++                errors |= NPY_FPE_INVALID;
++            }
++            else if (has_infinity && !has_nan && !from_nan && !from_infinity) {
++                errors |= pole_or_overflow(name, nin, types, watch, i);
++            }
++        }
++    }
++    for (int in = 0; in < nin; in++) {
++        free(watch->copies[in]);
++    }
++    return errors;
++}
++
++static inline int
++scalar_float_errors(const char *name, const int *types,
++                    char *first, char *second, char *result)
++{
++    char *data[] = {first, second, result};
++    npy_intp strides[] = {1, 1, 1};
++    float_watch watch;
++
++    if (are_finite(types[2], result, 1, 1)) {
++        return 0;
++    }
++    watch_floats(&watch, 2, 1, types, data, 1, strides);
++    return float_errors(name, 2, 1, types, data, 1, strides, &watch);
++}
++
++static inline void
++set_float_errors(int errors)
++{
++    if (errors & NPY_FPE_DIVIDEBYZERO) {
++        npy_set_floatstatus_divbyzero();
++    }
++    if (errors & NPY_FPE_OVERFLOW) {
++        npy_set_floatstatus_overflow();
++    }
++    if (errors & NPY_FPE_INVALID) {
++        npy_set_floatstatus_invalid();
++    }
++}
++
++#define SCALAR_TYPE(type, value) _Generic((value), \
++        npy_half: (type) == NPY_HALF ? NPY_HALF : NPY_VOID, \
++        npy_float: NPY_FLOAT, npy_double: NPY_DOUBLE, \
++        npy_longdouble: NPY_LONGDOUBLE, npy_cfloat: NPY_CFLOAT, \
++        npy_cdouble: NPY_CDOUBLE, npy_clongdouble: NPY_CLONGDOUBLE, \
++        default: NPY_VOID)
++
++#define SCALAR_FLOAT_ERRORS(name, type, first, second, result) \
++    scalar_float_errors(name, \
++        (int[]){SCALAR_TYPE(type, first), SCALAR_TYPE(type, second), \
++                SCALAR_TYPE(type, result)}, \
++        (char *)&(first), (char *)&(second), (char *)&(result))
++
++#endif
+--- a/numpy/_core/src/umath/legacy_array_method.c
++++ b/numpy/_core/src/umath/legacy_array_method.c
+@@ -20,6 +20,7 @@
+ 
+ #include "ufunc_object.h"
+ #include "ufunc_type_resolution.h"
++#include "float_errors.h"
+ 
+ 
+ typedef struct {
+@@ -89,13 +90,35 @@
+  * This is a thin wrapper around the legacy loop signature.
+  */
+ static int
+-generic_wrapped_legacy_loop(PyArrayMethod_Context *NPY_UNUSED(context),
++generic_wrapped_legacy_loop(PyArrayMethod_Context *context,
+         char *const *data, const npy_intp *dimensions, const npy_intp *strides,
+         NpyAuxData *auxdata)
+ {
+     legacy_array_method_auxdata *ldata = (legacy_array_method_auxdata *)auxdata;
+ 
++#ifdef __wasm__
++    int nin = context->method->nin, nout = context->method->nout;
++    int types[NPY_MAXARGS];
++    bool has_floats = false;
++    for (int i = 0; i < nin + nout; i++) {
++        types[i] = context->descriptors[i]->type_num;
++        has_floats |= i >= nin && float_parts(types[i]);
++    }
++    has_floats &= !(context->method->flags & NPY_METH_NO_FLOATINGPOINT_ERRORS);
++    has_floats &= context->caller != NULL && PyObject_TypeCheck(context->caller, &PyUFunc_Type);
++    has_floats = has_floats && !((PyUFuncObject *)context->caller)->core_enabled;
++    float_watch watch;
++    if (has_floats) {
++        watch_floats(&watch, nin, nout, types, data, dimensions[0], strides);
++    }
++#endif
+     ldata->loop((char **)data, dimensions, strides, ldata->user_data);
++#ifdef __wasm__
++    if (has_floats) {
++        const char *name = ((PyUFuncObject *)context->caller)->name;
++        set_float_errors(float_errors(name ? name : "", nin, nout, types, data, dimensions[0], strides, &watch));
++    }
++#endif
+     if (ldata->pyerr_check && PyErr_Occurred()) {
+         return -1;
+     }
+--- a/numpy/_core/src/umath/scalarmath.c.src
++++ b/numpy/_core/src/umath/scalarmath.c.src
+@@ -21,6 +21,7 @@
+ #include "npy_import.h"
+ 
+ 
++#include "float_errors.h"
+ #include "numpy/halffloat.h"
+ #include "templ_common.h"
+ 
+@@ -1292,6 +1293,9 @@
+ #if @fperr@
+     /* Check status flag.  If it is set, then look up what to do */
+     retstatus |= npy_get_floatstatus_barrier((char*)&out);
++#ifdef __wasm__
++    retstatus |= SCALAR_FLOAT_ERRORS(OP_NAME, NPY_@NAME@, arg1, arg2, out);
++#endif
+ #endif
+     if (retstatus) {
+         if (PyUFunc_GiveFloatingpointErrors("scalar " OP_NAME, retstatus) < 0) {
+@@ -1421,6 +1425,9 @@
+     npy_float64 out = arg1 / arg2;
+ 
+     int retstatus = npy_get_floatstatus_barrier((char*)&out);
++#ifdef __wasm__
++    retstatus |= SCALAR_FLOAT_ERRORS("divide", NPY_DOUBLE, arg1, arg2, out);
++#endif
+     if (retstatus) {
+         if (PyUFunc_GiveFloatingpointErrors("scalar divide", retstatus) < 0) {
+             return NULL;
+@@ -1559,6 +1566,9 @@
+ #if !@isint@
+     /* Check status flag.  If it is set, then look up what to do */
+     retstatus |= npy_get_floatstatus_barrier((char*)&out);
++#ifdef __wasm__
++    retstatus |= SCALAR_FLOAT_ERRORS("power", NPY_@NAME@, arg1, arg2, out);
++#endif
+ #endif
+     if (retstatus) {
+         if (PyUFunc_GiveFloatingpointErrors("scalar power", retstatus) < 0) {
+--- a/numpy/_core/src/multiarray/lowlevel_strided_loops.c.src
++++ b/numpy/_core/src/multiarray/lowlevel_strided_loops.c.src
+@@ -1034,6 +1034,29 @@
+         const npy_intp *dimensions, const npy_intp *strides,
+         NpyAuxData *data)
+ {
++#if defined(__wasm__) && (@is_float1@ || @is_double1@) && !@is_complex1@ && !@is_bool2@ && !@is_complex2@
++#  if !(@is_emu_half2@ || @is_native_half2@ || @is_float2@ || @is_double2@)
++    npy_intp unfit = 0;
++    for (npy_intp i = 0; i < dimensions[0]; i++) {
++        @type1@ value;
++        memcpy(&value, args[0] + i * strides[0], sizeof(value));
++        unfit |= !((value >= (@type1@)@type2min@ || value > (@type1@)@type2min@ - 1) && value < (@type1@)@type2max@ + 1);
++    }
++    if (unfit) {
++        npy_set_floatstatus_invalid();
++    }
++#  elif @is_double1@ && @is_float2@
++    npy_intp unfit = 0;
++    for (npy_intp i = 0; i < dimensions[0]; i++) {
++        @type1@ value;
++        memcpy(&value, args[0] + i * strides[0], sizeof(value));
++        unfit |= npy_isfinite(value) && !npy_isfinite((npy_float)value);
++    }
++    if (unfit) {
++        npy_set_floatstatus_overflow();
++    }
++#  endif
++#endif
+ #if !@is_bool2@
+     int same_value_casting = ((context->flags & NPY_SAME_VALUE_CONTEXT_FLAG) == NPY_SAME_VALUE_CONTEXT_FLAG);
+     if (same_value_casting) {

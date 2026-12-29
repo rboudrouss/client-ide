@@ -61,6 +61,12 @@ go_SHA := 625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
 python_URL := https://www.python.org/ftp/python/3.14.11/Python-3.14.11.tar.xz
 python_SHA := 700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335
 
+numpy_URL := https://files.pythonhosted.org/packages/d0/ad/fed0499ce6a338d2a03ebae59cd15093910c8875328855781952abf6c2fe/numpy-2.4.6.tar.gz
+numpy_SHA := f3a3570c4a2a16746ac2c31a7c7c7b0c186b95ce902e33db6f28094ed7387dda
+
+cython_URL := https://files.pythonhosted.org/packages/ff/fa/d3c15189f7c52aaefbaea76fb012119b04b9013f4bf446cb4eb4c26c4e6b/cython-3.2.4-py3-none-any.whl
+cython_SHA := 732fc93bc33ae4b14f6afaca663b916c2fdd5dcbfad7114e17fb2434eeaea45c
+
 zlib_URL := https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.xz
 zlib_SHA := 38ef96b8dfe510d42707d9c781877914792541133e1870841463bfa73f883e32
 
@@ -114,6 +120,14 @@ $(SRC)/nix-ide/.fetched:
 	unzip -qo $$archive 'extension/*' -x 'extension/dist/extension.js*' -d $(SRC)/nix-ide
 	touch $@
 
+$(SRC)/cython/.fetched:
+	mkdir -p $(DL) $(@D)
+	archive=$(DL)/$(notdir $(cython_URL))
+	[ -f $$archive ] || curl -fL -o $$archive $(cython_URL)
+	echo "$(cython_SHA)  $$archive" | sha256sum -c
+	unzip -qo $$archive -d $(@D)
+	touch $@
+
 UNKERNEL := $(SRC)/unkernel
 WASI_CC := $(SRC)/wasi-sdk/bin/clang
 POSIX := $(BUILD)/posix
@@ -126,6 +140,16 @@ POSIX_WRAPPED := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff abort accept 
 POSIX_REAL := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff chdir inet_ntop inet_pton sysconf
 
 unkernel: $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs
+
+UNPACK := $(BUILD)/unpack
+UNPACK_CC := $(WASI_CC) --no-default-config --sysroot=$(SRC)/wasi-sdk/share/wasi-sysroot
+$(OUT)/unpack/unpack.wasm: deps/unpack/unpack.c $(SRC)/xz/.fetched $(SRC)/zstd/.fetched $(SRC)/wasi-sdk/.fetched
+	mkdir -p $(@D) $(UNPACK)
+	cd $(UNPACK)
+	$(SRC)/xz/configure $(XZ_OPTIONS) --disable-encoders CC="$(UNPACK_CC)" CFLAGS=-O2 AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib
+	$(NICE) $(MAKE) -j $(JOBS)
+	$(UNPACK_CC) -O3 -mexec-model=reactor -I$(SRC)/xz/src/liblzma/api -I$(SRC)/zstd/lib -DZSTD_DISABLE_ASM -Wl,--strip-all,--max-memory=1073741824 \
+	  $(CURDIR)/$< $(SRC)/zstd/lib/common/*.c $(SRC)/zstd/lib/decompress/*.c src/liblzma/.libs/liblzma.a -o $@
 
 $(OUT)/unkernel/kwwasi: $(UNKERNEL)/.fetched $(SRC)/zig/.fetched
 	mkdir -p $(@D)
@@ -140,16 +164,6 @@ $(OUT)/unkernel/node/wasi.mjs: $(UNKERNEL)/.fetched
 
 $(POSIX)/threads/% $(OUT)/bin/clangd: THREADS_FLAGS := --target=wasm32-wasip1-threads -pthread
 $(POSIX)/threads/%: CONFIG_PREFIX := wasm32-unknown-wasip1-threads-
-
-UNPACK := $(BUILD)/unpack
-UNPACK_CC := $(WASI_CC) --no-default-config --sysroot=$(SRC)/wasi-sdk/share/wasi-sysroot
-$(OUT)/unpack/unpack.wasm: deps/unpack/unpack.c $(SRC)/xz/.fetched $(SRC)/zstd/.fetched $(SRC)/wasi-sdk/.fetched
-	mkdir -p $(@D) $(UNPACK)
-	cd $(UNPACK)
-	$(SRC)/xz/configure $(XZ_OPTIONS) --disable-encoders CC="$(UNPACK_CC)" CFLAGS=-O2 AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib
-	$(NICE) $(MAKE) -j $(JOBS)
-	$(UNPACK_CC) -O3 -mexec-model=reactor -I$(SRC)/xz/src/liblzma/api -I$(SRC)/zstd/lib -DZSTD_DISABLE_ASM -Wl,--strip-all,--max-memory=1073741824 \
-	  $(CURDIR)/$< $(SRC)/zstd/lib/common/*.c $(SRC)/zstd/lib/decompress/*.c src/liblzma/.libs/liblzma.a -o $@
 
 $(POSIX)/libposix.a $(POSIX)/threads/libposix.a: $(POSIX_SOURCES) posix/linux.h $(wildcard posix/include/*.h posix/include/sys/*.h) $(SRC)/wasi-sdk/.fetched
 	mkdir -p $(@D)
@@ -229,6 +243,8 @@ PYTHON_HOST := $(BUILD)/python-host
 PYTHON_LIBS := $(BUILD)/python-libs
 SQLITE_OPTIONS := THREADSAFE=1 OMIT_WAL MAX_MMAP_SIZE=0 ENABLE_FTS3 ENABLE_FTS4 ENABLE_FTS5 ENABLE_RTREE \
   ENABLE_COLUMN_METADATA ENABLE_DBSTAT_VTAB ENABLE_MATH_FUNCTIONS ENABLE_UNLOCK_NOTIFY SECURE_DELETE
+XZ_OPTIONS := --host=wasm32-wasi --disable-shared --enable-threads=no --disable-nls --disable-doc --disable-scripts \
+  --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-lzma-links
 zlib_LIBRARY := libz.a
 zlib_SOURCES := *.c
 zlib_FLAGS := -DHAVE_UNISTD_H
@@ -243,8 +259,6 @@ sqlite_FLAGS := $(SQLITE_OPTIONS:%=-DSQLITE_%)
 python: $(OUT)/bin/python3
 
 $(PYTHON_LIBS)/%.built: $(SRC)/%/.fetched $(POSIX)/threads/.installed
-XZ_OPTIONS := --host=wasm32-wasi --disable-shared --enable-threads=no --disable-nls --disable-doc --disable-scripts \
-  --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-lzma-links
 	rm -rf $(PYTHON_LIBS)/$*
 	mkdir -p $(PYTHON_LIBS)/$*
 	cd $(PYTHON_LIBS)/$*
@@ -269,7 +283,7 @@ $(PYTHON_HOST)/python: $(SRC)/python/.fetched
 	$(NICE) $(MAKE) -j $(JOBS)
 	touch $@
 
-$(OUT)/bin/python3: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(wildcard deps/python/modules.c deps/python/modules/*.py) $(foreach lib,zlib bzip2 xz zstd sqlite,$(PYTHON_LIBS)/$(lib).built)
+$(PYTHON)/.configured: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(foreach lib,zlib bzip2 xz zstd sqlite,$(PYTHON_LIBS)/$(lib).built)
 	mkdir -p $(PYTHON)
 	cd $(PYTHON)
 	PKG_CONFIG=false MODULE_BUILDTYPE=static \
@@ -285,13 +299,49 @@ $(OUT)/bin/python3: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(wildcard deps
 	  CFLAGS=-DTHREAD_STACK_SIZE=524288 \
 	  CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib READELF=true \
 	  LDFLAGS="-Wl,--import-memory,--export-memory,--initial-memory=41943040,--max-memory=4294967296 -Wl,-z,stack-size=2097152,--stack-first"
-	for name in _ssl mmap; do
-	  $(PYTHON_HOST)/python $(SRC)/python/Programs/_freeze_module.py $$name $(CURDIR)/deps/python/modules/$$name.py module_$${name#_}.h
+	touch $@
+
+EXTENSIONS := $(BUILD)/python-extensions
+PYTHON_EXTENSIONS := numpy
+export WASI_SDK := $(SRC)/wasi-sdk
+export PYTHON_BUILD := $(PYTHON)
+export PYTHON_SOURCE := $(SRC)/python
+export PYTHON_TOOLS := $(SRC)/cython
+numpy_OPTIONS := -Dallow-noblas=true -Dblas=none -Dlapack=none -Ddisable-optimization=true
+
+$(EXTENSIONS)/%.built: $(SRC)/%/.fetched $(SRC)/numpy/.fetched $(SRC)/cython/.fetched $(PYTHON)/.configured $(filter-out %.txt,$(wildcard deps/python/extensions/*))
+	export PATH=$(CURDIR)/deps/python/extensions:$$PATH:$(SRC)/wasi-sdk/bin
+	rm -rf $(EXTENSIONS)/$*
+	mkdir -p $(EXTENSIONS)
+	python3 $(SRC)/numpy/vendored-meson/meson/meson.py setup $(EXTENSIONS)/$* $(SRC)/$* --cross-file $(CURDIR)/deps/python/extensions/cross.ini --buildtype release $($*_OPTIONS)
+	$(NICE) ninja -C $(EXTENSIONS)/$* -j $(JOBS)
+	touch $@
+
+PYTHON_WRAPPED := _Py_read _Py_write _PyImport_FindSharedFuncptr
+PYTHON_FROZEN := $(wildcard deps/python/modules/*.py) $(addprefix $(SRC)/numpy/numpy/_core/,_type_aliases.py arrayprint.py)
+
+$(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/float-status.c deps/python/extensions/modules.txt $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built)
+	mkdir -p $(@D)
+	cd $(PYTHON)
+	for source in $(abspath $(PYTHON_FROZEN)); do
+	  name=$$(basename $$source .py)
+	  $(PYTHON_HOST)/python $(SRC)/python/Programs/_freeze_module.py $$name $$source module_$${name#_}.h
 	done
-	$(THREADS_CC) -O2 -I. -I$(SRC)/python/Include -c $(CURDIR)/deps/python/modules.c -o modules.o
-	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED='modules.o -Wl,--wrap=_Py_read,--wrap=_Py_write,--wrap=_PyImport_FindSharedFuncptr' -W $(SRC)/python/Programs/python.c python
+	archives=()
+	while read -r package module; do
+	  echo "EXTENSION(\"$$package\", \"$$module\", $${module##*/})"
+	  archives+=($(EXTENSIONS)/$${package%-*}/$$module.*.so)
+	done < $(CURDIR)/deps/python/extensions/modules.txt > extensions.h
+	for name in modules float-status; do
+	  $(THREADS_CC) -O2 -I. -I$(SRC)/python/Include -c $(CURDIR)/deps/python/$$name.c -o $$name.o
+	done
+	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o $${archives[*]} \
+	  -fwasm-exceptions -lc++ -lc++abi -lunwind -lc-printscan-long-double -Wl,-z,muldefs $(PYTHON_WRAPPED:%=-Wl,--wrap=%)" \
+	  -W $(SRC)/python/Programs/python.c python
 	$(SRC)/wasi-sdk/bin/llvm-strip python -o $@
 	for name in python python3.14; do ln -sf python3 $(OUT)/bin/$$name; done
+	mkdir -p $(OUT)/guest
+	cut -d' ' -f1 $(CURDIR)/deps/python/extensions/modules.txt | sort -u > $(OUT)/guest/python-packages
 
 APK := $(BUILD)/apk
 APK_SOURCES = $(filter-out %/crypto_openssl.c %/io_url_wget.c %/template.c %/apk-static.c,$(wildcard $(SRC)/apk/src/*.c)) \

@@ -1,10 +1,14 @@
 #include <Python.h>
 #include <fcntl.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "module_ssl.h"
 #include "module_mmap.h"
+#include "module_type_aliases.h"
+#include "module_arrayprint.h"
 
 #define LINUX_PYTHON "/usr/bin/python3"
 #define NATIVE_DIRECTORY "/opt/wasm/bin/"
@@ -13,9 +17,24 @@ typedef void (*dl_funcptr)(void);
 
 int execv(const char *path, char *const argv[]);
 
+#define EXTENSION(package, module, name) PyMODINIT_FUNC PyInit_##name(void);
+#include "extensions.h"
+#undef EXTENSION
+
+static const struct extension {
+  const char *package, *module;
+  PyObject *(*init)(void);
+} extensions[] = {
+#define EXTENSION(package, module, name) { package, module, PyInit_##name },
+#include "extensions.h"
+#undef EXTENSION
+};
+
 static const struct _frozen modules[] = {
   { "_ssl", _Py_M___ssl, sizeof _Py_M___ssl, 0 },
   { "mmap", _Py_M__mmap, sizeof _Py_M__mmap, 0 },
+  { "numpy._core._type_aliases", _Py_M___type_aliases, sizeof _Py_M___type_aliases, 0 },
+  { "numpy._core.arrayprint", _Py_M__arrayprint, sizeof _Py_M__arrayprint, 0 },
   { 0 },
 };
 
@@ -93,8 +112,29 @@ static void start_again_on_linux(void) {
   execv(LINUX_PYTHON, argv);
 }
 
+static bool is_installed(const char *package, const char *path, size_t directory) {
+  char information[PATH_MAX];
+  struct stat status;
+  snprintf(information, sizeof information, "%.*s%s.dist-info", (int)directory, path, package);
+  return stat(information, &status) == 0;
+}
+
+static dl_funcptr find_extension(const char *path) {
+  const char *dot = strchr(strrchr(path, '/') ? strrchr(path, '/') : path, '.');
+  if (!dot) return NULL;
+  for (size_t i = 0; i < Py_ARRAY_LENGTH(extensions); i++) {
+    size_t length = strlen(extensions[i].module);
+    const char *start = dot - length;
+    if (start < path || strncmp(start, extensions[i].module, length) != 0 || (start > path && start[-1] != '/')) continue;
+    if (is_installed(extensions[i].package, path, start - path)) return (dl_funcptr)extensions[i].init;
+  }
+  return NULL;
+}
+
 dl_funcptr __real__PyImport_FindSharedFuncptr(const char *prefix, const char *name, const char *path, FILE *file);
 dl_funcptr __wrap__PyImport_FindSharedFuncptr(const char *prefix, const char *name, const char *path, FILE *file) {
+  dl_funcptr extension = find_extension(path);
+  if (extension) return extension;
   lacks_extension = true;
   return __real__PyImport_FindSharedFuncptr(prefix, name, path, file);
 }

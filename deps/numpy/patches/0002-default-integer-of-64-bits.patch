@@ -1,0 +1,143 @@
+--- a/numpy/_core/include/numpy/npy_2_compat.h
++++ b/numpy/_core/include/numpy/npy_2_compat.h
+@@ -106,7 +106,7 @@
+  * The number of built-in NumPy dtypes.
+  */
+ #if NPY_FEATURE_VERSION >= NPY_2_0_API_VERSION
+-    #define NPY_DEFAULT_INT NPY_INTP
++    #define NPY_DEFAULT_INT NPY_INT64
+     #define NPY_RAVEL_AXIS NPY_MIN_INT
+     #define NPY_MAXARGS 64
+ 
+--- a/numpy/_core/src/multiarray/abstractdtypes.c
++++ b/numpy/_core/src/multiarray/abstractdtypes.c
+@@ -17,7 +17,7 @@
+ static inline PyArray_Descr *
+ int_default_descriptor(PyArray_DTypeMeta* NPY_UNUSED(cls))
+ {
+-    return PyArray_DescrFromType(NPY_INTP);
++    return PyArray_DescrFromType(NPY_DEFAULT_INT);
+ }
+ 
+ static PyArray_Descr *
+@@ -34,10 +34,7 @@
+         PyErr_Clear();
+     }
+     else {
+-        if (NPY_MIN_INTP <= value && value <= NPY_MAX_INTP) {
+-            return PyArray_DescrFromType(NPY_INTP);
+-        }
+-        return PyArray_DescrFromType(NPY_LONGLONG);
++        return PyArray_DescrFromType(NPY_DEFAULT_INT);
+     }
+ 
+     unsigned long long uvalue = PyLong_AsUnsignedLongLong(obj);
+@@ -199,7 +196,7 @@
+             return res;
+         }
+         /* And finally, we will try the default integer, just for sports... */
+-        PyArray_DTypeMeta *default_int = &PyArray_IntpDType;
++        PyArray_DTypeMeta *default_int = &PyArray_DefaultIntDType;
+         res = NPY_DT_CALL_common_dtype(other, default_int);
+         if (res == NULL) {
+             PyErr_Clear();
+--- a/numpy/_core/src/multiarray/convert_datatype.c
++++ b/numpy/_core/src/multiarray/convert_datatype.c
+@@ -772,7 +772,7 @@
+     PyArray_DTypeMeta *from_DType;
+     PyArray_Descr *default_dtype;
+     if (flags & NPY_ARRAY_WAS_PYTHON_INT) {
+-        default_dtype = PyArray_DescrNewFromType(NPY_INTP);
++        default_dtype = PyArray_DescrNewFromType(NPY_DEFAULT_INT);
+         from_DType = &PyArray_PyLongDType;
+     }
+     else if (flags & NPY_ARRAY_WAS_PYTHON_FLOAT) {
+--- a/numpy/_core/src/multiarray/ctors.c
++++ b/numpy/_core/src/multiarray/ctors.c
+@@ -1932,6 +1932,12 @@
+     if (flags & NPY_ARRAY_SAME_KIND_CASTING) {
+         casting = NPY_SAME_KIND_CASTING;
+     }
++#ifdef __wasm__
++    /* The default integer is wider than an index, and indexes are made of it */
++    if (newtype->type_num == NPY_INTP && oldtype->type_num == NPY_INT64) {
++        casting = NPY_SAME_KIND_CASTING;
++    }
++#endif
+ 
+     /* If the casting if forced, use the 'unsafe' casting rule */
+     if (flags & NPY_ARRAY_FORCECAST) {
+@@ -3386,7 +3392,7 @@
+ 
+     if (!dtype) {
+         /* intentionally made to be at least NPY_LONG */
+-        dtype = PyArray_DescrFromType(NPY_INTP);
++        dtype = PyArray_DescrFromType(NPY_DEFAULT_INT);
+         Py_SETREF(dtype, PyArray_DescrFromObject(start, dtype));
+         if (dtype == NULL) {
+             goto fail;
+--- a/numpy/_core/src/multiarray/descriptor.c
++++ b/numpy/_core/src/multiarray/descriptor.c
+@@ -1554,7 +1554,7 @@
+         return PyArray_DescrFromTypeObject(obj);
+     }
+     else if (typ == &PyLong_Type) {
+-        return PyArray_DescrFromType(NPY_INTP);
++        return PyArray_DescrFromType(NPY_DEFAULT_INT);
+     }
+     else if (typ == &PyFloat_Type) {
+         return PyArray_DescrFromType(NPY_DOUBLE);
+--- a/numpy/_core/src/umath/ufunc_object.c
++++ b/numpy/_core/src/umath/ufunc_object.c
+@@ -2300,14 +2300,14 @@
+                 && ((strcmp(ufunc->name, "add") == 0)
+                     || (strcmp(ufunc->name, "multiply") == 0))) {
+             if (PyTypeNum_ISBOOL(typenum)) {
+-                typenum = NPY_INTP;
++                typenum = NPY_DEFAULT_INT;
+             }
+-            else if ((size_t)PyArray_ITEMSIZE(arr) < sizeof(npy_intp)) {
++            else if ((size_t)PyArray_ITEMSIZE(arr) < sizeof(npy_int64)) {
+                 if (PyTypeNum_ISUNSIGNED(typenum)) {
+-                    typenum = NPY_UINTP;
++                    typenum = NPY_UINT64;
+                 }
+                 else {
+-                    typenum = NPY_INTP;
++                    typenum = NPY_DEFAULT_INT;
+                 }
+             }
+             signature[0] = PyArray_DTypeFromTypeNum(typenum);
+@@ -6298,7 +6298,7 @@
+         }
+          /* Explicitly allow int, float, and complex for the "weak" types. */
+         else if (descr_obj == (PyObject *)&PyLong_Type) {
+-            descr = PyArray_DescrFromType(NPY_INTP);
++            descr = PyArray_DescrFromType(NPY_DEFAULT_INT);
+             dummy_arrays[i] = (PyArrayObject *)PyArray_Empty(0, NULL, descr, 0);
+             if (dummy_arrays[i] == NULL) {
+                 goto finish;
+--- a/numpy/_core/_type_aliases.py
++++ b/numpy/_core/_type_aliases.py
+@@ -56,8 +56,8 @@
+     "half": "float16",
+     "bool_": "bool",
+     # Default integer:
+-    "int_": "intp",
+-    "uint": "uintp",
++    "int_": "int64",
++    "uint": "uint64",
+ }
+ 
+ for k, v in _aliases.items():
+--- a/numpy/_core/arrayprint.py
++++ b/numpy/_core/arrayprint.py
+@@ -1512,7 +1512,7 @@
+     return f"{cls_fqn}({val_repr}, dtype={void_dtype!s})"
+ 
+ 
+-_typelessdata = [int_, float64, complex128, _nt.bool]
++_typelessdata = [int_, _nt.intp, float64, complex128, _nt.bool]
+ 
+ 
+ def dtype_is_implied(dtype):

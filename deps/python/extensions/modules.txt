@@ -1,0 +1,13 @@
+numpy-2.4.6 numpy/_core/_multiarray_umath
+numpy-2.4.6 numpy/fft/_pocketfft_umath
+numpy-2.4.6 numpy/linalg/_umath_linalg
+numpy-2.4.6 numpy/linalg/lapack_lite
+numpy-2.4.6 numpy/random/_bounded_integers
+numpy-2.4.6 numpy/random/_common
+numpy-2.4.6 numpy/random/_generator
+numpy-2.4.6 numpy/random/_mt19937
+numpy-2.4.6 numpy/random/_pcg64
+numpy-2.4.6 numpy/random/_philox
+numpy-2.4.6 numpy/random/_sfc64
+numpy-2.4.6 numpy/random/bit_generator
+numpy-2.4.6 numpy/random/mtrand
