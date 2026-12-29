@@ -14,7 +14,8 @@ export class SeenByMachine {
   #recent = new Map();
   #directories = new Set();
   #watched = new Set();
-  #lookedForWatchers = 0;
+  #watchersAsOf = -Infinity;
+  #isLookingForWatchers = false;
 
   constructor(fs, { findWatched = async () => [], onEmptied = () => {} } = {}) {
     this.#fs = fs;
@@ -61,15 +62,22 @@ export class SeenByMachine {
   }
 
   async #lookForWatchers() {
-    const now = Date.now();
-    if (now - this.#lookedForWatchers < WATCHERS_KEPT) return;
-    this.#lookedForWatchers = now;
-    this.#watched = new Set(await this.#findWatched());
+    if (this.#isLookingForWatchers) return;
+    this.#isLookingForWatchers = true;
+    const start = performance.now();
+    try {
+      this.#watched = new Set(await this.#findWatched());
+      this.#watchersAsOf = start;
+    } finally {
+      this.#isLookingForWatchers = false;
+    }
   }
 
   #isWatched(path) {
-    this.#lookForWatchers().catch(console.warn);
-    if (!this.#watched.size) return false;
+    if (performance.now() - this.#watchersAsOf > WATCHERS_KEPT) {
+      this.#lookForWatchers().catch(console.warn);
+      return true;
+    }
     return [path, dirname(path)].some((place) => this.#watched.has(this.#fs.stat(place)?.ino));
   }
 
