@@ -33,7 +33,7 @@ const compare = async (script, environment = '') => {
   report(`${script}.py prints the same as emulated`, wasm.stdout === emulated.stdout && wasm.exitCode === emulated.exitCode && wasm.stdout, wasm);
   if (wasm.stdout !== emulated.stdout) console.log(`emulated: exit ${emulated.exitCode}\n${emulated.stdout}${emulated.stderr}`);
 };
-for (const script of ['modules', 'processes', 'mapped', 'arrays', 'pictures', 'tables', 'foreign', 'parallel']) await compare(script);
+for (const script of ['modules', 'processes', 'mapped', 'arrays', 'pictures', 'tables', 'foreign', 'editing', 'parallel']) await compare(script);
 await check('(Xvfb :7 > /tmp/xvfb.log 2>&1 &); until [ -S /tmp/.X11-unix/X7 ]; do sleep 0.1; done');
 await compare('windows', 'DISPLAY=:7');
 await check('apk del py3-matplotlib-tk python3-tkinter', { user: 'root' });

@@ -39,7 +39,7 @@ int __wrap_openat(int directory, const char *path, int flags, ...) {
     va_end(arguments);
   }
   return checked(ul_call(SYS_openat, ul_imm(linux_directory(directory)), ul_str(path),
-                         ul_imm(linux_open_flags(flags) | LINUX_O_CLOEXEC), ul_imm(mode)));
+                         ul_imm(linux_open_flags(flags) | LINUX_O_CLOEXEC | LINUX_O_NOCTTY), ul_imm(mode)));
 }
 
 int __wrap_open(const char *path, int flags, ...) {

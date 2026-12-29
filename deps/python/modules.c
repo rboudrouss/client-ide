@@ -8,6 +8,7 @@
 #include "program.h"
 #include "module_ssl.h"
 #include "module_mmap.h"
+#include "module_readline.h"
 #include "module_multiprocessing.h"
 #include "module_posixshmem.h"
 #include "module_heap.h"
@@ -40,6 +41,7 @@ static const struct _frozen modules[] = {
   { "mmap", _Py_M__mmap, sizeof _Py_M__mmap, 0 },
   { "_multiprocessing", _Py_M___multiprocessing, sizeof _Py_M___multiprocessing, 0 },
   { "_posixshmem", _Py_M___posixshmem, sizeof _Py_M___posixshmem, 0 },
+  { "readline", _Py_M__readline, sizeof _Py_M__readline, 0 },
   { "multiprocessing.heap", _Py_M__heap, sizeof _Py_M__heap, 0 },
   { "multiprocessing.context", _Py_M__context, sizeof _Py_M__context, 0 },
   { "numpy._core._type_aliases", _Py_M___type_aliases, sizeof _Py_M___type_aliases, 0 },
