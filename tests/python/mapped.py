@@ -23,3 +23,26 @@ anonymous = mmap.mmap(-1, 100)
 print(anonymous.write(b'hello'), anonymous.tell(), anonymous[:6], anonymous.seek(0), anonymous.read_byte())
 anonymous.move(10, 0, 5)
 print(anonymous[8:16])
+
+with open('/tmp/mapped', 'wb') as file:
+    file.write(b'.' * 10000)
+with open('/tmp/mapped', 'r+b') as file:
+    mapped = mmap.mmap(file.fileno(), 0)
+    offset = mmap.mmap(file.fileno(), 100, offset=mmap.ALLOCATIONGRANULARITY)
+mapped[:5] = b'first'
+mapped.flush()
+offset[-4:] = b'last'
+offset.close()
+view = memoryview(mapped)
+view[-3:] = b'end'
+with open('/tmp/mapped', 'rb') as file:
+    content = file.read()
+    print(content[:8], content[4190:4200], len(content))
+try:
+    mapped.close()
+except BufferError as error:
+    print(error)
+view.release()
+del view, mapped
+with open('/tmp/mapped', 'rb') as file:
+    print(file.read()[-5:])

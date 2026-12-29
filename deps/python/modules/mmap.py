@@ -1,7 +1,9 @@
-"""Files mapped for reading or privately, as a copy: WebAssembly's memory cannot show a file."""
+"""Files mapped as a copy, whose changes go back to the file when it is flushed or closed: WebAssembly's memory cannot show a file."""
 
+import atexit
 import errno
 import os
+import weakref
 
 ACCESS_DEFAULT, ACCESS_READ, ACCESS_WRITE, ACCESS_COPY = 0, 1, 2, 3
 MAP_SHARED, MAP_PRIVATE, MAP_ANON, MAP_ANONYMOUS = 1, 2, 32, 32
@@ -10,8 +12,12 @@ MADV_NORMAL, MADV_RANDOM, MADV_SEQUENTIAL, MADV_WILLNEED, MADV_DONTNEED = 0, 1, 
 PAGESIZE = ALLOCATIONGRANULARITY = 4096
 error = OSError
 
+_written_back = weakref.WeakSet()
+
 
 class mmap:
+    _view = _content = _saved = None
+
     def __init__(self, fileno, length, flags=MAP_SHARED, prot=PROT_READ | PROT_WRITE, access=ACCESS_DEFAULT, offset=0, *, trackfd=True):
         if length < 0 or offset < 0:
             raise OverflowError('memory mapped length and offset must be positive')
@@ -26,14 +32,17 @@ class mmap:
                 raise OSError(errno.EINVAL, 'Invalid argument')
             self._content = bytearray(length)
         else:
-            if self._can_write and flags & MAP_SHARED:
-                raise OSError(errno.ENODEV, 'this Python cannot write to a file through its memory, unlike /usr/bin/python3')
             size = os.fstat(fileno).st_size
             if not length and offset >= size:
                 raise ValueError('cannot mmap an empty file' if not size else 'mmap offset is greater than file size')
             if offset + length > size:
                 raise ValueError('mmap length is greater than file size')
             self._content = self._read(length or size - offset, offset)
+            if self._can_write and flags & MAP_SHARED:
+                self._fileno = os.dup(fileno)
+                self._offset = offset
+                self._saved = bytearray(self._content)
+                _written_back.add(self)
         view = memoryview(self._content)
         self._view = view if self._can_write else view.toreadonly()
 
@@ -81,9 +90,35 @@ class mmap:
         return self._view is None
 
     def close(self):
-        if self._view is not None:
-            self._view.release()
-        self._view = self._content = None
+        if self._view is None:
+            return
+        self._write_back()
+        self._view.release()
+        try:
+            self._content.clear()
+        except BufferError:
+            view = memoryview(self._content)
+            self._view = view if self._can_write else view.toreadonly()
+            raise BufferError('cannot close exported pointers exist') from None
+        if self._saved is not None:
+            _written_back.discard(self)
+            os.close(self._fileno)
+            self._fileno = -1
+        self._view = self._content = self._saved = None
+
+    __del__ = close
+
+    def _write_back(self):
+        if self._saved is None or self._content == self._saved:
+            return
+        for start in range(0, len(self._content), PAGESIZE):
+            page = self._content[start:start + PAGESIZE]
+            if page == self._saved[start:start + PAGESIZE]:
+                continue
+            done = 0
+            while done < len(page):
+                done += os.pwrite(self._fileno, page[done:], self._offset + start + done)
+            self._saved[start:start + PAGESIZE] = page
 
     def find(self, sub, start=None, end=None):
         return self._open().find(sub, self._position if start is None else start, end)
@@ -93,6 +128,7 @@ class mmap:
 
     def flush(self, offset=0, size=0, **_):
         self._open()
+        self._write_back()
 
     def madvise(self, option, start=0, length=0):
         self._open()
@@ -148,3 +184,9 @@ class mmap:
 
     def resize(self, newsize):
         raise SystemError('mmap: resizing not available--no mremap()')
+
+
+@atexit.register
+def _write_all_back():
+    for mapped in list(_written_back):
+        mapped._write_back()
