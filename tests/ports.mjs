@@ -105,4 +105,12 @@ await test('the command finds the port', async () => {
   await palette('Ports: Open Preview...');
   await preview('h1', 'from /data?x=1');
 });
+await test('a server started again is announced again', async () => {
+  await page.locator('.terminal .xterm-screen').first().click();
+  await page.keyboard.press('Control+c');
+  await page.waitForTimeout(500);
+  await page.keyboard.type('node server.js\n');
+  await page.locator('.notifications-toasts').getByRole('button', { name: 'Open Preview' }).click({ timeout: 30_000 });
+  await preview('h1', 'from /data?x=1');
+});
 await finish();

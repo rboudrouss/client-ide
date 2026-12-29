@@ -50,31 +50,38 @@ const connect = (guest) => {
   return connection;
 };
 
-async function listeningPorts(guest) {
+async function listeningSockets(guest) {
   const vm = await guest;
   const { stdout } = await vm.exec('sh', ['-c', LISTENING_PORTS]);
-  const ports = stdout.split('\n').map((line) => line.trim().split(/\s+/)).filter(([, , , state]) => state === LISTENING);
-  return [...new Set(ports.map(([, local]) => parseInt(local.split(':')[1], 16)))].sort((a, b) => a - b);
+  const sockets = stdout.split('\n').map((line) => line.trim().split(/\s+/)).filter(([, , , state]) => state === LISTENING);
+  return new Map(sockets.map(([, local, , , , , , , , inode]) => [parseInt(local.split(':')[1], 16), inode]));
 }
+
+const listeningPorts = async (guest) => [...(await listeningSockets(guest)).keys()].sort((a, b) => a - b);
 
 const openPreview = (port, path = '/') => vscode.commands.executeCommand('simpleBrowser.api.open', vscode.Uri.parse(previewAddress(port, path)), { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
 
-const isListening = async (guest, port, attempts = 10) => {
+async function socketOf(guest, port, attempts = 10) {
   for (let attempt = 0; attempt < attempts; attempt++) {
-    if ((await listeningPorts(guest)).includes(port)) return true;
+    const socket = (await listeningSockets(guest)).get(port);
+    if (socket) return socket;
     await new Promise((resolve) => { setTimeout(resolve, 500); });
   }
-  return false;
-};
+  return undefined;
+}
 
-const announced = new Set();
+const announced = new Map();
+let changing = new Set();
+export const expectOtherServers = () => { changing = new Set(announced.keys()); };
+
 async function announce(guest, port) {
-  if (announced.has(port)) return;
-  announced.add(port);
-  if (!await isListening(guest, port)) {
-    announced.delete(port);
-    return;
-  }
+  const known = announced.get(port);
+  if (announced.has(port) && !changing.delete(port)) return;
+  announced.set(port, known);
+  const socket = await socketOf(guest, port);
+  if (socket) announced.set(port, socket);
+  else announced.delete(port);
+  if (!socket || socket === known) return;
   await connect(guest);
   const chosen = await vscode.window.showInformationMessage(`A program is listening on port ${port}.`, 'Open Preview', 'Open in New Tab');
   if (chosen === 'Open Preview') openPreview(port);
@@ -82,8 +89,10 @@ async function announce(guest, port) {
 }
 
 export async function openPort(guest, port) {
-  announced.add(port);
-  if (!await isListening(guest, port, MOST_ATTEMPTS)) return;
+  announced.set(port, undefined);
+  const socket = await socketOf(guest, port, MOST_ATTEMPTS);
+  if (!socket) return;
+  announced.set(port, socket);
   await connect(guest);
   await openPreview(port);
 }

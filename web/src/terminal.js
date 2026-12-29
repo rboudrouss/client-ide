@@ -1,9 +1,10 @@
 import { SimpleTerminalBackend, SimpleTerminalProcess } from '@codingame/monaco-vscode-terminal-service-override';
 import * as vscode from 'vscode';
-import { announcePorts } from './ports/ports.js';
+import { announcePorts, expectOtherServers } from './ports/ports.js';
 import { PROJECT } from './projects/current.js';
 import { projectEnvironment } from './projects/environment.js';
 
+const ENTER = '\r';
 const SHELL = '/bin/bash';
 const SHELLS = ['bash', SHELL];
 const withoutMissing = (env) => Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === 'string'));
@@ -56,6 +57,7 @@ class GuestProcess extends SimpleTerminalProcess {
   }
 
   async input(data) {
+    if (data.includes(ENTER)) expectOtherServers();
     (await this.#process.promise).write(data);
   }
 
