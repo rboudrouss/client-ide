@@ -1,6 +1,7 @@
 import { HOME } from '../environment.js';
 import { EXAMPLE } from '../example.js';
-import { deleteProject, openProject } from '../storage.js';
+import { openProject } from '../project-store.js';
+import { deleteProject } from '../storage.js';
 import { inodeInMemory } from './inodes.js';
 import { SeenByMachine } from './seen.js';
 import { ProjectShortcuts } from './shortcuts.js';

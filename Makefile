@@ -1022,6 +1022,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/npm-registry.mjs
 	node tests/crypto.mjs $(OUT)
 	node tests/sqlite.mjs $(OUT)
+	node tests/project-store.mjs $(OUT)
 	node tests/run.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/apk.mjs $(OUT)

@@ -3,7 +3,8 @@ import { ENVIRONMENT } from '../environment.js';
 import { installPackages } from '../languages/packages.js';
 import { IS_EMBEDDED, NAME, PROJECT } from '../projects/current.js';
 import { openPort } from '../ports/ports.js';
-import { openDatabase, openProject, settled, STORE } from '../storage.js';
+import { openProject } from '../project-store.js';
+import { openDatabase, settled, STORE } from '../storage.js';
 import { secrets } from '../secrets.js';
 import { doubtsAbout } from './command-check.js';
 
