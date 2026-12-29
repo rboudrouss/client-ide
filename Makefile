@@ -67,6 +67,78 @@ numpy_SHA := f3a3570c4a2a16746ac2c31a7c7c7b0c186b95ce902e33db6f28094ed7387dda
 cython_URL := https://files.pythonhosted.org/packages/ff/fa/d3c15189f7c52aaefbaea76fb012119b04b9013f4bf446cb4eb4c26c4e6b/cython-3.2.4-py3-none-any.whl
 cython_SHA := 732fc93bc33ae4b14f6afaca663b916c2fdd5dcbfad7114e17fb2434eeaea45c
 
+meson_URL := https://files.pythonhosted.org/packages/d7/ab/115470e7c6dcce024e43e2e00986864c56e48c59554bb19f4b02ed72814c/meson-1.9.2-py3-none-any.whl
+meson_SHA := 1a284dc1912929098a6462401af58dc49ae3f324e94814a38a8f1020cee07cba
+
+pybind11_URL := https://files.pythonhosted.org/packages/d2/c1/72b9622fcb32ff98b054f724e213c7f70d6898baa714f4516288456ceaba/pybind11-2.13.6.tar.gz
+pybind11_SHA := ba6af10348c12b24e92fa086b39cfba0eff619b61ac77c406167d813b096d39a
+
+cppy_URL := https://files.pythonhosted.org/packages/45/ed/b35645a1b285bce356f30cc0fe77a042375c385660ccd61e0cdc4c1f7c44/cppy-1.3.1.tar.gz
+cppy_SHA := 55b5307c11874f242ea135396f398cb67a5bbde4fab3e3c3294ea5fce43a6d68
+
+contourpy_URL := https://files.pythonhosted.org/packages/58/01/1253e6698a07380cd31a736d248a3f2a50a7c88779a1813da27503cadc2a/contourpy-1.3.3.tar.gz
+contourpy_SHA := 083e12155b210502d0bca491432bb04d56dc3432f95a979b429f2848c3dbe880
+
+kiwisolver_URL := https://files.pythonhosted.org/packages/d0/67/9c61eccb13f0bdca9307614e782fec49ffdde0f7a2314935d489fa93cd9c/kiwisolver-1.5.0.tar.gz
+kiwisolver_SHA := d4193f3d9dc3f6f79aaed0e5637f45d98850ebf01f7ca20e69457f3e8946b66a
+
+matplotlib_URL := https://files.pythonhosted.org/packages/a0/59/c3e6453a9676ffba145309a73c462bb407f4400de7de3f2b41af70720a3c/matplotlib-3.10.6.tar.gz
+matplotlib_SHA := ec01b645840dd1996df21ee37f208cd8ba57644779fa20464010638013d3203c
+
+pillow_URL := https://files.pythonhosted.org/packages/8c/21/c2bcdd5906101a30244eaffc1b6e6ce71a31bd0742a01eb89e660ebfac2d/pillow-12.2.0.tar.gz
+pillow_SHA := a830b1a40919539d07806aa58e1b114df53ddd43213d9c8b75847eee6c0182b5
+
+freetype_URL := https://downloads.sourceforge.net/project/freetype/freetype2/2.14.1/freetype-2.14.1.tar.xz
+freetype_SHA := 32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc
+
+jpeg_URL := https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.2/libjpeg-turbo-3.1.2.tar.gz
+jpeg_SHA := 8f0012234b464ce50890c490f18194f913a7b1f4e6a03d6644179fa0f867d0cf
+
+webp_URL := https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz
+webp_SHA := e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564
+
+tcl_URL := https://prdownloads.sourceforge.net/tcl/tcl8.6.17-src.tar.gz
+tcl_SHA := a3903371efcce8a405c5c245d029e9f6850258a60fa3761c4d58995610949b31
+
+tk_URL := https://prdownloads.sourceforge.net/tcl/tk8.6.17-src.tar.gz
+tk_SHA := e4982df6f969c08bf9dd858a6891059b4a3f50dc6c87c10abadbbe2fc4838946
+
+xorgproto_URL := https://xorg.freedesktop.org/releases/individual/proto/xorgproto-2024.1.tar.xz
+xorgproto_SHA := 372225fd40815b8423547f5d890c5debc72e88b91088fbfb13158c20495ccb59
+
+xcb-proto_URL := https://xorg.freedesktop.org/releases/individual/proto/xcb-proto-1.17.0.tar.xz
+xcb-proto_SHA := 2c1bacd2110f4799f74de6ebb714b94cf6f80fb112316b1219480fd22562148c
+
+xtrans_URL := https://xorg.freedesktop.org/releases/individual/lib/xtrans-1.6.0.tar.xz
+xtrans_SHA := faafea166bf2451a173d9d593352940ec6404145c5d1da5c213423ce4d359e92
+
+libXau_URL := https://xorg.freedesktop.org/releases/individual/lib/libXau-1.0.12.tar.xz
+libXau_SHA := 74d0e4dfa3d39ad8939e99bda37f5967aba528211076828464d2777d477fc0fb
+
+libXdmcp_URL := https://xorg.freedesktop.org/releases/individual/lib/libXdmcp-1.1.5.tar.xz
+libXdmcp_SHA := d8a5222828c3adab70adf69a5583f1d32eb5ece04304f7f8392b6a353aa2228c
+
+libxcb_URL := https://xorg.freedesktop.org/releases/individual/lib/libxcb-1.17.0.tar.xz
+libxcb_SHA := 599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55
+
+libX11_URL := https://xorg.freedesktop.org/releases/individual/lib/libX11-1.8.12.tar.xz
+libX11_SHA := fa026f9bb0124f4d6c808f9aef4057aad65e7b35d8ff43951cef0abe06bb9a9a
+
+libXrender_URL := https://xorg.freedesktop.org/releases/individual/lib/libXrender-0.9.12.tar.xz
+libXrender_SHA := b832128da48b39c8d608224481743403ad1691bf4e554e4be9c174df171d1b97
+
+libXft_URL := https://xorg.freedesktop.org/releases/individual/lib/libXft-2.3.9.tar.xz
+libXft_SHA := 60a25b78945ed6932635b3bb1899a517d31df7456e69867ffba27f89ff3976f5
+
+expat_URL := https://github.com/libexpat/libexpat/releases/download/R_2_7_1/expat-2.7.1.tar.xz
+expat_SHA := 354552544b8f99012e5062f7d570ec77f14b412a3ff5c7d8d0dae62c0d217c30
+
+gperf_URL := https://ftpmirror.gnu.org/gperf/gperf-3.3.tar.gz
+gperf_SHA := fd87e0aba7e43ae054837afd6cd4db03a3f2693deb3619085e6ed9d8d9604ad8
+
+fontconfig_URL := https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/2.17.1/fontconfig-2.17.1.tar.xz
+fontconfig_SHA := 9f5cae93f4fffc1fbc05ae99cdfc708cd60dfd6612ffc0512827025c026fa541
+
 zlib_URL := https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.xz
 zlib_SHA := 38ef96b8dfe510d42707d9c781877914792541133e1870841463bfa73f883e32
 
@@ -120,11 +192,11 @@ $(SRC)/nix-ide/.fetched:
 	unzip -qo $$archive 'extension/*' -x 'extension/dist/extension.js*' -d $(SRC)/nix-ide
 	touch $@
 
-$(SRC)/cython/.fetched:
+$(SRC)/cython/.fetched $(SRC)/meson/.fetched: $(SRC)/%/.fetched:
 	mkdir -p $(DL) $(@D)
-	archive=$(DL)/$(notdir $(cython_URL))
-	[ -f $$archive ] || curl -fL -o $$archive $(cython_URL)
-	echo "$(cython_SHA)  $$archive" | sha256sum -c
+	archive=$(DL)/$(notdir $($*_URL))
+	[ -f $$archive ] || curl -fL -o $$archive $($*_URL)
+	echo "$($*_SHA)  $$archive" | sha256sum -c
 	unzip -qo $$archive -d $(@D)
 	touch $@
 
@@ -255,6 +327,14 @@ zstd_SOURCES := lib/common/*.c lib/compress/*.c lib/decompress/*.c lib/dictBuild
 sqlite_LIBRARY := libsqlite3.a
 sqlite_SOURCES := sqlite3.c
 sqlite_FLAGS := $(SQLITE_OPTIONS:%=-DSQLITE_%)
+freetype_LIBRARY := libfreetype.a
+freetype_SOURCES := src/base/ft{base,init,debug,bbox,bdf,bitmap,cid,fstype,gasp,glyph,gxval,mm,otval,patent,pfr,stroke,synth,type1,winfnt}.c \
+  builds/unix/ftsystem.c src/{autofit/autofit,bdf/bdf,cache/ftcache,cff/cff,cid/type1cid,gzip/ftgzip,lzw/ftlzw,pcf/pcf,pfr/pfr,psaux/psaux,pshinter/pshinter}.c \
+  src/{psnames/psnames,raster/raster,sdf/sdf,sfnt/sfnt,smooth/smooth,svg/svg,truetype/truetype,type1/type1,type42/type42,winfonts/winfnt}.c
+freetype_FLAGS := -DFT2_BUILD_LIBRARY -I$(SRC)/freetype/include -D_WASI_EMULATED_MMAN -DHAVE_UNISTD_H -DHAVE_FCNTL_H -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false
+webp_LIBRARY := libwebp.a
+webp_SOURCES := sharpyuv/*.c src/{dec,demux,dsp,enc,mux,utils}/*.c
+webp_FLAGS := -I$(SRC)/webp -I$(SRC)/webp/src
 
 python: $(OUT)/bin/python3
 
@@ -274,6 +354,12 @@ $(PYTHON_LIBS)/xz.built: $(SRC)/xz/.fetched $(POSIX)/threads/.installed
 	  CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib
 	$(NICE) $(MAKE) -j $(JOBS)
 	cp src/liblzma/.libs/liblzma.a .
+	touch $@
+
+$(PYTHON_LIBS)/jpeg.built: $(SRC)/jpeg/.fetched $(POSIX)/threads/.installed
+	cmake --fresh -G Ninja -S $(SRC)/jpeg -B $(PYTHON_LIBS)/jpeg -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$(SRC)/wasi-sdk/share/cmake/wasi-sdk-p1.cmake \
+	  -DCMAKE_C_FLAGS="--target=$(THREADS) -pthread" -DENABLE_SHARED=OFF -DWITH_SIMD=OFF -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF
+	$(NICE) ninja -C $(PYTHON_LIBS)/jpeg -j $(JOBS) jpeg-static
 	touch $@
 
 $(PYTHON_HOST)/python: $(SRC)/python/.fetched
@@ -302,25 +388,136 @@ $(PYTHON)/.configured: $(SRC)/python/.fetched $(PYTHON_HOST)/python $(foreach li
 	touch $@
 
 EXTENSIONS := $(BUILD)/python-extensions
-PYTHON_EXTENSIONS := numpy
+PYTHON_EXTENSIONS := numpy contourpy kiwisolver matplotlib pillow
 export WASI_SDK := $(SRC)/wasi-sdk
 export PYTHON_BUILD := $(PYTHON)
 export PYTHON_SOURCE := $(SRC)/python
-export PYTHON_TOOLS := $(SRC)/cython
+export PYTHON_TOOLS := $(SRC)/cython:$(SRC)/pybind11:$(SRC)/cppy
+matplotlib_OPTIONS := -Dsystem-freetype=true -Dcpp_args="-Wno-c++11-narrowing -I$(SRC)/freetype/include"
+numpy_MESON := $(SRC)/numpy/vendored-meson/meson/meson.py
 numpy_OPTIONS := -Dallow-noblas=true -Dblas=none -Dlapack=none -Ddisable-optimization=true
 
-$(EXTENSIONS)/%.built: $(SRC)/%/.fetched $(SRC)/numpy/.fetched $(SRC)/cython/.fetched $(PYTHON)/.configured $(filter-out %.txt,$(wildcard deps/python/extensions/*))
+$(EXTENSIONS)/%.built: $(SRC)/%/.fetched $(foreach source,cython meson pybind11 cppy freetype,$(SRC)/$(source)/.fetched) $(PYTHON)/.configured $(filter-out %.txt,$(wildcard deps/python/extensions/*))
 	export PATH=$(CURDIR)/deps/python/extensions:$$PATH:$(SRC)/wasi-sdk/bin
 	rm -rf $(EXTENSIONS)/$*
 	mkdir -p $(EXTENSIONS)
-	python3 $(SRC)/numpy/vendored-meson/meson/meson.py setup $(EXTENSIONS)/$* $(SRC)/$* --cross-file $(CURDIR)/deps/python/extensions/cross.ini --buildtype release $($*_OPTIONS)
+	PYTHONPATH=$(SRC)/meson python3 $(or $($*_MESON),-m mesonbuild.mesonmain) setup $(EXTENSIONS)/$* $(SRC)/$* \
+	  --cross-file $(CURDIR)/deps/python/extensions/cross.ini --buildtype release -Db_lto=false -Dwerror=false $($*_OPTIONS)
 	$(NICE) ninja -C $(EXTENSIONS)/$* -j $(JOBS)
 	touch $@
 
+PILLOW := $(EXTENSIONS)/pillow
+PILLOW_CC = $(CURDIR)/deps/python/extensions/cc -O2 -w -DPILLOW_VERSION='"12.2.0"' -DHAVE_LIBZ -DHAVE_LIBJPEG \
+  $(addprefix -I$(SRC)/,zlib freetype/include webp/src jpeg/src pillow/src/libImaging) -I$(PYTHON_LIBS)/jpeg
+PILLOW_IMAGING = $(filter-out %/Jpeg2KDecode.c %/Jpeg2KEncode.c %/TiffDecode.c,$(wildcard $(SRC)/pillow/src/libImaging/*.c)) \
+  $(addprefix $(SRC)/pillow/src/,_imaging.c decode.c encode.c map.c display.c outline.c path.c)
+
+$(PILLOW).built: $(foreach source,pillow zlib freetype webp,$(SRC)/$(source)/.fetched) $(PYTHON_LIBS)/jpeg.built $(PYTHON)/.configured deps/python/extensions/cc
+	mkdir -p $(PILLOW)/PIL $(PILLOW)/imaging
+	cd $(PILLOW)/imaging
+	$(NICE) $(PILLOW_CC) -c $(PILLOW_IMAGING)
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs ../PIL/_imaging.native.so *.o
+	cd ..
+	for name in _imagingft _imagingmath _imagingmorph _imagingtk _webp; do
+	  $(PILLOW_CC) -c $(SRC)/pillow/src/$$name.c -o $$name.o
+	  $(SRC)/wasi-sdk/bin/llvm-ar rcs PIL/$$name.native.so $$name.o
+	done
+	$(PILLOW_CC) -c $(SRC)/pillow/src/Tk/tkImaging.c
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs PIL/_imagingtk.native.so tkImaging.o
+	touch $@
+
+TK := $(BUILD)/tk
+TK_ROOT := $(TK)/root
+TK_CONFIGURE_OPTIONS := --host=aarch64-alpine-linux-musl --build=x86_64-linux-gnu --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+  --disable-shared --enable-static
+TK_FLAGS := -O2 -Wno-implicit-function-declaration -D_WASI_EMULATED_MMAN -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false
+TK_ENVIRONMENT = PKG_CONFIG_PATH= PKG_CONFIG_SYSROOT_DIR=$(TK_ROOT) PKG_CONFIG_LIBDIR=$(TK_ROOT)/usr/lib/pkgconfig:$(TK_ROOT)/usr/share/pkgconfig \
+  CC="$(THREADS_CC)" CC_FOR_BUILD=cc AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib NM=$(SRC)/wasi-sdk/bin/llvm-nm \
+  CFLAGS="$(TK_FLAGS) $($*_FLAGS)" CPPFLAGS=-I$(TK_ROOT)/usr/include LDFLAGS=-L$(TK_ROOT)/usr/lib PATH="$(TK)/host/bin:$$PATH"
+xorgproto_OPTIONS := ac_cv_member_fd_set_fds_bits=yes
+libxcb_OPTIONS := --disable-devel-docs --without-doxygen
+libX11_FLAGS := -D_POSIX_THREAD_SAFE_FUNCTIONS=200809L -include $(CURDIR)/deps/libX11/wasi.h
+libX11_OPTIONS := --disable-specs --without-xmlto --disable-loadable-xcursor --with-keysymdefdir=$(TK_ROOT)/usr/include/X11 xorg_cv_malloc0_returns_null=no
+libXrender_OPTIONS := xorg_cv_malloc0_returns_null=no
+expat_OPTIONS := --without-docbook --without-examples --without-tests --without-xmlwf
+fontconfig_OPTIONS := --disable-docs --disable-nls --disable-cache-build --with-default-fonts=/usr/share/fonts
+fontconfig_DIRECTORIES := SUBDIRS="fontconfig fc-case fc-lang src"
+TK_LIBRARIES := $(addprefix $(TK_ROOT)/usr/lib/lib,$(addsuffix .a,Xft fontconfig expat Xrender X11 xcb Xau Xdmcp))
+
+$(TK)/libXau.built $(TK)/libXdmcp.built: $(TK)/xorgproto.built
+$(TK)/libxcb.built: $(TK)/libXau.built $(TK)/libXdmcp.built $(TK)/xcb-proto.built
+$(TK)/libX11.built: $(TK)/libxcb.built $(TK)/xtrans.built deps/libX11/wasi.h
+$(TK)/libXrender.built: $(TK)/libX11.built
+$(TK)/fontconfig.built: $(TK)/expat.built $(TK)/freetype.built $(TK)/gperf.built
+$(TK)/libXft.built: $(TK)/fontconfig.built $(TK)/libXrender.built
+
+$(TK)/%.built: $(SRC)/%/.fetched $(POSIX)/threads/.installed
+	mkdir -p $(TK)/$*
+	cd $(TK)/$*
+	export $(TK_ENVIRONMENT)
+	$(SRC)/$*/configure $(TK_CONFIGURE_OPTIONS) $($*_OPTIONS)
+	$(NICE) $(MAKE) -j $(JOBS) $($*_DIRECTORIES)
+	$(MAKE) install DESTDIR=$(TK_ROOT) $($*_DIRECTORIES)
+	find $(TK_ROOT) -name '*.la' -delete
+	touch $@
+
+$(TK)/freetype.built: $(PYTHON_LIBS)/freetype.built
+	mkdir -p $(TK_ROOT)/usr/lib/pkgconfig
+	printf '%s\n' 'Name: freetype2' 'Description: FreeType' 'Version: 26.4.20' > $(TK_ROOT)/usr/lib/pkgconfig/freetype2.pc
+	ln -sfn $(SRC)/freetype/include/{ft2build.h,freetype} $(TK_ROOT)/usr/include/
+	touch $@
+
+$(TK)/gperf.built: $(SRC)/gperf/.fetched
+	mkdir -p $(TK)/gperf
+	cd $(TK)/gperf
+	$(SRC)/gperf/configure --prefix=$(TK)/host
+	$(MAKE) install
+	touch $@
+
+$(TK)/tcl.built: $(SRC)/tcl/.fetched $(POSIX)/threads/.installed deps/tcl/wasi.h
+	mkdir -p $(TK)/tcl
+	cd $(TK)/tcl
+	export $(TK_ENVIRONMENT)
+	$(SRC)/tcl/unix/configure $(TK_CONFIGURE_OPTIONS) --prefix=/opt/wasm --disable-load --enable-threads tcl_cv_strtod_buggy=ok tcl_cv_strstr_unbroken=ok tcl_cv_strtoul_unbroken=ok
+	$(NICE) $(MAKE) -j $(JOBS) CC="$(THREADS_CC) -include $(CURDIR)/deps/tcl/wasi.h" libtcl8.6.a
+	$(MAKE) install-libraries install-msgs INSTALL_ROOT=$(TK)/library
+	touch $@
+
+$(TK)/tk.built: $(SRC)/tk/.fetched $(TK)/tcl.built $(TK)/libXft.built
+	mkdir -p $(TK)/tk
+	cd $(TK)/tk
+	export $(TK_ENVIRONMENT)
+	$(SRC)/tk/unix/configure $(TK_CONFIGURE_OPTIONS) --prefix=/opt/wasm --with-tcl=$(TK)/tcl --enable-threads --enable-xft --disable-xss \
+	  --x-includes=$(TK_ROOT)/usr/include --x-libraries=$(TK_ROOT)/usr/lib ac_cv_lib_Xft_XftFontOpen=yes
+	$(NICE) $(MAKE) -j $(JOBS) libtk8.6.a
+	$(MAKE) install-libraries INSTALL_ROOT=$(TK)/library
+	touch $@
+
+TKINTER := $(SRC)/python/Modules/_tkinter.c $(SRC)/python/Modules/tkappinit.c $(CURDIR)/deps/python/dlfcn.c
+$(TK)/_tkinter.built: $(TK)/tk.built $(PYTHON)/.configured deps/python/dlfcn.c
+	cd $(TK)
+	for source in $(TKINTER); do
+	  $(THREADS_CC) $(TK_FLAGS) -DWITH_APPINIT=1 -DPy_BUILD_CORE -I$(TK_ROOT)/usr/include $(foreach source,tcl tk,-I$(SRC)/$(source)/generic -I$(SRC)/$(source)/unix) \
+	    -I$(SRC)/python/Include -I$(SRC)/python/Include/internal -I$(PYTHON) -c $$source
+	done
+	touch $@
+
+$(OUT)/guest/fc-cache: $(TK)/fontconfig.built
+	mkdir -p $(@D)
+	$(THREADS_CC) $(TK_FLAGS) -DHAVE_CONFIG_H -I$(TK)/fontconfig -I$(SRC)/fontconfig -I$(TK_ROOT)/usr/include $(SRC)/fontconfig/fc-cache/fc-cache.c \
+	  $(addprefix $(TK_ROOT)/usr/lib/lib,fontconfig.a expat.a) $(PYTHON_LIBS)/freetype/libfreetype.a $(PYTHON_LIBS)/zlib/libz.a \
+	  -lwasi-emulated-mman -lsetjmp -Wl,--import-memory,--export-memory,--max-memory=1073741824,--strip-all -o $@
+
+$(OUT)/lib/tk8.6/tk.tcl: $(TK)/tk.built
+	mkdir -p $(OUT)/lib
+	cp -r $(TK)/library/opt/wasm/lib/. $(OUT)/lib
+	touch $@
+
+PYTHON_EXTENSION_LIBS := freetype jpeg webp
 PYTHON_WRAPPED := _Py_read _Py_write _PyImport_FindSharedFuncptr
 PYTHON_FROZEN := $(wildcard deps/python/modules/*.py) $(addprefix $(SRC)/numpy/numpy/_core/,_type_aliases.py arrayprint.py)
 
-$(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/float-status.c deps/python/extensions/modules.txt $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built)
+$(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/float-status.c deps/python/extensions/modules.txt $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(OUT)/lib/tk8.6/tk.tcl
 	mkdir -p $(@D)
 	cd $(PYTHON)
 	for source in $(abspath $(PYTHON_FROZEN)); do
@@ -330,13 +527,13 @@ $(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/floa
 	archives=()
 	while read -r package module; do
 	  echo "EXTENSION(\"$$package\", \"$$module\", $${module##*/})"
-	  archives+=($(EXTENSIONS)/$${package%-*}/$$module.*.so)
+	  archives+=($$(find $(EXTENSIONS)/$${package%-*} -name "$${module##*/}.*.so"))
 	done < $(CURDIR)/deps/python/extensions/modules.txt > extensions.h
 	for name in modules float-status; do
 	  $(THREADS_CC) -O2 -I. -I$(SRC)/python/Include -c $(CURDIR)/deps/python/$$name.c -o $$name.o
 	done
-	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o $${archives[*]} \
-	  -fwasm-exceptions -lc++ -lc++abi -lunwind -lc-printscan-long-double -Wl,-z,muldefs $(PYTHON_WRAPPED:%=-Wl,--wrap=%)" \
+	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
+	  -lwasi-emulated-mman -fwasm-exceptions -lsetjmp -lc++ -lc++abi -lunwind -lc-printscan-long-double -Wl,-z,muldefs $(PYTHON_WRAPPED:%=-Wl,--wrap=%)" \
 	  -W $(SRC)/python/Programs/python.c python
 	$(SRC)/wasi-sdk/bin/llvm-strip python -o $@
 	for name in python python3.14; do ln -sf python3 $(OUT)/bin/$$name; done
@@ -524,7 +721,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(GUEST_CC) -o $@ $<
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(OUT)/programs.json
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs

@@ -1,0 +1,11 @@
+--- a/generic/tkImgPhInstance.c
++++ b/generic/tkImgPhInstance.c
+@@ -29,7 +29,7 @@
+  * Declaration for internal Xlib function used here:
+  */
+ 
+-extern int		_XInitImageFuncPtrs(XImage *image);
++extern void		_XInitImageFuncPtrs(XImage *image);
+ 
+ /*
+  * Forward declarations

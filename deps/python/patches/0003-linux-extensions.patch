@@ -1,6 +1,16 @@
 --- a/Python/dynload_shlib.c
 +++ b/Python/dynload_shlib.c
-@@ -79,6 +79,12 @@
+@@ -41,6 +41,9 @@
+     ".dll",
+ #else  /* !__CYGWIN__ */
+     "." SOABI ".so",
++#ifdef __wasi__
++    ".cpython-" Py_STRINGIFY(PY_MAJOR_VERSION) Py_STRINGIFY(PY_MINOR_VERSION) "-aarch64-linux-gnu.so",
++#endif
+ #ifdef ALT_SOABI
+     "." ALT_SOABI ".so",
+ #endif
+@@ -79,6 +82,12 @@
  
      dlopenflags = _PyImport_GetDLOpenFlags(_PyInterpreterState_GET());
  

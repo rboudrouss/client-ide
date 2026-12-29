@@ -12,7 +12,7 @@ const { vm, run, check } = await startVm({
   packages: ['python3', 'python3-pyc', 'py3-pip'],
 });
 await check('sh /mnt/guest/patch-pip.sh', { user: 'root' });
-await check('apk add py3-numpy', { user: 'root' });
+await check('apk add py3-numpy py3-matplotlib py3-matplotlib-tk py3-pillow python3-tkinter font-dejavu xvfb', { user: 'root' });
 
 let failures = 0;
 const report = (name, passed, { ms, exitCode, stdout, stderr }) => {
@@ -27,14 +27,22 @@ const test = async (name, command, expected) => {
 
 await test('the WASI python comes first', 'command -v python3 && command -v python', '/opt/wasm/bin/python3\n/opt/wasm/bin/python\n');
 await test('python starts', 'python3 -c "print(1)"', '1\n');
-for (const script of ['modules', 'processes', 'mapped', 'arrays']) {
-  const emulated = await run(`/usr/bin/python3 /mnt/python/${script}.py`);
-  const wasm = await run(`python3 /mnt/python/${script}.py`);
+const compare = async (script, environment = '') => {
+  const emulated = await run(`${environment} /usr/bin/python3 /mnt/python/${script}.py`);
+  const wasm = await run(`${environment} python3 /mnt/python/${script}.py`);
   report(`${script}.py prints the same as emulated`, wasm.stdout === emulated.stdout && wasm.exitCode === emulated.exitCode && wasm.stdout, wasm);
   if (wasm.stdout !== emulated.stdout) console.log(`emulated: exit ${emulated.exitCode}\n${emulated.stdout}${emulated.stderr}`);
-}
+};
+for (const script of ['modules', 'processes', 'mapped', 'arrays', 'pictures']) await compare(script);
+await check('(Xvfb :7 > /tmp/xvfb.log 2>&1 &); until [ -S /tmp/.X11-unix/X7 ]; do sleep 0.1; done');
+await compare('windows', 'DISPLAY=:7');
+await check('apk del py3-matplotlib-tk python3-tkinter', { user: 'root' });
+await test('tkinter needs no package', 'DISPLAY=:7 python3 -c "import tkinter, sys; print(tkinter.Tk().winfo_exists(), sys.executable)"', '1 /opt/wasm/bin/python3\n');
 await test('NumPy is native, even after an effect', 'python3 -c "print(1, flush=True); import numpy, sys; print(numpy.arange(4).sum(), sys.executable)"', '1\n6 /opt/wasm/bin/python3\n');
 await test('pip installs the version which is native', 'python3 -m venv --system-site-packages /tmp/arrays && /tmp/arrays/bin/pip install -q --disable-pip-version-check --ignore-installed numpy && /tmp/arrays/bin/python -c "import numpy, sys; print(numpy.__file__, numpy.arange(4).sum(), sys.executable)"', '/tmp/arrays/lib/python3.14/site-packages/numpy/__init__.py 6 /tmp/arrays/bin/python\n');
+await test('Matplotlib comes from pip, without a display either', `/tmp/arrays/bin/pip install -q --disable-pip-version-check --ignore-installed matplotlib && /tmp/arrays/bin/python -c "
+import matplotlib.pyplot as plt, sys
+plt.plot([1, 2]); plt.savefig('/tmp/plot.pdf'); print(plt.get_backend(), plt.__file__, sys.executable)"`, 'agg /tmp/arrays/lib/python3.14/site-packages/matplotlib/pyplot.py /tmp/arrays/bin/python\n');
 await test('unless another one is asked', 'pip download -q --disable-pip-version-check --no-deps -d /tmp/other "numpy>2.4.6" && ls /tmp/other', /^numpy-(?!2\.4\.6)/);
 await test('zstd', `python3 -c "from compression import zstd; print(zstd.decompress(zstd.compress(b'text' * 1000)) == b'text' * 1000)"`, 'True\n');
 await test('too deep a recursion is an exception', 'python3 /mnt/python/recursion.py', '50000\n50000\n');

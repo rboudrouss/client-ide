@@ -22,7 +22,7 @@ export const TOOLKITS = [
   toolkit('Raylib', ['raylib-dev'], 'hello-raylib.c', 'cc hello-raylib.c -o hello-raylib -lraylib -lm && ./hello-raylib', raylib),
   toolkit('SDL', ['sdl3-dev'], 'hello-sdl.c', 'cc hello-sdl.c -o hello-sdl -lSDL3 && ./hello-sdl', sdl),
   toolkit('Swing', ['openjdk21'], 'Swing.java', 'java Swing.java', swing),
-  toolkit('Tkinter', ['python3-tkinter'], 'hello-tkinter.py', 'python hello-tkinter.py', tkinter),
+  toolkit('Tkinter', [], 'hello-tkinter.py', 'python hello-tkinter.py', tkinter),
 ];
 
 export const languageNamed = (name) => [...LANGUAGES, ...TOOLKITS].find((language) => language.name.toLowerCase() === name?.toLowerCase());

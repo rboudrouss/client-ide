@@ -1,0 +1,63 @@
+--- a/unix/tkUnixEvent.c
++++ b/unix/tkUnixEvent.c
+@@ -559,11 +559,10 @@
+ 				 * should time out. */
+ {
+     TkDisplay *dispPtr;
+-    static fd_mask readMask[MASK_SIZE];
++    fd_set readMask;
+     struct timeval blockTime, *timeoutPtr;
+     Tcl_Time now;
+-    int fd, index, numFound, numFdBits = 0;
+-    fd_mask bit, *readMaskPtr = readMask;
++    int fd, numFound, numFdBits = 0;
+ 
+     /*
+      * Look for queued events first.
+@@ -603,7 +602,7 @@
+      * pending, then we want to poll instead of blocking.
+      */
+ 
+-    memset(readMask, 0, MASK_SIZE*sizeof(fd_mask));
++    FD_ZERO(&readMask);
+     for (dispPtr = TkGetDisplayList(); dispPtr != NULL;
+ 	    dispPtr = dispPtr->nextPtr) {
+ 	XFlush(dispPtr->display);
+@@ -612,15 +611,13 @@
+ 	    blockTime.tv_usec = 0;
+ 	}
+ 	fd = ConnectionNumber(dispPtr->display);
+-	index = fd/(NBBY*sizeof(fd_mask));
+-	bit = ((fd_mask)1) << (fd%(NBBY*sizeof(fd_mask)));
+-	readMask[index] |= bit;
++	FD_SET(fd, &readMask);
+ 	if (numFdBits <= fd) {
+ 	    numFdBits = fd+1;
+ 	}
+     }
+ 
+-    numFound = select(numFdBits, (SELECT_MASK *) readMaskPtr, NULL, NULL,
++    numFound = select(numFdBits, &readMask, NULL, NULL,
+ 	    timeoutPtr);
+     if (numFound <= 0) {
+ 	/*
+@@ -628,7 +625,7 @@
+ 	 * it here.
+ 	 */
+ 
+-	memset(readMask, 0, MASK_SIZE*sizeof(fd_mask));
++	FD_ZERO(&readMask);
+     }
+ 
+     /*
+@@ -638,9 +635,7 @@
+     for (dispPtr = TkGetDisplayList(); dispPtr != NULL;
+ 	    dispPtr = dispPtr->nextPtr) {
+ 	fd = ConnectionNumber(dispPtr->display);
+-	index = fd/(NBBY*sizeof(fd_mask));
+-	bit = ((fd_mask)1) << (fd%(NBBY*sizeof(fd_mask)));
+-	if ((readMask[index] & bit) || (QLength(dispPtr->display) > 0)) {
++	if (FD_ISSET(fd, &readMask) || (QLength(dispPtr->display) > 0)) {
+ 	    DisplayFileProc(dispPtr, TCL_READABLE);
+ 	}
+     }

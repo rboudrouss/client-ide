@@ -112,11 +112,17 @@ static void start_again_on_linux(void) {
   execv(LINUX_PYTHON, argv);
 }
 
+#define PYTHON_VERSION Py_STRINGIFY(PY_MAJOR_VERSION) "." Py_STRINGIFY(PY_MINOR_VERSION)
+
 static bool is_installed(const char *package, const char *path, size_t directory) {
+  static const char *const formats[] = {"%.*s%s.dist-info", "%.*s%s.egg-info", "%.*s%s-py" PYTHON_VERSION ".egg-info"};
   char information[PATH_MAX];
   struct stat status;
-  snprintf(information, sizeof information, "%.*s%s.dist-info", (int)directory, path, package);
-  return stat(information, &status) == 0;
+  for (size_t i = 0; i < Py_ARRAY_LENGTH(formats); i++) {
+    snprintf(information, sizeof information, formats[i], (int)directory, path, package);
+    if (stat(information, &status) == 0) return true;
+  }
+  return false;
 }
 
 static dl_funcptr find_extension(const char *path) {
@@ -139,7 +145,10 @@ dl_funcptr __wrap__PyImport_FindSharedFuncptr(const char *prefix, const char *na
   return __real__PyImport_FindSharedFuncptr(prefix, name, path, file);
 }
 
+PyMODINIT_FUNC PyInit__tkinter(void);
+
 __attribute__((constructor)) static void prepare(void) {
   PyImport_FrozenModules = modules;
+  PyImport_AppendInittab("_tkinter", PyInit__tkinter);
   PySys_AddAuditHook(notice_effects, NULL);
 }

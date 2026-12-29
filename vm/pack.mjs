@@ -44,6 +44,7 @@ const USES = [
   languageServer('clangd', 'hello.cpp', 'cpp'),
   command('python hello.py'),
   command('pip install --no-index nothing || true'),
+  command('python -c "import tkinter; tkinter.Tcl()"'),
   command('dune exec ./hello.exe'),
   languageServer('ocamllsp', 'hello.ml', 'ocaml'),
   command('dune fmt || true'),

@@ -1,0 +1,36 @@
+--- a/src/_enums.h
++++ b/src/_enums.h
+@@ -35,9 +35,13 @@
+     // Holder is (py_base_cls, [(name, value), ...]) before module init;
+     // converted to the Python class object after init.
+     auto enums = std::unordered_map<std::string, py::object>{};
++    auto declarations = std::vector<void (*)()>{};
+ 
+     auto bind_enums(py::module mod) -> void
+     {
++      for (auto declare: declarations) {
++        declare();
++      }
+       for (auto& [py_name, spec]: enums) {
+         auto const& [py_base_cls, pairs] =
+           spec.cast<std::pair<std::string, py::object>>();
+@@ -55,16 +59,15 @@
+   namespace p11x { \
+     namespace { \
+       [[maybe_unused]] auto const P11X_CAT(enum_placeholder_, __COUNTER__) = \
+-        [](auto args) { \
+-          py::gil_scoped_acquire gil; \
++        (p11x::declarations.push_back([] { \
++          auto args = std::vector{std::pair __VA_ARGS__}; \
+           using int_t = std::underlying_type_t<decltype(args[0].second)>; \
+           auto pairs = std::vector<std::pair<std::string, int_t>>{}; \
+           for (auto& [k, v]: args) { \
+             pairs.emplace_back(k, int_t(v)); \
+           } \
+           p11x::enums[py_name] = pybind11::cast(std::pair{py_base_cls, pairs}); \
+-          return 0; \
+-        } (std::vector{std::pair __VA_ARGS__}); \
++        }), 0); \
+     } \
+   } \
+   namespace pybind11::detail { \

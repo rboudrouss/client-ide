@@ -1,0 +1,23 @@
+--- /dev/null
++++ b/meson.build
+@@ -0,0 +1,20 @@
++project('kiwisolver', 'cpp', version: '1.5.0', default_options: ['cpp_std=c++17'])
++
++py3 = import('python').find_installation(pure: false)
++cppy = run_command(py3, '-c', 'import cppy; print(cppy.get_include())', check: true).stdout().strip()
++
++py3.extension_module(
++  '_cext',
++  [
++    'py/src/constraint.cpp',
++    'py/src/expression.cpp',
++    'py/src/kiwisolver.cpp',
++    'py/src/solver.cpp',
++    'py/src/strength.cpp',
++    'py/src/term.cpp',
++    'py/src/variable.cpp',
++  ],
++  include_directories: include_directories('.'),
++  cpp_args: ['-isystem', cppy],
++  subdir: 'kiwisolver',
++)

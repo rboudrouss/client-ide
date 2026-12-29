@@ -1,0 +1,10 @@
+--- a/unix/tclUnixNotfy.c
++++ b/unix/tclUnixNotfy.c
+@@ -1357,8 +1357,6 @@
+     triggerPipe = -1;
+     pthread_cond_broadcast(&notifierCV);
+     pthread_mutex_unlock(&notifierMutex);
+-
+-    TclpThreadExit(0);
+ }
+  

@@ -1,0 +1,8 @@
+--- a/meson.build
++++ b/meson.build
+@@ -22,5 +22,4 @@
+ py3 = py_mod.find_installation(pure: false)
+ pybind11_dep = dependency('pybind11')
+ 
+-subdir('lib/contourpy')
+ subdir('src')
