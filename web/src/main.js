@@ -58,6 +58,7 @@ document.title = NAME;
 await startWorker('service');
 const session = LIVE_SESSION && await joinSession().catch(({ message }) => showEnd(message));
 const machine = await (session ? Promise.race([RemoteMachine.connect(session.port), session.ended.then(showEnd)]) : RemoteMachine.connect(connectToMachine(NAME).port));
+const linking = session ? undefined : linkedFolder();
 const shell = new DevShell(machine);
 const guest = machine.ready().then(async () => {
   await Promise.all([session || restoreExtensions(machine), machine.canWrite && shell.restore()]);
@@ -128,7 +129,7 @@ registerProjectCommands(guest);
 startPorts(guest);
 watchPages(files);
 showLiveStatus();
-const folder = session ? undefined : await linkedFolder();
+const folder = await linking;
 if (folder) keepFolder(machine, folder);
 if (session) enterSession(session);
 else watchSpace(guest, machine, files);
