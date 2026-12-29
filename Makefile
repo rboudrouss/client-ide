@@ -493,8 +493,8 @@ $(TK)/tk.built: $(SRC)/tk/.fetched $(TK)/tcl.built $(TK)/libXft.built
 	$(MAKE) install-libraries INSTALL_ROOT=$(TK)/library
 	touch $@
 
-TKINTER := $(SRC)/python/Modules/_tkinter.c $(SRC)/python/Modules/tkappinit.c $(CURDIR)/deps/python/dlfcn.c
-$(TK)/_tkinter.built: $(TK)/tk.built $(PYTHON)/.configured deps/python/dlfcn.c
+TKINTER := $(SRC)/python/Modules/_tkinter.c $(SRC)/python/Modules/tkappinit.c $(CURDIR)/deps/python/program.c
+$(TK)/_tkinter.built: $(TK)/tk.built $(PYTHON)/.configured deps/python/program.c deps/python/program.h
 	cd $(TK)
 	for source in $(TKINTER); do
 	  $(THREADS_CC) $(TK_FLAGS) -DWITH_APPINIT=1 -DPy_BUILD_CORE -I$(TK_ROOT)/usr/include $(foreach source,tcl tk,-I$(SRC)/$(source)/generic -I$(SRC)/$(source)/unix) \
@@ -510,6 +510,15 @@ $(OUT)/guest/fc-cache: $(TK)/fontconfig.built
 
 $(OUT)/lib/tk8.6/tk.tcl: $(TK)/tk.built
 	mkdir -p $(OUT)/lib
+CTYPES := $(addprefix $(SRC)/python/Modules/_ctypes/,_ctypes.c callbacks.c callproc.c cfield.c stgdict.c) $(CURDIR)/deps/python/ffi/ffi.c
+
+$(PYTHON)/_ctypes.built: $(PYTHON)/.configured $(wildcard deps/python/ffi/*) deps/python/program.h
+	mkdir -p $(PYTHON)/ctypes
+	cd $(PYTHON)/ctypes
+	$(THREADS_CC) -O2 -w -fno-strict-overflow -DPy_BUILD_CORE_MODULE -DHAVE_DLFCN_H -DHAVE_FFI_PREP_CLOSURE_LOC=1 -DHAVE_FFI_CLOSURE_ALLOC=1 \
+	  -I$(CURDIR)/deps/python/ffi -I$(SRC)/python/Include -I$(SRC)/python/Include/internal -I$(PYTHON) -c $(CTYPES)
+	touch $@
+
 	cp -r $(TK)/library/opt/wasm/lib/. $(OUT)/lib
 	touch $@
 
@@ -517,7 +526,7 @@ PYTHON_EXTENSION_LIBS := freetype jpeg webp
 PYTHON_WRAPPED := _Py_read _Py_write _PyImport_FindSharedFuncptr
 PYTHON_FROZEN := $(wildcard deps/python/modules/*.py) $(addprefix $(SRC)/numpy/numpy/_core/,_type_aliases.py arrayprint.py) $(SRC)/python/Lib/multiprocessing/context.py
 
-$(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/float-status.c deps/python/extensions/modules.txt $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(OUT)/lib/tk8.6/tk.tcl
+$(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/float-status.c deps/python/extensions/modules.txt $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(PYTHON)/_ctypes.built $(OUT)/lib/tk8.6/tk.tcl
 	mkdir -p $(@D)
 	cd $(PYTHON)
 	for source in $(abspath $(PYTHON_FROZEN)); do
@@ -532,7 +541,7 @@ $(OUT)/bin/python3: $(PYTHON)/.configured deps/python/modules.c deps/python/floa
 	for name in modules float-status; do
 	  $(THREADS_CC) -O2 -I. -I$(SRC)/python/Include -c $(CURDIR)/deps/python/$$name.c -o $$name.o
 	done
-	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
+	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(patsubst %.c,ctypes/%.o,$(notdir $(CTYPES))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
 	  -lwasi-emulated-mman -fwasm-exceptions -lsetjmp -lc++ -lc++abi -lunwind -lc-printscan-long-double -Wl,-z,muldefs $(PYTHON_WRAPPED:%=-Wl,--wrap=%)" \
 	  -W $(SRC)/python/Programs/python.c python
 	$(SRC)/wasi-sdk/bin/llvm-strip python -o $@

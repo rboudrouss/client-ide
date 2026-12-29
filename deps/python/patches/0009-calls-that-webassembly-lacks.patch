@@ -1,0 +1,14 @@
+--- a/Modules/_ctypes/callproc.c
++++ b/Modules/_ctypes/callproc.c
+@@ -979,6 +979,11 @@
+     if ((flags & FUNCFLAG_PYTHONAPI) == 0)
+         Py_BLOCK_THREADS
+     Py_XDECREF(error_object);
++    if (!cif.is_callable) {
++        PyErr_SetString(PyExc_TypeError,
++                        "WebAssembly cannot call a function with these types");
++        return -1;
++    }
+ #ifdef MS_WIN32
+ #ifndef DONT_USE_SEH
+     if (dwExceptionCode) {

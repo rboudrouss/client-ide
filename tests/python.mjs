@@ -53,6 +53,7 @@ await test('and finds those of Alpine', 'cd /tmp && python3 -m pip download -q -
 await check('python3 -m pip install -q --user --break-system-packages --no-warn-script-location --disable-pip-version-check regex');
 await test('a script that needs an extension in C runs on Linux', 'cd /tmp && echo "import sys, regex; print(len(regex.findall(str(1), str(1121))), sys.argv[1:])" > matches.py && python3 matches.py a "b c"', "3 ['a', 'b c']\n");
 await test('also in a virtual environment', 'python3 -m venv --without-pip --system-site-packages /tmp/env && . /tmp/env/bin/activate && python -c "import sys, regex; print(sys.prefix)"', '/tmp/env\n');
+await test('and one that calls a library of Linux', 'python3 -c "import ctypes, sys; print(ctypes.CDLL(\'libc.so.6\').abs(-3), sys.executable)"', '3 /usr/bin/python3\n');
 await test('one that can do without it stays', `python3 -c "
 try: import regex
 except ImportError: print('without')"`, 'without\n');

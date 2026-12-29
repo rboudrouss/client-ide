@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "program.h"
 #include "module_ssl.h"
 #include "module_mmap.h"
 #include "module_multiprocessing.h"
@@ -54,6 +55,10 @@ static const char *const HARMLESS[] = {
 static bool has_effects, lacks_extension;
 
 static void start_again_on_linux(void);
+
+void require_linux(void) {
+  lacks_extension = true;
+}
 
 static bool starts_with(const char *text, const char *start) {
   return strncmp(text, start, strlen(start)) == 0;
@@ -153,10 +158,12 @@ dl_funcptr __wrap__PyImport_FindSharedFuncptr(const char *prefix, const char *na
   return __real__PyImport_FindSharedFuncptr(prefix, name, path, file);
 }
 
+PyMODINIT_FUNC PyInit__ctypes(void);
 PyMODINIT_FUNC PyInit__tkinter(void);
 
 __attribute__((constructor)) static void prepare(void) {
   PyImport_FrozenModules = modules;
+  PyImport_AppendInittab("_ctypes", PyInit__ctypes);
   PyImport_AppendInittab("_tkinter", PyInit__tkinter);
   PySys_AddAuditHook(notice_effects, NULL);
 }
