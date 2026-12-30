@@ -1,7 +1,9 @@
 import { ENVIRONMENT } from '../environment.js';
 import { readable } from '../space.js';
 
-const lastLineOf = (text) => text.trimEnd().split(/[\r\n]+/).at(-1);
+const linesOf = (text) => text.trimEnd().split(/[\r\n]+/);
+const lastLineOf = (text) => linesOf(text).at(-1);
+const causeIn = (text) => linesOf(text).findLast((line) => /\b(error|fail\w*|cannot|could not|unable)\b/i.test(line))?.trim() ?? lastLineOf(text);
 
 const PLENTY = 4 * 2 ** 30;
 
@@ -35,7 +37,7 @@ export async function runWithProgress(vm, command, options, progress) {
     },
   }));
   const { code } = await ended;
-  if (code !== 0) throw new Error(lastLineOf(output));
+  if (code !== 0) throw new Error(causeIn(output));
 }
 
 export async function installPackages(vm, wanted, progress) {
