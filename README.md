@@ -97,6 +97,8 @@ A request goes through a small file of `/dev/shm`, which the guest and the worke
 
 A program with threads leaves the signals it handles to one of them, so that they interrupt a computation too. That thread only gets a worker when the first signal comes: `python3 -c pass` takes 33 ms with this, instead of 45.
 
+When a thread makes the memory grow, V8 tells the others late, and their `memory.copy` and `memory.fill` to the new part trap until then. `posix/memory.c` makes it grow long before it is used.
+
 ## Results
 
 `make bench` on an i5-4670K under Node 26, in seconds (median, or first run in a new guest):

@@ -185,8 +185,25 @@ static void check_masks_of_threads(void) {
   check(!pthread_create(&thread, NULL, block_all, &is_blocked) && !pthread_join(thread, NULL) && is_blocked
         && !sigprocmask(SIG_BLOCK, NULL, &blocked) && !sigismember(&blocked, SIGTERM), "a thread blocks signals for itself");
 }
+
+static void *copy_into_new_memory(void *argument) {
+  enum { BLOCKS = 400, SIZE = 60000 };
+  static char source[SIZE];
+  char *blocks[BLOCKS];
+  for (int i = 0; i < BLOCKS; i++) memcpy(blocks[i] = malloc(SIZE), source, SIZE);
+  for (int i = 0; i < BLOCKS; i++) free(blocks[i]);
+  return NULL;
+}
+
+static void check_memory_of_threads(void) {
+  pthread_t threads[8];
+  for (int i = 0; i < 8; i++) pthread_create(&threads[i], NULL, copy_into_new_memory, NULL);
+  for (int i = 0; i < 8; i++) pthread_join(threads[i], NULL);
+  check(1, "threads use the memory that others obtained");
+}
 #else
 static void check_masks_of_threads(void) {}
+static void check_memory_of_threads(void) {}
 #endif
 
 static void check_sockets(void) {
@@ -315,6 +332,7 @@ int main(int argc, char **argv) {
   check_files();
   check_signals();
   check_masks_of_threads();
+  check_memory_of_threads();
   check_sockets();
   check_system();
   return failures > 0;

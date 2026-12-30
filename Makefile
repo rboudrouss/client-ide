@@ -261,7 +261,7 @@ POSIX_SOURCES := $(wildcard posix/*.c)
 POSIX_SOURCES := $(filter-out posix/emscripten.c posix/ocaml-spawn.c,$(POSIX_SOURCES))
 POSIX_WRAPPED := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff abort accept accept4 access chdir chmod clock_nanosleep dup dup2 dup3 \
   faccessat fchmod fchmodat fcntl fstat fstatat fstatvfs getsockopt inet_ntop inet_pton ioctl isatty lstat nanosleep open openat \
-  pipe pipe2 poll raise recv select send shutdown signal sleep stat statvfs strerror sysconf uname \
+  pipe pipe2 poll raise recv sbrk select send shutdown signal sleep stat statvfs strerror sysconf uname \
   usleep
 POSIX_REAL := __wasi_fd_read __wasi_fd_write __wasi_poll_oneoff chdir inet_ntop inet_pton sysconf
 
