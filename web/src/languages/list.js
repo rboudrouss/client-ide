@@ -149,7 +149,7 @@ export const LANGUAGES = [
     content: 'puts "Hello from Ruby"\n',
   },
   {
-    name: 'Rust', ids: ['rust'], packages: ['cargo', 'rust-src'], extensions: ['rust-lang.rust-analyzer'], file: 'hello-rust/src/main.rs',
+    name: 'Rust', ids: ['rust'], packages: ['cargo', 'rust-src', 'rustfmt', 'rust-clippy'], extensions: ['rust-lang.rust-analyzer'], file: 'hello-rust/src/main.rs',
     content: 'fn main() {\n    println!("Hello from Rust");\n}\n',
     files: { 'hello-rust/Cargo.toml': '[package]\nname = "hello-rust"\nversion = "0.1.0"\nedition = "2024"\n' },
   },

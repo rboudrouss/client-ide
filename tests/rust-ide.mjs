@@ -61,6 +61,21 @@ await test('it expands the macros of the project', async () => {
   }
   throw new Error('no documentation of the generated function');
 });
+await test('it formats, and clippy finds what is careless', async () => {
+  await page.locator('.editor-instance .view-line').first().click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('fn main(){let list=vec![1];if list.len()==0{println!("none")}}');
+  await page.keyboard.press('Control+Shift+I');
+  await code.getByText('let list = vec![1];').waitFor({ timeout: INSTALLED });
+  await page.keyboard.press('Control+s');
+  await untilFile(`${CRATE}/src/main.rs`, 'fn main() {\n    let list = vec![1];\n    if list.len() == 0 {\n        println!("none")\n    }\n}');
+  const { stderr } = await inGuest(`cd ${CRATE} && cargo clippy`);
+  if (!stderr.includes('len_zero')) throw new Error(stderr);
+});
+await test('the native cargo downloads packages', async () => {
+  const { stderr } = await inGuest(`cd ${CRATE} && cargo add itoa ryu && cargo fetch && ls ~/.cargo/registry/src/*/itoa-*/src/lib.rs`);
+  if (!/Downloaded itoa v/.test(stderr)) throw new Error(stderr);
+});
 await test('it has nothing to say about its settings', async () => {
   await page.locator('.statusbar').getByText('rust-analyzer').hover();
   const status = page.locator('.workbench-hover, .monaco-hover').filter({ hasText: 'Server Version' });
