@@ -1050,7 +1050,7 @@ $(OUT)/guest/wlandr: node_modules/wland/dist/wlandr-linux-arm64.br
 	node -e 'process.stdout.write(zlib.brotliDecompressSync(fs.readFileSync(process.argv[1])))' $< > $@
 	chmod 755 $@
 
-$(OUT)/guest/libgallium.so: vm/mesa.mjs $(SRC)/mesa/.fetched $(OUT)/bin/llvm | $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE)
+$(OUT)/guest/libgallium.so: vm/mesa.mjs $(SRC)/mesa/.fetched | $(OUT)/bin/llvm $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE)
 	mkdir -p $(BUILD)/mesa $(@D)
 	$(NICE) node vm/mesa.mjs $(OUT) $(SRC)/mesa $(BUILD)/mesa $@
 
