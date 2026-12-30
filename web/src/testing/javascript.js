@@ -1,10 +1,10 @@
 import * as vscode from 'vscode';
 import { basename, dirname, extname, join, relative } from '@jspm/core/nodelibs/path';
-import { runWithProgress } from '../languages/packages.js';
 import { linesOf } from '../lines.js';
 import { PROJECT } from '../projects/current.js';
 import { projectEnvironment } from '../projects/environment.js';
 import { readProjectFile } from '../projects/files.js';
+import { installWith } from './install.js';
 import { stepsOf } from './path.js';
 import JEST_REPORTER from './reporters/jest.cjs?raw';
 import MOCHA_REPORTER from './reporters/mocha.cjs?raw';
@@ -156,14 +156,7 @@ export const JAVASCRIPT_TESTS = {
     }));
   },
 
-  async install(vm, lacking) {
-    const action = 'Install and Run';
-    if (await vscode.window.showInformationMessage('The packages of this project are not installed.', action) !== action) return false;
-    for (const root of new Set(lacking)) {
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Installing packages' }, (progress) => runWithProgress(vm, ['npm', 'install'], { cwd: join(PROJECT, root), env: projectEnvironment() }, progress));
-    }
-    return true;
-  },
+  install: installWith(['npm', 'install']),
 
   async run(vm, tests, { onMessage, onOutput, signal }) {
     await writeReporters(vm);
