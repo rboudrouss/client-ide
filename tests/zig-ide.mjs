@@ -46,11 +46,11 @@ await test('it formats, and finds what the library has', async () => {
   await page.keyboard.press('Control+Shift+I');
   await code.getByText('return 2 * value;').waitFor({ timeout: 60_000 });
   await code.getByText('expectEqual').hover();
-  await page.locator('.monaco-hover').getByText(/fn expectEqual\(/).first().waitFor({ timeout: 60_000 });
+  await page.locator('.monaco-hover').getByText(/fn\sexpectEqual/).first().waitFor({ timeout: 60_000 });
 });
 await test('a test runs from the editor', async () => {
   await page.keyboard.press('Control+s');
-  await page.getByRole('button', { name: 'Run Test' }).first().click();
-  await page.locator('.terminal').getByText(/All 1 tests passed/).first().waitFor({ timeout: INSTALLED });
+  await page.locator('.testing-run-glyph').click();
+  await page.locator('.testing-run-glyph.codicon-testing-passed-icon').waitFor({ timeout: INSTALLED });
 });
 await finish();
