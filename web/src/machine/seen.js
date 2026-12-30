@@ -80,10 +80,9 @@ export class SeenByMachine {
   }
 
   #isWatched(path) {
-    if (performance.now() - this.#watchersAsOf > WATCHERS_KEPT) {
-      this.#lookForWatchers().catch(console.warn);
-      return true;
-    }
+    const age = performance.now() - this.#watchersAsOf;
+    if (age > WATCHERS_KEPT / 2) this.#lookForWatchers().catch(console.warn);
+    if (age > WATCHERS_KEPT) return true;
     return [path, dirname(path)].some((place) => this.#watched.has(this.#fs.stat(place)?.ino));
   }
 
