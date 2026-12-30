@@ -1,0 +1,11 @@
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -796,6 +796,8 @@
+ 			if (!(memory instanceof WebAssembly.Memory)) return this.#exit(126, `kwwasi: ${name}: exports no memory`);
+ 			this.memory = memory;
+ 		}
++		// V8 reads the size of a shared memory before it listens to its growth: one in between is seen by the next, even of nothing.
++		if (thread) this.memory.grow(0);
+ 		try {
+ 			if (thread) {
+ 				// Threads run only on the shared path (the owner checked), so this blocks as `_start` does.
