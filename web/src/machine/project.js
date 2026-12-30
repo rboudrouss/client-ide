@@ -26,7 +26,9 @@ export class MountedProject {
     this.mounted = machine.then((vm) => vm.mount(this.root, this.seen)).then(() => this.#findWatched(files));
     this.fs.onChange(({ type, path, to }) => {
       this.#changed({ type, path });
-      if (type === 'rename') this.#changed({ type, path: to, isWhole: true });
+      if (type !== 'rename') return;
+      this.#changed({ type, path: to, isWhole: true });
+      if (this.fs.exists(to) && this.fs.stat(to).type === 'dir') for (const inside of this.#inside(to)) this.#changes.push({ type: 'create', path: this.root + inside });
     });
   }
 
@@ -57,6 +59,14 @@ export class MountedProject {
   }
 
   detach = (listener) => this.#listeners.delete(listener);
+
+  * #inside(directory) {
+    for (const { name, type } of this.fs.readdir(directory)) {
+      const path = `${directory}/${name}`;
+      yield path;
+      if (type === 'dir') yield* this.#inside(path);
+    }
+  }
 
   * #files(excluded, directory = '') {
     for (const { name, type } of this.fs.readdir(directory || '/')) {
