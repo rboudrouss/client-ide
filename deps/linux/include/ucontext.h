@@ -1,19 +1,13 @@
 #ifndef CLIENT_IDE_UCONTEXT_H
 #define CLIENT_IDE_UCONTEXT_H
 
-#include <pthread.h>
-#include <setjmp.h>
-#include <stdbool.h>
-#include <stddef.h>
+#include <stacks.h>
 
 typedef struct ucontext {
   struct { void *ss_sp; size_t ss_size; int ss_flags; } uc_stack;
   struct ucontext *uc_link;
   void (*entry)(void);
-  pthread_t thread;
-  jmp_buf end;
-  _Atomic int turn;
-  bool started, released;
+  struct stack stack;
 } ucontext_t;
 
 int getcontext(ucontext_t *context);

@@ -504,7 +504,7 @@ $(BUILD)/rust/.installed: $(SRC)/rustc/.fetched
 $(BUILD)/rust/.installed: export RUSTUP_HOME := $(BUILD)/rust/rustup
 $(BUILD)/rust/.installed: export CARGO_HOME := $(BUILD)/rust/cargo
 
-$(BUILD)/rustc/stack.o: deps/rustc/stack.c $(SRC)/wasi-sdk/.fetched
+$(BUILD)/rustc/stack.o: deps/linux/stacks.c $(SRC)/wasi-sdk/.fetched
 	mkdir -p $(@D)
 	$(SRC)/wasi-sdk/bin/clang --target=wasm32-wasip1-threads -pthread -O2 -Wall -c $< -o $@
 
@@ -939,7 +939,7 @@ LINUX_LINK_FLAGS := -Wl,--import-memory,--export-memory,--max-memory=4294967296,
 
 $(LINUX_LIBS)/liblinux.a: $(wildcard deps/linux/*.c deps/linux/include/* deps/linux/include/net/*) guest/sdk/files.c $(POSIX)/threads/.installed
 	mkdir -p $(LINUX_LIBS)/{linux,include}
-	for source in deps/linux/{linux,ucontext,libraries}.c guest/sdk/files.c; do
+	for source in deps/linux/{linux,ucontext,libraries,stacks}.c guest/sdk/files.c; do
 	  $(THREADS_CC) $(LINUX_FLAGS) -Wall -Wno-unused-function -c $$source -o $(LINUX_LIBS)/linux/$$(basename $$source .c).o
 	done
 	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(LINUX_LIBS)/linux/*.o

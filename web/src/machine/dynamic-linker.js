@@ -72,6 +72,8 @@ export default (program) => {
   let indexes;
   let symbolOfProgram;
   let callOnNewStack;
+  let failFirstStack;
+  const suspended = new Map();
 
   const view = () => new DataView(program.memory.buffer);
   const textAt = (address) => {
@@ -96,7 +98,7 @@ export default (program) => {
 
   function allocate(size, alignment) {
     const { malloc } = program.instance.exports;
-    const address = malloc(size + alignment);
+    const address = malloc(size + alignment) >>> 0;
     if (!address) throw new Error('not enough memory');
     new Uint8Array(program.memory.buffer).fill(0, address, address + size + alignment);
     return Math.ceil(address / alignment) * alignment;
@@ -167,27 +169,42 @@ export default (program) => {
     return entry ? end - 1 : tableBase;
   }
 
+  const runOnNewStack = (callback, data) => {
+    callOnNewStack ??= WebAssembly.promising(program.instance.exports.call_on_this_stack);
+    return callOnNewStack(callback, data);
+  };
+
   return {
-    run_on_new_stack: new WebAssembly.Suspending((callback, data) => {
-      callOnNewStack ??= WebAssembly.promising(program.instance.exports.call_on_this_stack);
-      return callOnNewStack(callback, data);
+    run_on_new_stack: new WebAssembly.Suspending(runOnNewStack),
+    switch_stack: new WebAssembly.Suspending((from, to, callback, data) => {
+      const { promise, resolve, reject } = Promise.withResolvers();
+      failFirstStack ??= reject;
+      suspended.set(from, resolve);
+      if (callback) Promise.resolve().then(() => runOnNewStack(callback, data)).catch(failFirstStack);
+      else {
+        suspended.get(to)();
+        suspended.delete(to);
+      }
+      return promise;
     }),
+    forget_stack: (stack) => suspended.delete(stack),
     count_parameters: (index) => program.instance.exports.__indirect_function_table.get(index).length,
 
     link(address, size, record, result, message, room) {
+      program.memory.grow(0);
       let text;
       let status;
       try {
-        const bytes = new Uint8Array(program.memory.buffer).slice(address, address + size);
-        view().setUint32(result, link(bytes, record), true);
+        const bytes = new Uint8Array(program.memory.buffer).slice(address >>> 0, (address >>> 0) + size);
+        view().setUint32(result >>> 0, link(bytes, record >>> 0), true);
         return LINKED;
       } catch (error) {
         status = error instanceof LackingLibrary ? LACKS_LIBRARY : FAILED;
         text = encoder.encode(error.message).subarray(0, room - 1);
       }
       const written = new Uint8Array(program.memory.buffer);
-      written.set(text, message);
-      written[message + text.length] = 0;
+      written.set(text, message >>> 0);
+      written[(message >>> 0) + text.length] = 0;
       return status;
     },
   };

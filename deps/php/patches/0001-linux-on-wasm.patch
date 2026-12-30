@@ -101,7 +101,7 @@ index 8c3a080f..2b75d0e7 100644
  # endif
  #else
 +# ifdef __wasi__
-+	pointer = malloc(1);
++	pointer = malloc(alloc_size);
 +	if (!pointer) pointer = MAP_FAILED;
 +# else
  	pointer = mmap(NULL, alloc_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
