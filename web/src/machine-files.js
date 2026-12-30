@@ -2,7 +2,7 @@ import { concatenate } from './network/bytes.js';
 
 const SERVER = '/usr/lib/client-ide/files';
 const OPERATIONS = Object.fromEntries([
-  'stat', 'lstat', 'readdir', 'read', 'write', 'mkdir', 'unlink', 'rmdir', 'rename', 'readlink', 'symlink', 'chmod', 'realpath', 'access', 'utimes', 'truncate', 'watch', 'unwatch', 'watched',
+  'stat', 'lstat', 'readdir', 'read', 'write', 'mkdir', 'unlink', 'rmdir', 'rename', 'readlink', 'symlink', 'chmod', 'realpath', 'access', 'utimes', 'truncate', 'watch', 'unwatch', 'watched', 'yieldToOthers',
 ].map((name, i) => [name, i + 1]));
 const ERRORS = { 1: 'EPERM', 2: 'ENOENT', 5: 'EIO', 12: 'ENOMEM', 13: 'EACCES', 16: 'EBUSY', 17: 'EEXIST', 18: 'EXDEV', 20: 'ENOTDIR', 21: 'EISDIR', 22: 'EINVAL', 26: 'ETXTBSY', 27: 'EFBIG', 28: 'ENOSPC', 30: 'EROFS', 36: 'ENAMETOOLONG', 38: 'ENOSYS', 39: 'ENOTEMPTY', 40: 'ELOOP', 98: 'EADDRINUSE', 99: 'EADDRNOTAVAIL', 111: 'ECONNREFUSED' };
 const TYPES = { 1: 'fifo', 2: 'char', 4: 'dir', 6: 'block', 8: 'file', 10: 'symlink', 12: 'socket' };
@@ -148,6 +148,8 @@ export class MachineFiles {
   symlink = async (target, path) => void await this.#on('symlink', path, string(target));
   truncate = async (path, size = 0) => void await this.#on('truncate', path, uint64(size));
   utimes = async (path, atimeMs, mtimeMs) => void await this.#on('utimes', path, uint64(atimeMs), uint64(mtimeMs));
+
+  yieldToOthers = async (pid) => void await this.#call('yieldToOthers', `/proc/${pid}`, uint32(pid));
 
   async watched(path) {
     const answer = await this.#on('watched', path);

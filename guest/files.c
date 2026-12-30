@@ -9,13 +9,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
 enum operation {
-  STAT = 1, LSTAT, READDIR, READ, WRITE, MKDIR, UNLINK, RMDIR, RENAME, READLINK, SYMLINK, CHMOD, REALPATH, ACCESS, UTIMES, TRUNCATE, WATCH, UNWATCH, WATCHED_ON
+  STAT = 1, LSTAT, READDIR, READ, WRITE, MKDIR, UNLINK, RMDIR, RENAME, READLINK, SYMLINK, CHMOD, REALPATH, ACCESS, UTIMES, TRUNCATE, WATCH, UNWATCH, WATCHED_ON, YIELD_TO_OTHERS
 };
+enum { NICENESS = 10 };
 enum { CREATE = 1, EXCLUSIVE = 2, TRUNCATE_FIRST = 4, APPEND = 8 };
 #define EVENT_ID 0xffffffffu
 #define WATCHED (IN_CREATE | IN_DELETE | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF)
@@ -204,6 +206,7 @@ static int resolve(const char *path, char *(*function)(const char *, char *)) {
 static int answer(int watcher, struct request *request) {
   enum operation operation = take(request, 4);
   if (operation == UNWATCH) return inotify_rm_watch(watcher, take(request, 4)) ? errno : 0;
+  if (operation == YIELD_TO_OTHERS) return setpriority(PRIO_PROCESS, take(request, 4), NICENESS) ? errno : 0;
   char *path = take_string(request), *other = NULL;
   int error = 0;
   uint64_t first, second;

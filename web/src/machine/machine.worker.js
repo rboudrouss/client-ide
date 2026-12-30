@@ -24,7 +24,15 @@ const opening = new Map();
 const projects = new Set();
 const machineFiles = new MachineFiles(machine);
 const files = withShortcuts(machineFiles, projects);
-const node = new NodeHost(machine, files);
+const inBackground = {
+  exec: async (...args) => (await machine).exec(...args),
+  async spawn(...args) {
+    const child = await (await machine).spawn(...args);
+    machineFiles.yieldToOthers(child.pid).catch(() => {});
+    return child;
+  },
+};
+const node = new NodeHost(machine, files, inBackground);
 serveNodePrograms(machine, files);
 
 function projectNamed(name) {
