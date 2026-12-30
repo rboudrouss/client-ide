@@ -1,0 +1,93 @@
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -5978,8 +5978,11 @@
+ 
+ extern fn ZigClangIsLLVMUsingSeparateLibcxx() bool;
+ 
+-extern "c" fn ZigClang_main(argc: c_int, argv: [*:null]?[*:0]u8) c_int;
+-extern "c" fn ZigLlvmAr_main(argc: c_int, argv: [*:null]?[*:0]u8) c_int;
++const is_wasm = builtin.cpu.arch.isWasm();
++const c_library = if (is_wasm) null else "c";
++extern fn linux_run_program(name: [*:0]const u8, argv: [*:null]?[*:0]u8) c_int;
++const ZigClang_main = @extern(*const fn (argc: c_int, argv: [*:null]?[*:0]u8) callconv(.c) c_int, .{ .name = "ZigClang_main", .library_name = c_library });
++const ZigLlvmAr_main = @extern(*const fn (argc: c_int, argv: [*:null]?[*:0]u8) callconv(.c) c_int, .{ .name = "ZigLlvmAr_main", .library_name = c_library });
+ 
+ fn argsCopyZ(alloc: Allocator, args: []const []const u8) ![:null]?[*:0]u8 {
+     var argv = try alloc.allocSentinel(?[*:0]u8, args.len, null);
+@@ -5999,6 +6002,7 @@
+ 
+     // Convert the args to the null-terminated format Clang expects.
+     const argv = try argsCopyZ(arena, args);
++    if (is_wasm) return @truncate(@as(c_uint, @bitCast(linux_run_program("clang", try argsCopyZ(arena, args[if (mem.eql(u8, args[1], "clang")) 1 else 0..])))));
+     const exit_code = ZigClang_main(@as(c_int, @intCast(argv.len)), argv.ptr);
+     return @as(u8, @bitCast(@as(i8, @truncate(exit_code))));
+ }
+@@ -6014,6 +6018,7 @@
+     // Convert the args to the format llvm-ar expects.
+     // We intentionally shave off the zig binary at args[0].
+     const argv = try argsCopyZ(arena, args[1..]);
++    if (is_wasm) return @truncate(@as(c_uint, @bitCast(linux_run_program("llvm-ar", argv))));
+     const exit_code = ZigLlvmAr_main(@as(c_int, @intCast(argv.len)), argv.ptr);
+     return @as(u8, @bitCast(@as(i8, @truncate(exit_code))));
+ }
+@@ -6048,6 +6053,7 @@
+     // Convert the args to the format LLD expects.
+     // We intentionally shave off the zig binary at args[0].
+     const argv = try argsCopyZ(arena, args[1..]);
++    if (is_wasm) return @truncate(@as(c_uint, @bitCast(linux_run_program(argv[0].?, argv))));
+     // "If an error occurs, false will be returned."
+     const ok = rc: {
+         const llvm = @import("codegen/llvm/bindings.zig");
+--- a/src/libs/libcxx.zig
++++ b/src/libs/libcxx.zig
+@@ -226,6 +226,7 @@
+         try cflags.append("-Wno-user-defined-literals");
+         try cflags.append("-Wno-covered-switch-default");
+         try cflags.append("-Wno-suggest-override");
++        try cflags.append("-Wno-nullability-completeness");
+ 
+         // These depend on only the zig lib directory file path, which is
+         // purposefully either in the cache or not in the cache. The decision
+@@ -425,6 +426,7 @@
+         try cflags.append("-Wno-user-defined-literals");
+         try cflags.append("-Wno-covered-switch-default");
+         try cflags.append("-Wno-suggest-override");
++        try cflags.append("-Wno-nullability-completeness");
+ 
+         // These depend on only the zig lib directory file path, which is
+         // purposefully either in the cache or not in the cache. The decision
+--- a/src/codegen/llvm.zig
++++ b/src/codegen/llvm.zig
+@@ -1120,7 +1120,7 @@
+             });
+         }
+         if (options.time_report) |tr| {
+-            defer std.c.free(time_report_c_str);
++            defer @import("llvm/bindings.zig").freeTimeReport(time_report_c_str);
+             const time_report_data = std.mem.span(time_report_c_str);
+             assert(tr.llvm_pass_timings.len == 0);
+             tr.llvm_pass_timings = try comp.gpa.dupe(u8, time_report_data);
+--- a/src/codegen/llvm/bindings.zig
++++ b/src/codegen/llvm/bindings.zig
+@@ -1,6 +1,9 @@
+ //! We do this instead of @cImport because the self-hosted compiler is easier
+ //! to bootstrap if it does not depend on translate-c.
+ 
++const std = @import("std");
++const builtin = @import("builtin");
++
+ /// Do not compare directly to .True, use toBool() instead.
+ pub const Bool = enum(c_int) {
+     False,
+@@ -56,6 +59,11 @@
+ pub const disposeMessage = LLVMDisposeMessage;
+ extern fn LLVMDisposeMessage(Message: [*:0]const u8) void;
+ 
++extern fn linux_free(memory: [*]u8) void;
++pub fn freeTimeReport(report: [*:0]u8) void {
++    if (builtin.cpu.arch.isWasm()) linux_free(report) else std.c.free(report);
++}
++
+ pub const TargetMachine = opaque {
+     pub const FloatABI = enum(c_int) {
+         /// Target-specific (either soft or hard depending on triple, etc).

@@ -190,7 +190,7 @@ export const LANGUAGES = [
     content: 'module hello;\n  initial $display("Hello from Verilog");\nendmodule\n',
   },
   {
-    name: 'Zig', ids: ['zig'], packages: ['zig', 'zls'], extensions: ['ziglang.vscode-zig'], file: 'hello.zig',
+    name: 'Zig', ids: ['zig'], packages: ['zig', 'musl-dev', 'linux-headers'], extensions: ['ziglang.vscode-zig'], file: 'hello.zig',
     content: 'const std = @import("std");\n\npub fn main() void {\n    std.debug.print("Hello from Zig\\n", .{});\n}\n',
   },
 ];

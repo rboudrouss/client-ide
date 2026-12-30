@@ -1,0 +1,286 @@
+--- a/src/zig_llvm.cpp
++++ b/src/zig_llvm.cpp
+@@ -59,7 +59,9 @@
+ #include <llvm/Transforms/Utils/CanonicalizeAliases.h>
+ #include <llvm/Transforms/Utils/NameAnonGlobals.h>
+ 
++#ifndef __wasm__
+ #include <lld/Common/Driver.h>
++#endif
+ 
+ #if __GNUC__ >= 9
+ #pragma GCC diagnostic pop
+@@ -439,7 +441,7 @@
+ 
+ void ZigLLVMSetOptBisectLimit(LLVMContextRef context_ref, int limit) {
+     static OptBisect opt_bisect;
+-    opt_bisect.setLimit(limit);
++    opt_bisect.setIntervals({{1, limit}});
+     unwrap(context_ref)->setOptPassGate(opt_bisect);
+ }
+ 
+@@ -507,6 +509,7 @@
+     }
+ }
+ 
++#ifndef __wasm__
+ bool ZigLLDLinkCOFF(int argc, const char **argv, bool can_exit_early, bool disable_output) {
+     std::vector<const char *> args(argv, argv + argc);
+     return lld::coff::link(args, llvm::outs(), llvm::errs(), can_exit_early, disable_output);
+@@ -521,6 +524,7 @@
+     std::vector<const char *> args(argv, argv + argc);
+     return lld::wasm::link(args, llvm::outs(), llvm::errs(), can_exit_early, disable_output);
+ }
++#endif
+ 
+ static_assert((FloatABI::ABIType)ZigLLVMFloatABI_Default == FloatABI::ABIType::Default, "");
+ static_assert((FloatABI::ABIType)ZigLLVMFloatABI_Soft == FloatABI::ABIType::Soft, "");
+--- a/lib/std/zig/llvm/Builder.zig
++++ b/lib/std/zig/llvm/Builder.zig
+@@ -13947,8 +13947,8 @@
+                         const bit_count = extra.type.scalarBits(self);
+                         const val: i64 = if (bit_count <= 64)
+                             bigint.toInt(i64) catch unreachable
+-                        else if (bigint.toInt(u64)) |val|
+-                            @bitCast(val)
++                        else if (bigint.toInt(i64)) |val|
++                            val
+                         else |_| {
+                             const limbs = try record.addManyAsSlice(
+                                 self.gpa,
+--- a/lib/std/Target/aarch64.zig
++++ b/lib/std/Target/aarch64.zig
+@@ -891,7 +891,7 @@
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.no_zcz_fp)] = .{
+-        .llvm_name = "no-zcz-fp",
++        .llvm_name = null,
+         .description = "Has no zero-cycle zeroing instructions for FP registers",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+@@ -1516,7 +1516,7 @@
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.tme)] = .{
+-        .llvm_name = "tme",
++        .llvm_name = null,
+         .description = "Enable Transactional Memory Extension",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+@@ -1829,7 +1829,7 @@
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.zcz)] = .{
+-        .llvm_name = "zcz",
++        .llvm_name = null,
+         .description = "Has zero-cycle zeroing instructions",
+         .dependencies = featureSet(&[_]Feature{
+             .zcz_gp,
+@@ -1841,7 +1841,7 @@
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.zcz_gp)] = .{
+-        .llvm_name = "zcz-gp",
++        .llvm_name = null,
+         .description = "Has zero-cycle zeroing instructions for generic registers",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+--- a/lib/std/Target/arm.zig
++++ b/lib/std/Target/arm.zig
+@@ -860,7 +860,7 @@
+         }),
+     };
+     result[@intFromEnum(Feature.nacl_trap)] = .{
+-        .llvm_name = "nacl-trap",
++        .llvm_name = null,
+         .description = "NaCl trap",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+--- a/lib/std/Target/riscv.zig
++++ b/lib/std/Target/riscv.zig
+@@ -438,14 +438,14 @@
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_smctr)] = .{
+-        .llvm_name = "experimental-smctr",
++        .llvm_name = "smctr",
+         .description = "'Smctr' (Control Transfer Records Machine Level)",
+         .dependencies = featureSet(&[_]Feature{
+             .sscsrind,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_ssctr)] = .{
+-        .llvm_name = "experimental-ssctr",
++        .llvm_name = "ssctr",
+         .description = "'Ssctr' (Control Transfer Records Supervisor Level)",
+         .dependencies = featureSet(&[_]Feature{
+             .sscsrind,
+@@ -457,119 +457,119 @@
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.experimental_xqccmp)] = .{
+-        .llvm_name = "experimental-xqccmp",
++        .llvm_name = "xqccmp",
+         .description = "'Xqccmp' (Qualcomm 16-bit Push/Pop and Double Moves)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqcia)] = .{
+-        .llvm_name = "experimental-xqcia",
++        .llvm_name = "xqcia",
+         .description = "'Xqcia' (Qualcomm uC Arithmetic Extension)",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.experimental_xqciac)] = .{
+-        .llvm_name = "experimental-xqciac",
++        .llvm_name = "xqciac",
+         .description = "'Xqciac' (Qualcomm uC Load-Store Address Calculation Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqcibi)] = .{
+-        .llvm_name = "experimental-xqcibi",
++        .llvm_name = "xqcibi",
+         .description = "'Xqcibi' (Qualcomm uC Branch Immediate Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqcibm)] = .{
+-        .llvm_name = "experimental-xqcibm",
++        .llvm_name = "xqcibm",
+         .description = "'Xqcibm' (Qualcomm uC Bit Manipulation Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqcicli)] = .{
+-        .llvm_name = "experimental-xqcicli",
++        .llvm_name = "xqcicli",
+         .description = "'Xqcicli' (Qualcomm uC Conditional Load Immediate Extension)",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.experimental_xqcicm)] = .{
+-        .llvm_name = "experimental-xqcicm",
++        .llvm_name = "xqcicm",
+         .description = "'Xqcicm' (Qualcomm uC Conditional Move Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqcics)] = .{
+-        .llvm_name = "experimental-xqcics",
++        .llvm_name = "xqcics",
+         .description = "'Xqcics' (Qualcomm uC Conditional Select Extension)",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.experimental_xqcicsr)] = .{
+-        .llvm_name = "experimental-xqcicsr",
++        .llvm_name = "xqcicsr",
+         .description = "'Xqcicsr' (Qualcomm uC CSR Extension)",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.experimental_xqciint)] = .{
+-        .llvm_name = "experimental-xqciint",
++        .llvm_name = "xqciint",
+         .description = "'Xqciint' (Qualcomm uC Interrupts Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqciio)] = .{
+-        .llvm_name = "experimental-xqciio",
++        .llvm_name = "xqciio",
+         .description = "'Xqciio' (Qualcomm uC External Input Output Extension)",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.experimental_xqcilb)] = .{
+-        .llvm_name = "experimental-xqcilb",
++        .llvm_name = "xqcilb",
+         .description = "'Xqcilb' (Qualcomm uC Long Branch Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqcili)] = .{
+-        .llvm_name = "experimental-xqcili",
++        .llvm_name = "xqcili",
+         .description = "'Xqcili' (Qualcomm uC Load Large Immediate Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqcilia)] = .{
+-        .llvm_name = "experimental-xqcilia",
++        .llvm_name = "xqcilia",
+         .description = "'Xqcilia' (Qualcomm uC Large Immediate Arithmetic Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqcilo)] = .{
+-        .llvm_name = "experimental-xqcilo",
++        .llvm_name = "xqcilo",
+         .description = "'Xqcilo' (Qualcomm uC Large Offset Load Store Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqcilsm)] = .{
+-        .llvm_name = "experimental-xqcilsm",
++        .llvm_name = "xqcilsm",
+         .description = "'Xqcilsm' (Qualcomm uC Load Store Multiple Extension)",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.experimental_xqcisim)] = .{
+-        .llvm_name = "experimental-xqcisim",
++        .llvm_name = "xqcisim",
+         .description = "'Xqcisim' (Qualcomm uC Simulation Hint Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+         }),
+     };
+     result[@intFromEnum(Feature.experimental_xqcisls)] = .{
+-        .llvm_name = "experimental-xqcisls",
++        .llvm_name = "xqcisls",
+         .description = "'Xqcisls' (Qualcomm uC Scaled Load Store Extension)",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.experimental_xqcisync)] = .{
+-        .llvm_name = "experimental-xqcisync",
++        .llvm_name = "xqcisync",
+         .description = "'Xqcisync' (Qualcomm uC Sync Delay Extension)",
+         .dependencies = featureSet(&[_]Feature{
+             .zca,
+@@ -596,7 +596,7 @@
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.experimental_zalasr)] = .{
+-        .llvm_name = "experimental-zalasr",
++        .llvm_name = "zalasr",
+         .description = "'Zalasr' (Load-Acquire and Store-Release Instructions)",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+@@ -1263,7 +1263,7 @@
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.short_forward_branch_opt)] = .{
+-        .llvm_name = "short-forward-branch-opt",
++        .llvm_name = null,
+         .description = "Enable short forward branch optimization",
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+--- a/lib/std/Target/x86.zig
++++ b/lib/std/Target/x86.zig
+@@ -325,7 +325,7 @@
+         .dependencies = featureSet(&[_]Feature{}),
+     };
+     result[@intFromEnum(Feature.amx_transpose)] = .{
+-        .llvm_name = "amx-transpose",
++        .llvm_name = null,
+         .description = "Support AMX amx-transpose instructions",
+         .dependencies = featureSet(&[_]Feature{
+             .amx_tile,

@@ -1,23 +1,25 @@
 #!/bin/sh
-VERSION=1.96.1-r0
+RUST=1.96.1-r0
+ZIG=0.16.0-r1
 [ "$1" = post-commit ] || exit 0
 
 native() {
-  if [ -f /usr/bin/$2 ] && [ ! -L /usr/bin/$2 ] && grep -A 1 -x P:$1 /lib/apk/db/installed | grep -qx "V:$VERSION"; then
-    mv /usr/bin/$2 /usr/bin/$2.emulated
-    ln -s /opt/wasm/rust/$2 /usr/bin/$2
-  elif [ ! -e /usr/bin/$2 ]; then
-    rm -f /usr/bin/$2.emulated
+  if [ -f /usr/bin/$4 ] && [ ! -L /usr/bin/$4 ] && grep -A 1 -x P:$3 /lib/apk/db/installed | grep -qx "V:$2"; then
+    mv /usr/bin/$4 /usr/bin/$4.emulated
+    ln -s /opt/wasm/$1/$4 /usr/bin/$4
+  elif [ ! -e /usr/bin/$4 ]; then
+    rm -f /usr/bin/$4.emulated
   fi
 }
 
-native rust rustc
-native rust rustdoc
-native cargo cargo
-native rust-clippy clippy-driver
-native rust-clippy cargo-clippy
-native rustfmt rustfmt
-native rustfmt cargo-fmt
+native rust $RUST rust rustc
+native rust $RUST rust rustdoc
+native rust $RUST cargo cargo
+native rust $RUST rust-clippy clippy-driver
+native rust $RUST rust-clippy cargo-clippy
+native rust $RUST rustfmt rustfmt
+native rust $RUST rustfmt cargo-fmt
+native zig $ZIG zig zig
 
 JAVA=/usr/lib/client-ide/java
 for program in /usr/lib/jvm/*/bin/java /usr/lib/jvm/*/bin/javac; do

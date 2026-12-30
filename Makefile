@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go rust git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go rust zig git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go rust git apk busybox sqlite image site
+all: unkernel llvm ocaml python go rust zig git apk busybox sqlite image site
 
 -include config.mk
 
@@ -29,6 +29,12 @@ llvm_SHA := 2488c33a959eafba1c44f253e5bbe7ac958eb53fa626298a3a5f4b87373767cd
 
 zig_URL := https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
 zig_SHA := 70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+
+zig-compiler_URL := https://ziglang.org/download/0.16.0/zig-0.16.0.tar.xz
+zig-compiler_SHA := 43186959edc87d5c7a1be7b7d2a25efffd22ce5807c7af99067f86f99641bfdf
+
+zls_URL := https://github.com/zigtools/zls/archive/refs/tags/0.16.1.tar.gz
+zls_SHA := 5cf982551d492780be9e33da860094286ee87a08145e08d5f3dd69a204772ba8
 
 unkernel_COMMIT := a4099b4373250bdba9ac6b5809f465d5b6aab9b1
 unkernel_URL := https://github.com/pithings/unkernel/archive/$(unkernel_COMMIT).tar.gz
@@ -502,6 +508,57 @@ $(OUT)/guest/proc-macro-host: deps/rustc/proc-macro-host.c $(SRC)/zig/.fetched
 	mkdir -p $(@D)
 	$(SRC)/zig/zig cc -target aarch64-linux-musl -mcpu=generic -dynamic -O2 -Wall -s -o $@ $<
 THREADS_CC := $(WASI_CC) --target=$(THREADS) -pthread
+
+ZIG := $(BUILD)/zig
+ZIG_TARGETS := ARM AVR RISCV X86
+ZIG_CPU := generic+atomics+bulk_memory+mutable_globals+nontrapping_fptoint+sign_ext+multivalue+reference_types+tail_call
+ZIG_RUN := $(NICE) env ZIG_GLOBAL_CACHE_DIR=$(ZIG)/cache ZIG_LOCAL_CACHE_DIR=$(ZIG)/cache $(SRC)/zig/zig
+ZIG_BUILD := $(ZIG_RUN) build-obj --zig-lib-dir $(SRC)/zig-compiler/lib -mcpu $(ZIG_CPU) -OReleaseFast -fstrip
+NATIVE_ZIG := $(OUT)/zig/zig $(OUT)/zig/zls
+zig: $(NATIVE_ZIG)
+
+$(BUILD)/llvm-targets/.built: THREADS_FLAGS := --target=$(THREADS) -pthread
+$(BUILD)/llvm-targets/.built: $(TBLGEN)/bin/clang-tblgen $(POSIX)/threads/.installed
+	cmake --fresh -G Ninja -S $(SRC)/llvm/llvm -B $(@D) $(LLVM_OPTIONS) $(LLVM_WASI_OPTIONS) \
+	  -DLLVM_TARGETS_TO_BUILD="$$(tr ' ' ';' <<< '$(ZIG_TARGETS)')" -DLLVM_ENABLE_THREADS=ON -DCMAKE_OPTIMIZE_DEPENDENCIES=ON
+	$(NICE) ninja -C $(@D) -j $(JOBS) $(foreach part,AsmParser CodeGen Desc Info,$(ZIG_TARGETS:%=LLVM%$(part))) LLVMARMUtils LLVMMCDisassembler
+	touch $@
+
+$(ZIG)/compiler.o: $(SRC)/zig/.fetched $(SRC)/zig-compiler/.fetched deps/zig-compiler/options.zig
+	mkdir -p $(@D)
+	$(ZIG_BUILD) -target wasm32-linux-none -fno-compiler-rt -femit-bin=$@ --dep aro --dep build_options \
+	  -Mroot=$(SRC)/zig-compiler/src/main.zig -Maro=$(SRC)/zig-compiler/lib/compiler/aro/aro.zig -Mbuild_options=deps/zig-compiler/options.zig
+
+$(ZIG)/libcompiler_rt.a: $(SRC)/zig/.fetched $(SRC)/zig-compiler/.fetched $(SRC)/wasi-sdk/.fetched
+	mkdir -p $(@D)
+	$(ZIG_BUILD) -target wasm32-wasi -femit-bin=$(ZIG)/compiler_rt.o $(SRC)/zig-compiler/lib/compiler_rt.zig
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(ZIG)/compiler_rt.o
+
+$(ZIG)/%.o: deps/zig-compiler/%.c posix/linux.h $(POSIX)/threads/.installed
+	mkdir -p $(@D)
+	$(THREADS_CC) -O2 -Wall -Wno-unused-function -Iposix -c $< -o $@
+
+$(ZIG)/llvm.o: $(SRC)/zig-compiler/.fetched $(RUSTC_LIBRARIES)
+	mkdir -p $(@D)
+	$(SRC)/wasi-sdk/bin/clang++ --target=$(THREADS) -pthread -O2 -std=c++17 -fno-exceptions -fno-rtti $(WASI_DEFINES) \
+	  -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$(SRC)/llvm/llvm/include -I$(BUILD)/clangd/include \
+	  -c $(SRC)/zig-compiler/src/zig_llvm.cpp -o $@
+
+$(OUT)/zig/zig: $(addprefix $(ZIG)/,compiler.o linux.o targets.o llvm.o libcompiler_rt.a) $(BUILD)/llvm-targets/.built $(RUSTC_LIBRARIES)
+	mkdir -p $(@D)
+	$(NICE) $(SRC)/wasi-sdk/bin/clang++ --target=$(THREADS) -pthread $(filter %.o %.a,$^) \
+	  $(patsubst %,$(BUILD)/llvm-targets/lib/libLLVM%*.a,$(ZIG_TARGETS) MCDisassembler) $(BUILD)/clangd/lib/libLLVM*.a -ldl $(WASI_LINK_FLAGS) \
+	  -Wl,--import-memory,--export-memory,-z,stack-size=16777216 -o $@
+
+$(ZIG)/zls.o: $(SRC)/zls/.fetched $(SRC)/zig/.fetched $(SRC)/zig-compiler/.fetched
+	mkdir -p $(@D)
+	cd $(SRC)/zls
+	$(ZIG_RUN) build --zig-lib-dir $(SRC)/zig-compiler/lib -Dtarget=wasm32-linux-none -Dcpu=$(ZIG_CPU) -Doptimize=ReleaseSafe -Dstrip=true -p $(@D)
+
+$(OUT)/zig/zls: $(addprefix $(ZIG)/,zls.o linux.o libcompiler_rt.a)
+	mkdir -p $(@D)
+	$(THREADS_CC) $^ $(WASI_LINK_FLAGS) -Wl,--import-memory,--export-memory -o $@
+
 PYTHON := $(BUILD)/python
 PYTHON_HOST := $(BUILD)/python-host
 PYTHON_LIBS := $(BUILD)/python-libs
@@ -1093,7 +1150,7 @@ $(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
 	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
 	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST)
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG)
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
@@ -1163,6 +1220,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	node tests/sqlite-shell.mjs $(OUT)
 	node tests/rust.mjs $(OUT)
 	node tests/java.mjs $(OUT)
+	node tests/zig.mjs $(OUT)
 	node tests/gopls.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs
@@ -1190,6 +1248,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	OUT=$(OUT) SRC=$(SRC) node tests/pages.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/rust-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/java-ide.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/zig-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/run-button.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/frameworks.mjs

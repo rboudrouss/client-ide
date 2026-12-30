@@ -1,0 +1,48 @@
+--- a/lib/std/Target/Query.zig
++++ b/lib/std/Target/Query.zig
+@@ -6,6 +6,7 @@
+ const Query = @This();
+ const std = @import("../std.zig");
+ const builtin = @import("builtin");
++pub const host_cpu_arch: Target.Cpu.Arch = if (builtin.cpu.arch == .wasm32 and builtin.os.tag == .linux) .aarch64 else builtin.cpu.arch;
+ const assert = std.debug.assert;
+ const Target = std.Target;
+ const mem = std.mem;
+@@ -226,7 +227,7 @@
+             return error.UnknownArchitecture;
+         };
+     }
+-    const arch = result.cpu_arch orelse builtin.cpu.arch;
++    const arch = result.cpu_arch orelse host_cpu_arch;
+     diags.arch = arch;
+ 
+     if (it.next()) |os_text| {
+@@ -331,7 +332,7 @@
+     const arch_name = it.first();
+     const arch_is_native = mem.eql(u8, arch_name, "native");
+     if (arch_is_native) {
+-        return builtin.cpu.arch;
++        return host_cpu_arch;
+     } else {
+         return std.meta.stringToEnum(Target.Cpu.Arch, arch_name);
+     }
+@@ -511,7 +512,7 @@
+         return;
+     }
+ 
+-    const cpu_arch = q.cpu_arch orelse builtin.cpu.arch;
++    const cpu_arch = q.cpu_arch orelse host_cpu_arch;
+     const all_features = cpu_arch.allFeaturesList();
+ 
+     for (all_features, 0..) |feature, i_usize| {
+--- a/lib/std/zig/system.zig
++++ b/lib/std/zig/system.zig
+@@ -223,7 +223,7 @@
+ pub fn resolveTargetQuery(io: Io, query: Target.Query) DetectError!Target {
+     // Until https://github.com/ziglang/zig/issues/4592 is implemented (support detecting the
+     // native CPU architecture as being different than the current target), we use this:
+-    const query_cpu_arch = query.cpu_arch orelse builtin.cpu.arch;
++    const query_cpu_arch = query.cpu_arch orelse Target.Query.host_cpu_arch;
+     const query_os_tag = query.os_tag orelse builtin.os.tag;
+     const query_abi = query.abi orelse builtin.abi;
+     var os = query_os_tag.defaultVersionRange(query_cpu_arch, query_abi);

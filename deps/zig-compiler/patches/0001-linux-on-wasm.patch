@@ -1,0 +1,412 @@
+--- a/lib/std/os/linux.zig
++++ b/lib/std/os/linux.zig
+@@ -45,6 +45,7 @@
+     .powerpc, .powerpcle => @import("linux/powerpc.zig"),
+     .powerpc64, .powerpc64le => @import("linux/powerpc64.zig"),
+     .riscv32 => @import("linux/riscv32.zig"),
++    .wasm32 => @import("linux/wasm32.zig"),
+     .riscv64 => @import("linux/riscv64.zig"),
+     .s390x => @import("linux/s390x.zig"),
+     .sparc64 => @import("linux/sparc64.zig"),
+@@ -66,8 +67,8 @@
+ pub const syscall5 = syscall_bits.syscall5;
+ pub const syscall6 = syscall_bits.syscall6;
+ pub const syscall7 = syscall_bits.syscall7;
+-pub const restore = syscall_bits.restore;
+-pub const restore_rt = syscall_bits.restore_rt;
++pub const restore = if (native_arch == .wasm32) void else syscall_bits.restore;
++pub const restore_rt = if (native_arch == .wasm32) void else syscall_bits.restore_rt;
+ pub const socketcall = syscall_bits.socketcall;
+ pub const syscall_pipe = syscall_bits.syscall_pipe;
+ pub const syscall_fork = syscall_bits.syscall_fork;
+@@ -130,7 +131,7 @@
+     .or1k => syscalls.OpenRisc,
+     .powerpc, .powerpcle => syscalls.PowerPC,
+     .powerpc64, .powerpc64le => syscalls.PowerPC64,
+-    .riscv32 => syscalls.RiscV32,
++    .riscv32, .wasm32 => syscalls.RiscV32,
+     .riscv64 => syscalls.RiscV64,
+     .s390x => syscalls.S390x,
+     .sparc => syscalls.Sparc,
+@@ -195,7 +196,7 @@
+         UNINITIALIZED: bool = false,
+         _: u5 = 0,
+     },
+-    .riscv32, .riscv64, .loongarch32, .loongarch64 => packed struct(u32) {
++    .riscv32, .riscv64, .loongarch32, .loongarch64, .wasm32 => packed struct(u32) {
+         TYPE: MAP_TYPE,
+         FIXED: bool = false,
+         ANONYMOUS: bool = false,
+@@ -331,7 +332,7 @@
+         TMPFILE: bool = false,
+         _23: u9 = 0,
+     },
+-    .x86, .riscv32, .riscv64, .loongarch32, .loongarch64 => packed struct(u32) {
++    .x86, .wasm32, .riscv32, .riscv64, .loongarch32, .loongarch64 => packed struct(u32) {
+         ACCMODE: ACCMODE = .RDONLY,
+         _2: u4 = 0,
+         CREAT: bool = false,
+@@ -2188,7 +2189,7 @@
+     const mask_size = @sizeOf(@TypeOf(ksa.mask));
+ 
+     if (act) |new| {
+-        if (native_arch == .hexagon or is_loongarch or is_mips or native_arch == .or1k or is_riscv) {
++        if (native_arch == .hexagon or is_loongarch or is_mips or native_arch == .or1k or is_riscv or native_arch == .wasm32) {
+             ksa = .{
+                 .handler = new.handler.handler,
+                 .flags = new.flags,
+@@ -6004,7 +6005,7 @@
+         handler: k_sigaction_funcs.handler,
+         mask: sigset_t,
+     },
+-    .hexagon, .loongarch32, .loongarch64, .or1k, .riscv32, .riscv64 => extern struct {
++    .hexagon, .loongarch32, .loongarch64, .or1k, .riscv32, .riscv64, .wasm32 => extern struct {
+         handler: k_sigaction_funcs.handler,
+         flags: c_ulong,
+         mask: sigset_t,
+@@ -6341,6 +6342,7 @@
+     .s390x,
+     .thumb,
+     .thumbeb,
++    .wasm32,
+     .x86,
+     .x86_64,
+     .xtensa,
+@@ -6379,6 +6381,7 @@
+     .s390x,
+     .thumb,
+     .thumbeb,
++    .wasm32,
+     .x86,
+     .x86_64,
+     .xtensa,
+@@ -8712,7 +8715,7 @@
+ };
+ 
+ // https://github.com/ziglang/zig/issues/4726#issuecomment-2190337877
+-pub const timespec = if (native_arch == .hexagon or native_arch == .riscv32) kernel_timespec else extern struct {
++pub const timespec = if (native_arch == .hexagon or native_arch == .riscv32 or native_arch == .wasm32) kernel_timespec else extern struct {
+     sec: isize,
+     nsec: isize,
+ };
+--- a/lib/std/os/linux/wasm32.zig
++++ b/lib/std/os/linux/wasm32.zig
+@@ -0,0 +1,38 @@
++//! Linux seen by a WebAssembly program, whose engine does not make system calls:
++//! the embedder defines `linux_syscall`, with the numbers and the structures of
++//! 32-bit RISC-V, and starts the threads (`linux_thread_spawn`).
++const SYS = @import("../../std.zig").os.linux.SYS;
++
++extern fn linux_syscall(number: u32, arg1: u32, arg2: u32, arg3: u32, arg4: u32, arg5: u32, arg6: u32) u32;
++
++pub fn syscall0(number: SYS) u32 {
++    return syscall6(number, 0, 0, 0, 0, 0, 0);
++}
++
++pub fn syscall1(number: SYS, arg1: u32) u32 {
++    return syscall6(number, arg1, 0, 0, 0, 0, 0);
++}
++
++pub fn syscall2(number: SYS, arg1: u32, arg2: u32) u32 {
++    return syscall6(number, arg1, arg2, 0, 0, 0, 0);
++}
++
++pub fn syscall3(number: SYS, arg1: u32, arg2: u32, arg3: u32) u32 {
++    return syscall6(number, arg1, arg2, arg3, 0, 0, 0);
++}
++
++pub fn syscall4(number: SYS, arg1: u32, arg2: u32, arg3: u32, arg4: u32) u32 {
++    return syscall6(number, arg1, arg2, arg3, arg4, 0, 0);
++}
++
++pub fn syscall5(number: SYS, arg1: u32, arg2: u32, arg3: u32, arg4: u32, arg5: u32) u32 {
++    return syscall6(number, arg1, arg2, arg3, arg4, arg5, 0);
++}
++
++pub fn syscall6(number: SYS, arg1: u32, arg2: u32, arg3: u32, arg4: u32, arg5: u32, arg6: u32) u32 {
++    return linux_syscall(@intFromEnum(number), arg1, arg2, arg3, arg4, arg5, arg6);
++}
++
++pub const time_t = i64;
++
++pub const VDSO = void;
+--- a/lib/std/start.zig
++++ b/lib/std/start.zig
+@@ -60,6 +60,8 @@
+                 // case it's not required to provide an entrypoint such as main.
+                 @export(&startWasi, .{ .name = wasm_start_sym });
+             }
++        } else if (is_wasm and native_os == .linux) {
++            if (@hasDecl(root, "main")) @export(&startWasmLinux, .{ .name = "linux_main" });
+         } else if (is_wasm and native_os == .freestanding) {
+             // Only call main when defined. For WebAssembly it's allowed to pass `-fno-entry` in which
+             // case it's not required to provide an entrypoint such as main.
+@@ -93,6 +95,12 @@
+     _ = @call(.always_inline, callMain, .{ {}, std.process.Environ.Block.global });
+ }
+ 
++fn startWasmLinux(argc: c_int, argv: [*][*:0]u8, envp: [*:null]?[*:0]u8) callconv(.c) c_int {
++    var env_count: usize = 0;
++    while (envp[env_count] != null) : (env_count += 1) {}
++    return callMainWithArgs(@intCast(argc), argv, envp[0..env_count :null]);
++}
++
+ fn startWasi() callconv(.c) void {
+     // The function call is marked inline because for some reason LLVM in
+     // release mode fails to inline it, and we want fewer call frames in stack traces.
+--- a/lib/std/Thread.zig
++++ b/lib/std/Thread.zig
+@@ -19,6 +19,8 @@
+     WindowsThreadImpl
+ else if (use_pthreads)
+     PosixThreadImpl
++else if (native_os == .linux and target.cpu.arch.isWasm())
++    WasmLinuxThreadImpl
+ else if (native_os == .linux)
+     LinuxThreadImpl
+ else if (native_os == .wasi)
+@@ -1115,6 +1117,53 @@
+     }
+ };
+ 
++const WasmLinuxThreadImpl = struct {
++    pub const ThreadHandle = *anyopaque;
++
++    extern fn linux_thread_spawn(stack_size: usize, entry: *const fn (*anyopaque) callconv(.c) void, argument: *anyopaque) ?ThreadHandle;
++    extern fn linux_thread_join(handle: ThreadHandle) void;
++    extern fn linux_thread_detach(handle: ThreadHandle) void;
++    extern fn linux_allocate(alignment: usize, size: usize) ?*anyopaque;
++    extern fn linux_free(memory: *anyopaque) void;
++
++    handle: ThreadHandle,
++
++    const getCurrentId = LinuxThreadImpl.getCurrentId;
++    const getCpuCount = LinuxThreadImpl.getCpuCount;
++
++    fn getHandle(self: Impl) ThreadHandle {
++        return self.handle;
++    }
++
++    fn detach(self: Impl) void {
++        linux_thread_detach(self.handle);
++    }
++
++    fn join(self: Impl) void {
++        linux_thread_join(self.handle);
++    }
++
++    fn spawn(config: SpawnConfig, comptime f: anytype, args: anytype) SpawnError!Impl {
++        const Arguments = @TypeOf(args);
++        const Instance = struct {
++            fn entry(pointer: *anyopaque) callconv(.c) void {
++                const arguments: *Arguments = @ptrCast(@alignCast(pointer));
++                const copy = arguments.*;
++                linux_free(pointer);
++                _ = callFn(f, copy);
++            }
++        };
++        const memory = linux_allocate(@max(@alignOf(Arguments), 16), @max(@sizeOf(Arguments), 1)) orelse return error.SystemResources;
++        const arguments: *Arguments = @ptrCast(@alignCast(memory));
++        arguments.* = args;
++        const handle = linux_thread_spawn(config.stack_size, Instance.entry, memory) orelse {
++            linux_free(memory);
++            return error.SystemResources;
++        };
++        return .{ .handle = handle };
++    }
++};
++
+ const LinuxThreadImpl = struct {
+     const linux = std.os.linux;
+ 
+@@ -1722,6 +1771,7 @@
+ 
+ /// Configures the per-thread alternative signal stack requested by `std.options.signal_stack_size`.
+ pub fn maybeAttachSignalStack() void {
++    if (target.cpu.arch.isWasm()) return;
+     const size = std.options.signal_stack_size orelse return;
+     switch (builtin.target.os.tag) {
+         // TODO: Windows vectored exception handlers always run on the main stack, but we could use
+--- a/lib/std/heap.zig
++++ b/lib/std/heap.zig
+@@ -338,10 +338,17 @@
+ /// Otherwise, it falls back to the preferred singleton for the target.
+ ///
+ /// Thread-safe.
++const wasm_linux_allocator: ?Allocator = if (builtin.target.cpu.arch.isWasm() and builtin.os.tag == .linux)
++    @import("heap/WasmLinuxAllocator.zig").allocator
++else
++    null;
++
+ pub const page_allocator: Allocator = if (@hasDecl(root, "os") and
+     @hasDecl(root.os, "heap") and
+     @hasDecl(root.os.heap, "page_allocator"))
+     root.os.heap.page_allocator
++else if (wasm_linux_allocator) |allocator|
++    allocator
+ else if (builtin.target.cpu.arch.isWasm()) .{
+     .ptr = undefined,
+     .vtable = &WasmAllocator.vtable,
+@@ -350,13 +357,13 @@
+     .vtable = &PageAllocator.vtable,
+ };
+ 
+-pub const smp_allocator: Allocator = .{
++pub const smp_allocator: Allocator = wasm_linux_allocator orelse .{
+     .ptr = undefined,
+     .vtable = &SmpAllocator.vtable,
+ };
+ 
+ /// This allocator is fast, small, and specific to WebAssembly.
+-pub const wasm_allocator: Allocator = .{
++pub const wasm_allocator: Allocator = wasm_linux_allocator orelse .{
+     .ptr = undefined,
+     .vtable = &WasmAllocator.vtable,
+ };
+@@ -813,6 +820,7 @@
+     // system/lib/libc/musl/arch/emscripten/bits/limits.h
+     .emscripten => 64 << 10,
+     .linux => switch (builtin.cpu.arch) {
++        .wasm32 => 64 << 10,
+         // Linux/arch/*/Kconfig
+         .alpha => 8 << 10,
+         .arc, .arceb => 4 << 10,
+@@ -976,6 +984,7 @@
+     // system/lib/libc/musl/arch/emscripten/bits/limits.h
+     .emscripten => 64 << 10,
+     .linux => switch (builtin.cpu.arch) {
++        .wasm32 => 64 << 10,
+         // Linux/arch/*/Kconfig
+         .alpha => 8 << 10,
+         .arc, .arceb => 16 << 10,
+--- a/lib/std/heap/WasmLinuxAllocator.zig
++++ b/lib/std/heap/WasmLinuxAllocator.zig
+@@ -0,0 +1,30 @@
++const std = @import("../std.zig");
++const Allocator = std.mem.Allocator;
++const Alignment = std.mem.Alignment;
++
++extern fn linux_allocate(alignment: usize, size: usize) ?[*]u8;
++extern fn linux_reallocate(memory: [*]u8, size: usize) ?[*]u8;
++extern fn linux_free(memory: [*]u8) void;
++
++pub const allocator: Allocator = .{
++    .ptr = undefined,
++    .vtable = &.{
++        .alloc = alloc,
++        .resize = Allocator.noResize,
++        .remap = remap,
++        .free = free,
++    },
++};
++
++fn alloc(_: *anyopaque, len: usize, alignment: Alignment, _: usize) ?[*]u8 {
++    return linux_allocate(alignment.toByteUnits(), len);
++}
++
++fn remap(_: *anyopaque, memory: []u8, alignment: Alignment, new_len: usize, _: usize) ?[*]u8 {
++    if (alignment.toByteUnits() > 16) return null;
++    return linux_reallocate(memory.ptr, new_len);
++}
++
++fn free(_: *anyopaque, memory: []u8, _: Alignment, _: usize) void {
++    linux_free(memory.ptr);
++}
+--- a/lib/std/debug.zig
++++ b/lib/std/debug.zig
+@@ -1487,7 +1487,7 @@
+ };
+ 
+ const enable_segfault_handler = std.options.enable_segfault_handler;
+-pub const default_enable_segfault_handler = runtime_safety and have_segfault_handling_support;
++pub const default_enable_segfault_handler = runtime_safety and have_segfault_handling_support and !builtin.cpu.arch.isWasm();
+ 
+ pub fn maybeEnableSegfaultHandler() void {
+     if (enable_segfault_handler) {
+--- a/lib/std/Io/Threaded.zig
++++ b/lib/std/Io/Threaded.zig
+@@ -2015,7 +2015,7 @@
+ 
+ const have_mmap = switch (native_os) {
+     .wasi, .windows => false,
+-    else => true,
++    else => !builtin.cpu.arch.isWasm(),
+ };
+ const have_poll = switch (native_os) {
+     .wasi, .windows => false,
+@@ -14948,6 +14948,38 @@
+     const PATH = t.environ.string.PATH orelse default_PATH;
+ 
+     const pid_result: posix.pid_t = fork: {
++        if (builtin.cpu.arch.isWasm()) {
++            const fds = [_]posix.fd_t{
++                childFd(options.stdin, stdin_pipe[0], dev_null_fd),
++                childFd(options.stdout, stdout_pipe[1], dev_null_fd),
++                childFd(options.stderr, stderr_pipe[1], dev_null_fd),
++                prog_pipe[1],
++            };
++            const directory: ?[*:0]const u8 = switch (options.cwd) {
++                .path => |path| (try arena.dupeZ(u8, path)).ptr,
++                else => null,
++            };
++            const directory_fd = switch (options.cwd) {
++                .dir => |dir| dir.handle,
++                else => -1,
++            };
++            const spawned = linux_spawn(argv_buf[0].?, argv_buf.ptr, env_block.slice.ptr, directory, directory_fd, &fds, fds.len, options.pgid orelse -1);
++            if (spawned >= 0) break :fork spawned;
++            switch (@as(posix.E, @enumFromInt(-spawned))) {
++                .@"2BIG", .AGAIN, .NOMEM => return error.SystemResources,
++                .MFILE => return error.ProcessFdQuotaExceeded,
++                .NAMETOOLONG => return error.NameTooLong,
++                .NFILE => return error.SystemFdQuotaExceeded,
++                .ACCES, .PERM => return error.AccessDenied,
++                .INVAL, .NOEXEC, .LIBBAD => return error.InvalidExe,
++                .IO, .LOOP => return error.FileSystem,
++                .ISDIR => return error.IsDir,
++                .NOENT => return error.FileNotFound,
++                .NOTDIR => return error.NotDir,
++                .TXTBSY => return error.FileBusy,
++                else => |err| return posix.unexpectedErrno(err),
++            }
++        }
+         const rc = posix.system.fork();
+         switch (posix.errno(rc)) {
+             .SUCCESS => break :fork @intCast(rc),
+@@ -14958,7 +14990,7 @@
+         }
+     };
+ 
+-    if (pid_result == 0) {
++    if (!builtin.cpu.arch.isWasm() and pid_result == 0) {
+         defer comptime unreachable; // We are the child.
+         if (Thread.current) |current_thread| current_thread.cancel_protection = .blocked;
+         const ep1 = err_pipe[1];
+@@ -15444,6 +15476,27 @@
+     if (pipe[0] != pipe[1]) closeFd(pipe[1]);
+ }
+ 
++extern fn linux_spawn(
++    program: [*:0]const u8,
++    argv: [*:null]const ?[*:0]const u8,
++    envp: [*:null]const ?[*:0]const u8,
++    directory: ?[*:0]const u8,
++    directory_fd: posix.fd_t,
++    fds: [*]const posix.fd_t,
++    fds_len: u32,
++    pgid: i32,
++) i32;
++
++fn childFd(stdio: process.SpawnOptions.StdIo, pipe_fd: posix.fd_t, dev_null_fd: posix.fd_t) posix.fd_t {
++    return switch (stdio) {
++        .pipe => pipe_fd,
++        .close => -2,
++        .inherit => -1,
++        .ignore => dev_null_fd,
++        .file => |file| file.handle,
++    };
++}
++
+ fn setUpChildIo(stdio: process.SpawnOptions.StdIo, pipe_fd: i32, std_fileno: i32, dev_null_fd: i32) !void {
+     switch (stdio) {
+         .pipe => try dup2(pipe_fd, std_fileno),

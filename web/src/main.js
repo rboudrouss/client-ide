@@ -89,6 +89,9 @@ await initUserConfiguration(JSON.stringify({
   'rust-analyzer.server.path': '/opt/wasm/rust/rust-analyzer',
   'rust-analyzer.inlayHints.implicitDrops.enable': false,
   'rust-analyzer.testExplorer': true,
+  'zig.path': 'zig',
+  'zig.zls.enabled': 'on',
+  'zig.zls.path': '/opt/wasm/zig/zls',
   'java.server.launchMode': 'Standard',
   'java.jdt.ls.vmargs': '-XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xmx1G -Xms200m -Xlog:disable',
 }));

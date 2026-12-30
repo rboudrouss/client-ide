@@ -235,6 +235,22 @@ In seconds, in Chromium 156, for a project that uses serde with its macros, serd
 | `cargo check` | 318 | 9 |
 | `rust-analyzer analysis-stats` (in Node) | 174 | 13.4 |
 
+## Zig
+
+`zig` is the 0.16.0 that Alpine has, with its LLVM: a copy of `/usr/bin/zig` is kept as `zig.emulated`. The compiler believes that it runs on Linux, on an architecture that does not exist, 32 bits of WebAssembly: `deps/zig-compiler/patches` adds it to the standard library, and `linux.c` does its system calls with the POSIX layer of the other programs. `zls`, the language server, is built in the same way.
+
+- It still compiles for others: Linux, Windows, macOS and WASI, on ARM, AVR, RISC-V, WebAssembly and x86. LLVM's other targets are left out.
+- `zig cc`, `zig ar` and the linkers are the ones that `cc` and `ld` already use. The C and C++ libraries of another target are compiled the first time: 1,300 files and 100 s for musl.
+- It writes the bitcode of LLVM 21, which LLVM 22 reads differently in one case, integers of more than 64 bits (`0004-llvm-22.patch`).
+- Building it needs 4 GB of memory and about 15 minutes for the compiler alone.
+
+| Seconds, in Node | Emulated | Native |
+| --- | --- | --- |
+| `zig run` of a program of 4 lines, the first time | 290 | 6 to 17 |
+| The same after a change | 113 | 4.2 |
+| An error of type | 165 | 1 |
+| `zig build run` of what `zig init` creates, the first time | | 17 |
+
 ## Java
 
 Java is Alpine's, emulated. Its archive of classes ready to use is replaced by one that also has those of the compiler (`vm/java-classes.mjs`), for the version of the JDK that was current when the image was built. `java` and `javac` go through a launcher, `guest/java/launcher.c`, that chooses the serial collector, and the fast compiler for short runs, unless the command chooses a collector.

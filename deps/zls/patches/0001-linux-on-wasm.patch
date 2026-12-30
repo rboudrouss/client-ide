@@ -1,0 +1,29 @@
+--- a/build.zig
++++ b/build.zig
+@@ -211,13 +211,13 @@
+     });
+ 
+     { // zig build
+-        const exe = b.addExecutable(.{
++        const object = b.addObject(.{
+             .name = "zls",
+             .root_module = exe_module,
+             .use_llvm = use_llvm,
+             .use_lld = use_llvm,
+         });
+-        b.installArtifact(exe);
++        b.getInstallStep().dependOn(&b.addInstallFile(object.getEmittedBin(), "zls.o").step);
+     }
+ 
+     { // zig build check
+--- a/src/DocumentStore.zig
++++ b/src/DocumentStore.zig
+@@ -748,7 +748,7 @@
+     defer self.allocator.free(file_path);
+ 
+     const dir, const sub_path = blk: {
+-        if (builtin.target.cpu.arch.isWasm() and !builtin.link_libc) {
++        if (builtin.target.os.tag == .wasi and !builtin.link_libc) {
+             for (self.config.wasi_preopens.map.keys()[3..], 3..) |name, i| {
+                 const preopen_dir: std.Io.Dir = .{ .handle = @intCast(i) };
+                 const preopen_path = std.mem.trimEnd(u8, name, "/");
