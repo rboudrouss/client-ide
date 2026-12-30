@@ -270,6 +270,25 @@ In seconds, in Chromium 156, for a project that uses serde with its macros, serd
 | An error of type | 165 | 1 |
 | `zig build run` of what `zig init` creates, the first time | | 17 |
 
+## PHP
+
+`php85` is the 8.5.13 that Alpine has, with its paths and its `/etc/php85`: a copy of `/usr/bin/php85` is kept as `php85.emulated`. Composer, Laravel, PHPUnit and `php -S` run with it.
+
+- The usual extensions are inside, without installing their packages: curl, DOM, GD, mbstring, MySQL, OpenSSL, Phar, sodium, SQLite, zip and the others of `PHP_EXTENSIONS`. When the configuration loads another one that Alpine has installed, as intl, gmp or pcntl, the emulated PHP takes over.
+- A fiber is a thread that waits for its turn (`deps/php/ucontext.c`).
+- A recursion without end is an `Error`, *Maximum call stack size reached*, as PHP does where it knows the size of the stack.
+
+| Milliseconds, in Node | Emulated | Native |
+| --- | --- | --- |
+| Calls: Fibonacci of 30 | 1098 | 173 |
+| Sorting 300,000 numbers, twice | 6769 | 520 |
+| 300,000 MD5 and a regular expression | 746 | 94 |
+| 1,000,000 writes in an array | 2881 | 289 |
+| Mandelbrot | 571 | 94 |
+| 3,000,000 calls of a method | 2084 | 232 |
+
+`composer create-project laravel/laravel` takes 27 s, `artisan test` 1 s, and `artisan serve` answers in 30 ms.
+
 ## Java
 
 Java is Alpine's, emulated. Its archive of classes ready to use is replaced by one that also has those of the compiler (`vm/java-classes.mjs`), for the version of the JDK that was current when the image was built. `java` and `javac` go through a launcher, `guest/java/launcher.c`, that chooses the serial collector, and the fast compiler for short runs, unless the command chooses a collector.

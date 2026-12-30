@@ -1,0 +1,333 @@
+diff --git a/Zend/zend_alloc.c b/Zend/zend_alloc.c
+index 5a529ff0..00d27bb7 100644
+--- a/Zend/zend_alloc.c
++++ b/Zend/zend_alloc.c
+@@ -583,7 +583,9 @@ static void stderr_last_error(char *msg)
+ 
+ static void zend_mm_munmap(void *addr, size_t size)
+ {
+-#ifdef _WIN32
++#ifdef __wasi__
++	free(addr);
++#elif defined(_WIN32)
+ 	if (VirtualFree(addr, 0, MEM_RELEASE) == 0) {
+ 		/** ERROR_INVALID_ADDRESS is expected when addr is not range start address */
+ 		if (GetLastError() != ERROR_INVALID_ADDRESS) {
+@@ -869,7 +871,7 @@ static zend_always_inline int zend_mm_bitset_is_free_range(zend_mm_bitset *bitse
+ 
+ static zend_always_inline void zend_mm_hugepage(void* ptr, size_t size)
+ {
+-#if defined(MADV_HUGEPAGE)
++#if defined(MADV_HUGEPAGE) && !defined(__wasi__)
+ 	(void)madvise(ptr, size, MADV_HUGEPAGE);
+ #elif defined(HAVE_MEMCNTL)
+ 	struct memcntl_mha m = {.mha_cmd = MHA_MAPSIZE_VA, .mha_pagesize = ZEND_MM_CHUNK_SIZE, .mha_flags = 0};
+@@ -881,6 +883,10 @@ static zend_always_inline void zend_mm_hugepage(void* ptr, size_t size)
+ 
+ static void *zend_mm_chunk_alloc_int(size_t size, size_t alignment)
+ {
++#ifdef __wasi__
++	void *memory;
++	return posix_memalign(&memory, alignment, size) ? NULL : memory;
++#else
+ 	void *ptr = zend_mm_mmap(size);
+ 
+ 	if (ptr == NULL) {
+@@ -940,6 +946,7 @@ static void *zend_mm_chunk_alloc_int(size_t size, size_t alignment)
+ #endif
+ 		return ptr;
+ 	}
++#endif
+ }
+ 
+ static void *zend_mm_chunk_alloc(zend_mm_heap *heap, size_t size, size_t alignment)
+@@ -976,7 +983,7 @@ static int zend_mm_chunk_truncate(zend_mm_heap *heap, void *addr, size_t old_siz
+ 		}
+ 	}
+ #endif
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+ 	zend_mm_munmap((char*)addr + new_size, old_size - new_size);
+ 	return 1;
+ #else
+@@ -1004,7 +1011,7 @@ static int zend_mm_chunk_extend(zend_mm_heap *heap, void *addr, size_t old_size,
+ 	/* Sanity check: The mapping shouldn't have moved. */
+ 	ZEND_ASSERT(ptr == addr);
+ 	return 1;
+-#elif !defined(_WIN32)
++#elif !defined(_WIN32) && !defined(__wasi__)
+ 	return (zend_mm_mmap_fixed((char*)addr + old_size, new_size - old_size) != NULL);
+ #else
+ 	return 0;
+diff --git a/Zend/zend_call_stack.c b/Zend/zend_call_stack.c
+index 53eb4f5a..affc0b16 100644
+--- a/Zend/zend_call_stack.c
++++ b/Zend/zend_call_stack.c
+@@ -795,6 +795,12 @@ static bool zend_call_stack_get_solaris(zend_call_stack *stack)
+ /** Get the stack information for the calling thread */
+ ZEND_API bool zend_call_stack_get(zend_call_stack *stack)
+ {
++#ifdef __wasi__
++	stack->base = zend_call_stack_position();
++	stack->max_size = ZEND_WASM_STACK_SIZE;
++	return true;
++#endif
++
+ 	if (zend_call_stack_get_linux(stack)) {
+ 		return true;
+ 	}
+diff --git a/Zend/zend_call_stack.h b/Zend/zend_call_stack.h
+index 58e91694..3f90ca92 100644
+--- a/Zend/zend_call_stack.h
++++ b/Zend/zend_call_stack.h
+@@ -39,6 +39,11 @@ typedef struct _zend_call_stack {
+ 	size_t max_size;
+ } zend_call_stack;
+ 
++#ifdef __wasi__
++/* The stack that overflows is that of the engine, 500 kB in a worker of Chromium. */
++# define ZEND_WASM_STACK_SIZE (160 * 1024)
++#endif
++
+ ZEND_API void zend_call_stack_init(void);
+ 
+ ZEND_API bool zend_call_stack_get(zend_call_stack *stack);
+diff --git a/Zend/zend_fibers.c b/Zend/zend_fibers.c
+index 8c3a080f..2b75d0e7 100644
+--- a/Zend/zend_fibers.c
++++ b/Zend/zend_fibers.c
+@@ -246,14 +246,19 @@ static zend_fiber_stack *zend_fiber_stack_allocate(size_t size)
+ 	}
+ # endif
+ #else
++# ifdef __wasi__
++	pointer = malloc(1);
++	if (!pointer) pointer = MAP_FAILED;
++# else
+ 	pointer = mmap(NULL, alloc_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
++# endif
+ 
+ 	if (pointer == MAP_FAILED) {
+ 		zend_throw_exception_ex(NULL, 0, "Fiber stack allocate failed: mmap failed: %s (%d)", strerror(errno), errno);
+ 		return NULL;
+ 	}
+ 
+-#if defined(MADV_NOHUGEPAGE)
++#if defined(MADV_NOHUGEPAGE) && !defined(__wasi__)
+ 	/* Multiple reasons to fail, ignore all errors only needed
+ 	 * for linux < 6.8 */
+ 	(void) madvise(pointer, alloc_size, MADV_NOHUGEPAGE);
+@@ -261,7 +266,7 @@ static zend_fiber_stack *zend_fiber_stack_allocate(size_t size)
+ 
+ 	zend_mmap_set_name(pointer, alloc_size, "zend_fiber_stack");
+ 
+-# if ZEND_FIBER_GUARD_PAGES
++# if ZEND_FIBER_GUARD_PAGES && !defined(__wasi__)
+ 	if (mprotect(pointer, ZEND_FIBER_GUARD_PAGES * page_size, PROT_NONE) < 0) {
+ 		zend_throw_exception_ex(NULL, 0, "Fiber stack protect failed: mprotect failed: %s (%d)", strerror(errno), errno);
+ 		munmap(pointer, alloc_size);
+@@ -270,7 +275,11 @@ static zend_fiber_stack *zend_fiber_stack_allocate(size_t size)
+ # endif
+ #endif
+ 
++#ifdef __wasi__
++	zend_fiber_stack *stack = ecalloc(1, sizeof(zend_fiber_stack));
++#else
+ 	zend_fiber_stack *stack = emalloc(sizeof(zend_fiber_stack));
++#endif
+ 
+ 	stack->pointer = (void *) ((uintptr_t) pointer + ZEND_FIBER_GUARD_PAGES * page_size);
+ 	stack->size = stack_size;
+@@ -324,7 +333,12 @@ static void zend_fiber_stack_free(zend_fiber_stack *stack)
+ #ifdef ZEND_WIN32
+ 	VirtualFree(pointer, 0, MEM_RELEASE);
+ #else
++# ifdef __wasi__
++	releasecontext(&stack->ucontext);
++	free(pointer);
++# else
+ 	munmap(pointer, stack->size + ZEND_FIBER_GUARD_PAGES * page_size);
++# endif
+ #endif
+ 
+ #if !defined(ZEND_FIBER_UCONTEXT) && BOOST_CONTEXT_SHADOW_STACK
+@@ -349,12 +363,20 @@ ZEND_API void* zend_fiber_stack_limit(zend_fiber_stack *stack)
+ #endif
+ 
+ 	/* stack->pointer is the end of the stack */
++#ifdef __wasi__
++	return (int8_t*)zend_call_stack_position() - ZEND_WASM_STACK_SIZE + reserve;
++#else
+ 	return (int8_t*)stack->pointer + reserve;
++#endif
+ }
+ 
+ ZEND_API void* zend_fiber_stack_base(zend_fiber_stack *stack)
+ {
++#ifdef __wasi__
++	return zend_call_stack_position();
++#else
+ 	return (void*)((uintptr_t)stack->pointer + stack->size);
++#endif
+ }
+ #endif
+ 
+diff --git a/Zend/zend_long.h b/Zend/zend_long.h
+index 3796f1c5..b9c3e0bf 100644
+--- a/Zend/zend_long.h
++++ b/Zend/zend_long.h
+@@ -23,7 +23,7 @@
+ #include <stdint.h>
+ 
+ /* This is the heart of the whole int64 enablement in zval. */
+-#if defined(__x86_64__) || defined(__LP64__) || defined(_LP64) || defined(_WIN64)
++#if defined(__x86_64__) || defined(__LP64__) || defined(_LP64) || defined(_WIN64) || defined(__wasi__)
+ # define ZEND_ENABLE_ZVAL_LONG64 1
+ #endif
+ 
+diff --git a/ext/date/lib/timelib.h b/ext/date/lib/timelib.h
+index d08aa77e..abfef815 100644
+--- a/ext/date/lib/timelib.h
++++ b/ext/date/lib/timelib.h
+@@ -109,7 +109,7 @@ typedef unsigned __int64  uint64_t;
+ # endif
+ #endif
+ 
+-#if (defined(__x86_64__) || defined(__LP64__) || defined(_LP64) || defined(_WIN64)) && !defined(TIMELIB_FORCE_LONG32)
++#if (defined(__x86_64__) || defined(__LP64__) || defined(_LP64) || defined(_WIN64) || defined(__wasi__)) && !defined(TIMELIB_FORCE_LONG32)
+ typedef int64_t timelib_long;
+ typedef uint64_t timelib_ulong;
+ # define TIMELIB_LONG_MAX INT64_MAX
+diff --git a/ext/standard/dl.c b/ext/standard/dl.c
+index d2b18988..3339d4c9 100644
+--- a/ext/standard/dl.c
++++ b/ext/standard/dl.c
+@@ -106,6 +106,32 @@ PHPAPI void *php_load_shlib(const char *path, char **errp)
+ }
+ /* }}} */
+ 
++#ifdef __wasi__
++#include <unistd.h>
++
++PHPAPI char **php_cli_arguments;
++
++/* Every extension is built in. The program of the distribution loads the others. */
++PHPAPI bool php_has_extension(const char *filename)
++{
++	const char *slash = strrchr(filename, '/'), *name = slash ? slash + 1 : filename;
++	size_t length = strcspn(name, ".");
++	zend_string *lowercase = zend_string_alloc(length, 0);
++	zend_str_tolower_copy(ZSTR_VAL(lowercase), name, length);
++	bool found = zend_hash_exists(&module_registry, lowercase) || zend_string_equals_literal(lowercase, "opcache");
++	zend_string_release(lowercase);
++	if (!found && php_cli_arguments) {
++		char *path;
++		spprintf(&path, 0, "%s%s%.*s.so", slash ? "" : INI_STR("extension_dir"), slash ? "" : "/", (int) (name - filename + length), filename);
++		if (!access(path, F_OK)) {
++			execv(PHP_ON_LINUX, php_cli_arguments);
++		}
++		efree(path);
++	}
++	return found;
++}
++#endif
++
+ /* {{{ php_load_extension */
+ PHPAPI int php_load_extension(const char *filename, int type, int start_now)
+ {
+@@ -117,6 +143,12 @@ PHPAPI int php_load_extension(const char *filename, int type, int start_now)
+ 	char *extension_dir;
+ 	char *err1, *err2;
+ 
++#ifdef __wasi__
++	if (type == MODULE_PERSISTENT && php_has_extension(filename)) {
++		return SUCCESS;
++	}
++#endif
++
+ 	if (type == MODULE_PERSISTENT) {
+ 		extension_dir = INI_STR("extension_dir");
+ 	} else {
+diff --git a/ext/standard/dl.h b/ext/standard/dl.h
+index 58de973b..13090964 100644
+--- a/ext/standard/dl.h
++++ b/ext/standard/dl.h
+@@ -19,6 +19,10 @@
+ #ifndef DL_H
+ #define DL_H
+ 
++#ifdef __wasi__
++extern PHPAPI char **php_cli_arguments;
++PHPAPI bool php_has_extension(const char *filename);
++#endif
+ PHPAPI int php_load_extension(const char *filename, int type, int start_now);
+ PHPAPI void php_dl(const char *file, int type, zval *return_value, int start_now);
+ PHPAPI void *php_load_shlib(const char *path, char **errp);
+diff --git a/main/main.c b/main/main.c
+index 101406fb..4425cd9b 100644
+--- a/main/main.c
++++ b/main/main.c
+@@ -482,6 +482,11 @@ static void php_binary_init(void)
+ 			binary_location = NULL;
+ 		}
+ 	}
++#endif
++#ifdef __wasi__
++	if (binary_location) {
++		strlcpy(binary_location, PHP_BINDIR "/php85", MAXPATHLEN);
++	}
+ #endif
+ 	PG(php_binary) = binary_location;
+ }
+diff --git a/main/php.h b/main/php.h
+index b298aa29..64c8d369 100644
+--- a/main/php.h
++++ b/main/php.h
+@@ -45,7 +45,7 @@
+ # define PHP_OS_FAMILY			"Darwin"
+ #elif defined(__sun__)
+ # define PHP_OS_FAMILY			"Solaris"
+-#elif defined(__linux__)
++#elif defined(__linux__) || defined(__wasi__)
+ # define PHP_OS_FAMILY			"Linux"
+ #else
+ # define PHP_OS_FAMILY			"Unknown"
+diff --git a/main/php_ini.c b/main/php_ini.c
+index 67c93d01..ad4b9104 100644
+--- a/main/php_ini.c
++++ b/main/php_ini.c
+@@ -325,6 +325,12 @@ static void php_load_zend_extension_cb(void *arg)
+ 	char *filename = *((char **) arg);
+ 	const size_t length = strlen(filename);
+ 
++#ifdef __wasi__
++	if (php_has_extension(filename)) {
++		return;
++	}
++#endif
++
+ #ifndef PHP_WIN32
+ 	(void) length;
+ #endif
+diff --git a/sapi/cli/php_cli.c b/sapi/cli/php_cli.c
+index baf88b5a..2aebcc4f 100644
+--- a/sapi/cli/php_cli.c
++++ b/sapi/cli/php_cli.c
+@@ -51,6 +51,7 @@
+ #include "zend.h"
+ #include "zend_extensions.h"
+ #include "php_ini.h"
++#include "ext/standard/dl.h"
+ #include "php_globals.h"
+ #include "php_main.h"
+ #include "fopen_wrappers.h"
+@@ -1236,6 +1237,9 @@ int main(int argc, char *argv[])
+ 	 * Do not move this initialization. It needs to happen before argv is used
+ 	 * in any way.
+ 	 */
++#ifdef __wasi__
++	php_cli_arguments = argv;
++#endif
+ 	argv = save_ps_args(argc, argv);
+ 
+ #if defined(PHP_WIN32) && !defined(PHP_CLI_WIN32_NO_CONSOLE)

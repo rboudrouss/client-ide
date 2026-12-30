@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go rust zig git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go rust zig php git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go rust zig git apk busybox sqlite image site
+all: unkernel llvm ocaml python go rust zig php git apk busybox sqlite image site
 
 -include config.mk
 
@@ -234,6 +234,27 @@ nil_SHA := 8c4123717827d6e386925a40bacfeb9ee9bc619c6a09edf92c20582ad2d09663
 
 nix-ide_URL := https://open-vsx.org/api/jnoortheen/nix-ide/0.5.13/file/jnoortheen.nix-ide-0.5.13.vsix
 nix-ide_SHA := e49a78b25c0815499bbac4d994ec3cb435cb1339e45574bb6f3671991a22b58d
+
+php_URL := https://www.php.net/distributions/php-8.5.13.tar.xz
+php_SHA := 607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f
+
+openssl_URL := https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+openssl_SHA := 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+
+libxml2_URL := https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.9.tar.xz
+libxml2_SHA := a2c9ae7b770da34860050c309f903221c67830c86e4a7e760692b803df95143a
+
+oniguruma_URL := https://github.com/kkos/oniguruma/releases/download/v6.9.10/onig-6.9.10.tar.gz
+oniguruma_SHA := 2a5cfc5ae259e4e97f86b68dfffc152cdaffe94e2060b770cb827238d769fc05
+
+libsodium_URL := https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.gz
+libsodium_SHA := adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
+
+libzip_URL := https://libzip.org/download/libzip-1.11.4.tar.xz
+libzip_SHA := 8a247f57d1e3e6f6d11413b12a6f28a9d388de110adc0ec608d893180ed7097b
+
+libpng_URL := https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.59.tar.gz
+libpng_SHA := 2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5
 
 .PRECIOUS: $(SRC)/%/.fetched
 $(SRC)/%/.fetched:
@@ -904,6 +925,109 @@ $(OUT)/sdk/.built: $(wildcard guest/sdk/* guest/sdk/include/*) $(wildcard posix/
 	  -Wl,--import-memory,--export-memory,--max-memory=4294967296,--stack-first -Wl,-z,stack-size=8388608 > $(@D)/lib/program
 	touch $@
 
+PHP := $(BUILD)/php
+PHP_LIBS := $(BUILD)/php-libs
+PHP_LINUX := -isystem $(CURDIR)/deps/php/include -isystem $(CURDIR)/guest/sdk/include
+PHP_FLAGS = -O2 -D_WASI_EMULATED_MMAN $(PHP_LINUX) $(SJLJ) -ffile-prefix-map=$(SRC)/=
+PHP_TOOLS = CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib
+PHP_HOST := --host=aarch64-alpine-linux-musl --build=x86_64-linux-gnu
+php: $(OUT)/php/php85
+
+$(PHP_LIBS)/liblinux.a: $(wildcard deps/php/*.c deps/php/include/* deps/php/include/net/*) guest/sdk/files.c $(POSIX)/threads/.installed
+	mkdir -p $(PHP_LIBS)/{linux,include}
+	for source in deps/php/linux.c deps/php/ucontext.c guest/sdk/files.c; do
+	  $(THREADS_CC) $(PHP_FLAGS) -Wall -c $$source -o $(PHP_LIBS)/linux/$$(basename $$source .c).o
+	done
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(PHP_LIBS)/linux/*.o
+
+$(PHP_LIBS)/libssl.a: $(SRC)/openssl/.fetched $(PHP_LIBS)/liblinux.a
+	mkdir -p $(PHP_LIBS)/openssl
+	cd $(PHP_LIBS)/openssl
+	$(PHP_TOOLS) $(SRC)/openssl/Configure linux-generic32 --prefix=/usr --openssldir=/etc/ssl threads \
+	  $(addprefix no-,asm shared tests apps docs dso engine async secure-memory ui-console afalgeng thread-pool default-thread-pool) $(PHP_FLAGS)
+	$(NICE) $(MAKE) -j $(JOBS) build_libs
+	cp -r $(SRC)/openssl/include/openssl include/openssl $(PHP_LIBS)/include
+	cp libcrypto.a libssl.a $(PHP_LIBS)
+
+$(PHP_LIBS)/libxml2.a: $(SRC)/libxml2/.fetched $(PHP_LIBS)/liblinux.a
+	mkdir -p $(PHP_LIBS)/libxml2
+	cd $(PHP_LIBS)/libxml2
+	$(SRC)/libxml2/configure $(PHP_HOST) --disable-shared $(addprefix --without-,python lzma zlib http ftp threads modules) $(PHP_TOOLS) CFLAGS="$(PHP_FLAGS)"
+	$(NICE) $(MAKE) -j $(JOBS) libxml2.la
+	cp -r $(SRC)/libxml2/include/libxml include/libxml $(PHP_LIBS)/include
+	cp .libs/libxml2.a $@
+
+$(PHP_LIBS)/libonig.a: $(SRC)/oniguruma/.fetched $(PHP_LIBS)/liblinux.a
+	mkdir -p $(PHP_LIBS)/oniguruma
+	cd $(PHP_LIBS)/oniguruma
+	$(SRC)/oniguruma/configure $(PHP_HOST) --disable-shared $(PHP_TOOLS) CFLAGS="$(PHP_FLAGS)"
+	$(NICE) $(MAKE) -j $(JOBS) -C src
+	cp $(SRC)/oniguruma/src/oniguruma.h $(PHP_LIBS)/include
+	cp src/.libs/libonig.a $@
+
+$(PHP_LIBS)/libsodium.a: $(SRC)/libsodium/.fetched $(PHP_LIBS)/liblinux.a
+	mkdir -p $(PHP_LIBS)/libsodium
+	cd $(PHP_LIBS)/libsodium
+	$(SRC)/libsodium/configure $(PHP_HOST) --disable-shared --disable-asm --disable-ssp --disable-pie $(PHP_TOOLS) CFLAGS="$(PHP_FLAGS)"
+	$(NICE) $(MAKE) -j $(JOBS) -C src
+	cp -r $(SRC)/libsodium/src/libsodium/include/* src/libsodium/include/* $(PHP_LIBS)/include
+	cp src/libsodium/.libs/libsodium.a $@
+
+$(PHP_LIBS)/libpng.a: $(SRC)/libpng/.fetched $(SRC)/zlib/.fetched $(PHP_LIBS)/liblinux.a
+	cp $(SRC)/libpng/scripts/pnglibconf.h.prebuilt $(PHP_LIBS)/include/pnglibconf.h
+	cp $(SRC)/libpng/png.h $(SRC)/libpng/pngconf.h $(PHP_LIBS)/include
+	$(call archive,$(PHP_FLAGS) $(addprefix -I,$(PHP_LIBS)/include $(SRC)/zlib),$(filter-out %/pngtest.c,$(wildcard $(SRC)/libpng/png*.c)))
+
+$(PHP_LIBS)/libcurl.a: $(SRC)/curl/.fetched $(PHP_LIBS)/libssl.a $(PYTHON_LIBS)/zlib.built
+	mkdir -p $(PHP_LIBS)/curl
+	cd $(PHP_LIBS)/curl
+	PKG_CONFIG=false $(SRC)/curl/configure $(PHP_HOST) --disable-shared --with-openssl --with-zlib --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt \
+	  $(addprefix --without-,libpsl brotli zstd nghttp2 libidn2) $(addprefix --disable-,ldap threaded-resolver ntlm smb docs dependency-tracking) \
+	  $(PHP_TOOLS) CFLAGS="$(PHP_FLAGS)" CPPFLAGS="$(addprefix -I,$(PHP_LIBS)/include $(SRC)/zlib)" LIBS="-llinux -lwasi-emulated-mman" \
+	  LDFLAGS="$(addprefix -L,$(PHP_LIBS) $(PYTHON_LIBS)/zlib) -Wl,--import-memory,--export-memory,--max-memory=1073741824"
+	sed -i 's/^#define HAVE_ALARM 1/#undef HAVE_ALARM/' lib/curl_config.h
+	$(NICE) $(MAKE) -j $(JOBS) -C lib CFLAGS="$(PHP_FLAGS) -include linux_functions.h"
+	cp -r $(SRC)/curl/include/curl $(PHP_LIBS)/include
+	cp lib/.libs/libcurl.a $@
+
+$(PHP_LIBS)/libzip.a: $(SRC)/libzip/.fetched $(PHP_LIBS)/libssl.a $(PYTHON_LIBS)/zlib.built $(PYTHON_LIBS)/bzip2.built
+	cmake --fresh -G Ninja -S $(SRC)/libzip -B $(PHP_LIBS)/libzip -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$(SRC)/wasi-sdk/share/cmake/wasi-sdk-p1.cmake \
+	  -DCMAKE_C_FLAGS="--target=$(THREADS) -pthread $(PHP_FLAGS) -include linux_functions.h" -DBUILD_SHARED_LIBS=OFF \
+	  $(patsubst %,-DENABLE_%=OFF,GNUTLS MBEDTLS COMMONCRYPTO WINDOWS_CRYPTO LZMA ZSTD) $(patsubst %,-DBUILD_%=OFF,TOOLS REGRESS EXAMPLES DOC OSSFUZZ) \
+	  -DZLIB_INCLUDE_DIR=$(SRC)/zlib -DZLIB_LIBRARY=$(PYTHON_LIBS)/zlib/libz.a -DBZIP2_INCLUDE_DIR=$(SRC)/bzip2 -DBZIP2_LIBRARIES=$(PYTHON_LIBS)/bzip2/libbz2.a \
+	  -DOPENSSL_INCLUDE_DIR=$(PHP_LIBS)/include -DOPENSSL_CRYPTO_LIBRARY=$(PHP_LIBS)/libcrypto.a -DOPENSSL_SSL_LIBRARY=$(PHP_LIBS)/libssl.a
+	$(NICE) ninja -C $(PHP_LIBS)/libzip -j $(JOBS)
+	cp $(SRC)/libzip/lib/zip.h $(PHP_LIBS)/libzip/zipconf.h $(PHP_LIBS)/include
+	cp $(PHP_LIBS)/libzip/lib/libzip.a $@
+
+PHP_BUILT_PYTHON_LIBS := zlib bzip2 sqlite jpeg webp freetype
+$(PHP_LIBS)/bz2/.linked: $(PYTHON_LIBS)/bzip2.built
+	mkdir -p $(@D)/{include,lib}
+	ln -sf $(SRC)/bzip2/bzlib.h $(@D)/include
+	ln -sf $(PYTHON_LIBS)/bzip2/libbz2.a $(@D)/lib
+	touch $@
+
+PHP_EXTENSIONS := $(addprefix --with-,libxml zlib openssl curl zip sodium jpeg webp freetype iconv bz2=$(PHP_LIBS)/bz2 mysqli=mysqlnd pdo-mysql=mysqlnd) \
+  $(addprefix --enable-,mbstring bcmath calendar exif ftp gd mysqlnd soap sockets) --without-readline --without-pear
+PHP_LIBRARIES = LIBXML_LIBS=-lxml2 OPENSSL_LIBS="-lssl -lcrypto" SQLITE_LIBS=-lsqlite3 ZLIB_LIBS=-lz CURL_LIBS="-lcurl -lssl -lcrypto -lz" ONIG_LIBS=-lonig \
+  LIBZIP_LIBS="-lzip -lbz2 -lcrypto -lz" LIBSODIUM_LIBS=-lsodium PNG_LIBS="-lpng -lz" JPEG_LIBS=-ljpeg WEBP_LIBS=-lwebp FREETYPE2_LIBS="-lfreetype -lz"
+$(OUT)/php/php85: $(SRC)/php/.fetched $(addprefix $(PHP_LIBS)/,$(addprefix lib,linux.a ssl.a xml2.a onig.a sodium.a png.a curl.a zip.a) bz2/.linked) $(PHP_BUILT_PYTHON_LIBS:%=$(PYTHON_LIBS)/%.built)
+	rm -rf $(PHP)
+	mkdir -p $(PHP) $(@D)
+	cd $(PHP)
+	PKG_CONFIG=false $(PHP_LIBRARIES) $(foreach name,LIBXML OPENSSL SQLITE ZLIB CURL ONIG LIBZIP LIBSODIUM PNG JPEG WEBP FREETYPE2,$(name)_CFLAGS=" ") \
+	ac_cv_func_fork=no php_cv_have_stack_limit=yes EXTENSION_DIR=/usr/lib/php85/modules \
+	$(SRC)/php/configure $(PHP_HOST) --prefix=/usr --program-suffix=85 --libdir=/usr/lib/php85 --datadir=/usr/share/php85 --sysconfdir=/etc/php85 --localstatedir=/var --with-layout=GNU \
+	  --with-config-file-path=/etc/php85 --with-config-file-scan-dir=/etc/php85/conf.d $(PHP_EXTENSIONS) \
+	  $(addprefix --disable-,short-tags cgi phpdbg fiber-asm zend-signals opcache-jit) --without-pcre-jit $(PHP_TOOLS) CXX="$(SRC)/wasi-sdk/bin/clang++ --target=$(THREADS) -pthread" \
+	  CFLAGS="$(PHP_FLAGS) -DCURL_STATICLIB -DLIBXML_STATIC -DONIG_STATIC -DSODIUM_STATIC -DPHP_CAN_SUPPORT_PROC_OPEN=1 -DPHP_ON_LINUX='\"/usr/bin/php85.emulated\"'" CXXFLAGS="$(PHP_FLAGS)" \
+	  CPPFLAGS="$(addprefix -I,$(PHP_LIBS)/include $(SRC)/zlib $(SRC)/sqlite $(SRC)/jpeg/src $(PYTHON_LIBS)/jpeg $(SRC)/webp/src $(SRC)/freetype/include)" \
+	  LDFLAGS="-L$(PHP_LIBS) $(PHP_BUILT_PYTHON_LIBS:%=-L$(PYTHON_LIBS)/%) -Wl,--import-memory,--export-memory,--max-memory=4294967296,--strip-all -Wl,-z,stack-size=8388608,--stack-first" \
+	  LIBS="-llinux -lsetjmp -lwasi-emulated-mman"
+	sed -i 's/^#define CONFIGURE_COMMAND .*/#define CONFIGURE_COMMAND ""/' main/build-defs.h
+	$(NICE) $(MAKE) -j $(JOBS) EXTRA_CFLAGS="-include linux_functions.h"
+	cp sapi/cli/php $@
+
 APK := $(BUILD)/apk
 APK_SOURCES = $(filter-out %/crypto_openssl.c %/io_url_wget.c %/template.c %/apk-static.c,$(wildcard $(SRC)/apk/src/*.c)) \
   $(addprefix $(SRC)/apk/,libfetch/common.c libfetch/fetch.c libfetch/http.c portability/qsort_r.c) $(CURDIR)/deps/apk/linux.c \
@@ -1165,7 +1289,7 @@ $(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
 	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
 	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG)
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
@@ -1236,6 +1360,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	node tests/rust.mjs $(OUT)
 	node tests/java.mjs $(OUT)
 	node tests/zig.mjs $(OUT)
+	node tests/php.mjs $(OUT)
 	node tests/gopls.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs

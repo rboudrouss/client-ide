@@ -6,7 +6,7 @@ import { brotliCompress, constants } from 'node:zlib';
 import { isModule, stubOf } from './stub.mjs';
 
 const [out] = process.argv.slice(2);
-const DIRECTORIES = ['bin', 'go/bin', 'go/pkg/tool/linux_wasm', 'rust', 'zig'];
+const DIRECTORIES = ['bin', 'go/bin', 'go/pkg/tool/linux_wasm', 'rust', 'zig', 'php'];
 const MODULES = join(out, 'wasm');
 const STUBS = join(out, 'stubs');
 const AT_ONCE = 3;

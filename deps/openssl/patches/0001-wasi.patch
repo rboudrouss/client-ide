@@ -1,0 +1,11 @@
+--- a/crypto/thread/arch/thread_posix.c
++++ b/crypto/thread/arch/thread_posix.c
+@@ -84,7 +84,7 @@
+ 
+ int ossl_crypto_thread_native_exit(void)
+ {
+-    pthread_exit(NULL);
++    abort();
+     return 1;
+ }
+ 

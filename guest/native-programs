@@ -1,6 +1,7 @@
 #!/bin/sh
 RUST=1.96.1-r0
 ZIG=0.16.0-r1
+PHP=8.5.13-r0
 [ "$1" = post-commit ] || exit 0
 
 native() {
@@ -20,6 +21,7 @@ native rust $RUST rust-clippy cargo-clippy
 native rust $RUST rustfmt rustfmt
 native rust $RUST rustfmt cargo-fmt
 native zig $ZIG zig zig
+native php $PHP php85 php85
 
 JAVA=/usr/lib/client-ide/java
 for program in /usr/lib/jvm/*/bin/java /usr/lib/jvm/*/bin/javac; do
