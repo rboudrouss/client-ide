@@ -66,7 +66,7 @@ await test('it formats, and clippy finds what is careless', async () => {
   await page.keyboard.press('Control+a');
   await page.keyboard.insertText('fn main(){let list=vec![1];if list.len()==0{println!("none")}}');
   await page.keyboard.press('Control+Shift+I');
-  await code.getByText('let list = vec![1];').waitFor({ timeout: INSTALLED });
+  await code.getByText('if list.len() == 0 {').waitFor({ timeout: INSTALLED });
   await page.keyboard.press('Control+s');
   await untilFile(`${CRATE}/src/main.rs`, 'fn main() {\n    let list = vec![1];\n    if list.len() == 0 {\n        println!("none")\n    }\n}');
   const { stderr } = await inGuest(`cd ${CRATE} && cargo clippy`);
