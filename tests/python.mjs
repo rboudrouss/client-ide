@@ -34,7 +34,7 @@ const compare = async (script, environment = '') => {
   report(`${script}.py prints the same as emulated`, wasm.stdout === emulated.stdout && wasm.exitCode === emulated.exitCode && wasm.stdout, wasm);
   if (wasm.stdout !== emulated.stdout) console.log(`emulated: exit ${emulated.exitCode}\n${emulated.stdout}${emulated.stderr}`);
 };
-for (const script of ['modules', 'processes', 'mapped', 'arrays', 'pictures', 'tables', 'foreign', 'editing', 'parallel', 'shared', 'kept']) await compare(script);
+for (const script of ['modules', 'processes', 'mapped', 'arrays', 'pictures', 'tables', 'foreign', 'calls', 'editing', 'parallel', 'shared', 'kept']) await compare(script);
 await check('(Xvfb :7 > /tmp/xvfb.log 2>&1 &); until [ -S /tmp/.X11-unix/X7 ]; do sleep 0.1; done');
 await compare('windows', 'DISPLAY=:7');
 await check('apk del py3-matplotlib-tk python3-tkinter', { user: 'root' });
@@ -55,7 +55,7 @@ await check('/tmp/arrays/bin/pip install -q --disable-pip-version-check scikit-l
 await test('scikit-learn prints the same as on x86-64', 'PYTHONWARNINGS=ignore /tmp/arrays/bin/python /mnt/python/learning.py', readFileSync(join(import.meta.dirname, 'python/learning.txt'), 'utf8'));
 await test('extensions in C and C++ are compiled from their sources', '/tmp/arrays/bin/pip install -q --disable-pip-version-check --no-binary msgpack,kiwisolver msgpack kiwisolver==1.4.9 --ignore-installed && /tmp/arrays/bin/python /mnt/python/compiled.py', "[1, 'a', 2.5] 3.0 refused 2147483647\n");
 await test('those installed for Linux are too', '/tmp/arrays/bin/pip install -q --disable-pip-version-check regex && /tmp/arrays/bin/python /opt/wasm/sdk/bin/compile-extensions && /tmp/arrays/bin/python -c "import regex, sys; print(len(regex.findall(str(1), str(1121))), sys.maxsize)"', /^regex runs natively from now on\.\n3 2147483647\n/m);
-await test('and still run on Linux', '/tmp/arrays/bin/python -c "import regex, sys, ctypes; ctypes.CDLL(\'libc.so.6\'); print(len(regex.findall(str(1), str(1121))), sys.maxsize > 2 ** 32)"', '3 True\n');
+await test('and still run on Linux', '/tmp/arrays/bin/python -c "import regex, sys, ctypes; ctypes.CDLL(\'libz.so.1\'); print(len(regex.findall(str(1), str(1121))), sys.maxsize > 2 ** 32)"', '3 True\n');
 await test('pip removes both', '/tmp/arrays/bin/pip uninstall -q -y regex && ls -d /tmp/arrays/lib/python3.14/site-packages/regex* || echo none', 'none\n');
 await test('unless another one is asked', 'pip download -q --disable-pip-version-check --no-deps -d /tmp/other "numpy>2.4.6" && ls /tmp/other', /^numpy-(?!2\.4\.6)/);
 await test('zstd', `python3 -c "from compression import zstd; print(zstd.decompress(zstd.compress(b'text' * 1000)) == b'text' * 1000)"`, 'True\n');
@@ -67,7 +67,13 @@ await test('and finds those of Alpine', 'cd /tmp && python3 -m pip download -q -
 await check('python3 -m pip install -q --user --break-system-packages --no-warn-script-location --disable-pip-version-check regex');
 await test('a script that needs an extension in C runs on Linux', 'cd /tmp && echo "import sys, regex; print(len(regex.findall(str(1), str(1121))), sys.argv[1:])" > matches.py && python3 matches.py a "b c"', "3 ['a', 'b c']\n");
 await test('also in a virtual environment', 'python3 -m venv --without-pip --system-site-packages /tmp/env && . /tmp/env/bin/activate && python -c "import sys, regex; print(sys.prefix)"', '/tmp/env\n');
-await test('and one that calls a library of Linux', 'python3 -c "import ctypes, sys; print(ctypes.CDLL(\'libc.so.6\').abs(-3), sys.executable)"', '3 /usr/bin/python3\n');
+await test('and one that calls a library of Linux', 'python3 -c "import ctypes, sys; print(ctypes.CDLL(\'libz.so.1\').compressBound(100) > 100, sys.executable)"', 'True /usr/bin/python3\n');
+await test('a library that was compiled here is called', `cd /tmp && echo 'struct point { double x, y; }; double sum(struct point p, long long n) { return p.x + p.y + n; }' > sum.c && wasm-cc -shared -fPIC -o libsum.so sum.c && python3 -c "
+import ctypes, sys
+class Point(ctypes.Structure): _fields_ = [('x', ctypes.c_double), ('y', ctypes.c_double)]
+add = ctypes.CDLL('./libsum.so').sum
+add.argtypes, add.restype = [Point, ctypes.c_longlong], ctypes.c_double
+print(add(Point(1, 0.5), 2**33), sys.executable)"`, '8589934593.5 /opt/wasm/bin/python3\n');
 await test('one that can do without it stays', `python3 -c "
 try: import regex
 except ImportError: print('without')"`, 'without\n');

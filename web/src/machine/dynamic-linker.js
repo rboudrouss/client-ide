@@ -174,7 +174,31 @@ export default (program) => {
     return callOnNewStack(callback, data);
   };
 
+  const tableOf = () => program.instance.exports.__indirect_function_table;
+
   return {
+    reserve_entries(first, count) {
+      const table = tableOf();
+      const start = first || table.length;
+      if (table.length < start + count) table.grow(start + count - table.length);
+      return start;
+    },
+
+    find_symbol(library, name, known) {
+      program.memory.grow(0);
+      symbolOfProgram ??= symbolsOf(program);
+      const symbol = textAt(name >>> 0);
+      const found = library ? libraries.get(textAt(library >>> 0))?.[symbol] : (symbolOfProgram(`__wrap_${symbol}`) ?? symbolOfProgram(symbol));
+      if (found === undefined) return 0;
+      if (found instanceof WebAssembly.Global) return found.value;
+      const index = known || (indexOf(tableOf(), found) ?? tableOf().length);
+      const table = tableOf();
+      if (table.length <= index) table.grow(index + 1 - table.length);
+      table.set(index, found);
+      if (indexOf(table, found) === undefined) indexes.set(found, index);
+      return index;
+    },
+
     run_on_new_stack: new WebAssembly.Suspending(runOnNewStack),
     switch_stack: new WebAssembly.Suspending((from, to, callback, data) => {
       const { promise, resolve, reject } = Promise.withResolvers();

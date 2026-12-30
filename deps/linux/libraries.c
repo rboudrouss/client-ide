@@ -17,14 +17,16 @@ struct library {
   const char *name, *symbol;
   uint32_t memory, table;
   const char *path;
-  struct library *_Atomic next;
+  struct addition addition;
 };
 
 __attribute__((import_module("client-ide"), import_name("link")))
 enum link_status link_module(const void *bytes, size_t size, struct library *library, library_function *function, char *message, size_t room);
 
-static struct library *_Atomic first;
-static _Thread_local struct library *last_linked;
+static struct addition *_Atomic first;
+static _Thread_local struct addition *last_repeated;
+static pthread_mutex_t additions = PTHREAD_MUTEX_INITIALIZER;
+static _Thread_local unsigned times_locked;
 static _Thread_local char problem[PATH_MAX];
 
 uintptr_t first_linked_function = UINTPTR_MAX;
@@ -33,8 +35,26 @@ const char *link_problem(void) {
   return problem;
 }
 
-static struct library *_Atomic *next_library(void) {
-  return last_linked ? &last_linked->next : &first;
+static struct addition *_Atomic *next_addition(void) {
+  return last_repeated ? &last_repeated->next : &first;
+}
+
+void lock_additions(void) {
+  if (!times_locked++) pthread_mutex_lock(&additions);
+  link_missing_libraries();
+}
+
+void unlock_additions(void) {
+  if (!--times_locked) pthread_mutex_unlock(&additions);
+}
+
+void record_addition(struct addition *addition) {
+  atomic_store(next_addition(), addition);
+  last_repeated = addition;
+}
+
+void link_missing_libraries(void) {
+  for (struct addition *addition; (addition = atomic_load(next_addition())); last_repeated = addition) addition->repeat(addition);
 }
 
 static void *read_file(const char *path, size_t *size) {
@@ -70,19 +90,17 @@ static bool link_with_needed(struct library *library, library_function *function
   free(bytes);
   if (status == FAILED && getenv("CLIENT_IDE_DEBUG")) fprintf(stderr, "%s: %s\n", library->path, problem);
   if (status != LINKED) return false;
-  atomic_store(next_library(), library);
-  last_linked = library;
+  record_addition(&library->addition);
   return true;
 }
 
-void link_missing_libraries(void) {
-  for (struct library *library; (library = atomic_load(next_library())); last_linked = library) {
-    size_t size;
-    library_function function;
-    void *bytes = read_file(library->path, &size);
-    if (!bytes || link_module(bytes, size, library, &function, problem, sizeof problem) != LINKED) abort();
-    free(bytes);
-  }
+static void link_again(struct addition *addition) {
+  struct library *library = (struct library *)((char *)addition - offsetof(struct library, addition));
+  size_t size;
+  library_function function;
+  void *bytes = read_file(library->path, &size);
+  if (!bytes || link_module(bytes, size, library, &function, problem, sizeof problem) != LINKED) abort();
+  free(bytes);
 }
 
 static void discard(struct library *library) {
@@ -93,17 +111,18 @@ static void discard(struct library *library) {
 }
 
 library_function link_library(const char *name, const char *path, const char *symbol) {
-  link_missing_libraries();
   struct library *library = calloc(1, sizeof *library);
   if (!library) return NULL;
   library->name = strdup(name);
   library->path = strdup(path);
   library->symbol = symbol ? strdup(symbol) : NULL;
+  library->addition.repeat = link_again;
   library_function function;
-  if (link_with_needed(library, &function)) {
-    if (library->table < first_linked_function) first_linked_function = library->table;
-    return function;
-  }
+  lock_additions();
+  bool linked = link_with_needed(library, &function);
+  if (linked && library->table < first_linked_function) first_linked_function = library->table;
+  unlock_additions();
+  if (linked) return function;
   discard(library);
   return NULL;
 }

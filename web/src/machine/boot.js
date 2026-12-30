@@ -10,7 +10,10 @@ import { prepareScreens } from './screen.js';
 import runnerAddress from 'client-ide-guest/kwwasi?url';
 import updatePackages from './update-packages.sh?raw';
 
-const PROGRAM_IMPORTS = { 'client-ide': new URL('./dynamic-linker.js', import.meta.url).href };
+const PROGRAM_IMPORTS = {
+  'client-ide': new URL('./dynamic-linker.js', import.meta.url).href,
+  'client-ide.functions': new URL('./foreign-functions.js', import.meta.url).href,
+};
 const DISK_NAME = 'client-ide';
 const DISK_SIZE = 32 * 2 ** 30;
 const MOST_CPUS = 4;

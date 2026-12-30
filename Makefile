@@ -830,8 +830,8 @@ $(TK)/tk.built: $(SRC)/tk/.fetched $(TK)/tcl.built $(TK)/libXft.built
 	$(MAKE) install-libraries INSTALL_ROOT=$(TK)/library
 	touch $@
 
-TKINTER := $(SRC)/python/Modules/_tkinter.c $(SRC)/python/Modules/tkappinit.c $(CURDIR)/deps/python/program.c
-$(TK)/_tkinter.built: $(TK)/tk.built $(PYTHON)/.configured deps/python/program.c deps/python/program.h
+TKINTER := $(SRC)/python/Modules/_tkinter.c $(SRC)/python/Modules/tkappinit.c
+$(TK)/_tkinter.built: $(TK)/tk.built $(PYTHON)/.configured
 	cd $(TK)
 	for source in $(TKINTER); do
 	  $(THREADS_CC) $(TK_FLAGS) -DWITH_APPINIT=1 -DPy_BUILD_CORE -I$(TK_ROOT)/usr/include $(foreach source,tcl tk,-I$(SRC)/$(source)/generic -I$(SRC)/$(source)/unix) \
@@ -839,13 +839,13 @@ $(TK)/_tkinter.built: $(TK)/tk.built $(PYTHON)/.configured deps/python/program.c
 	done
 	touch $@
 
-CTYPES := $(addprefix $(SRC)/python/Modules/_ctypes/,_ctypes.c callbacks.c callproc.c cfield.c stgdict.c) $(CURDIR)/deps/python/ffi/ffi.c
+CTYPES := $(addprefix $(SRC)/python/Modules/_ctypes/,_ctypes.c callbacks.c callproc.c cfield.c stgdict.c)
 
-$(PYTHON)/_ctypes.built: $(PYTHON)/.configured $(wildcard deps/python/ffi/*) deps/python/program.h
+$(PYTHON)/_ctypes.built: $(PYTHON)/.configured $(addprefix deps/,linux/include/ffi.h python/patches/0009-calls-that-webassembly-lacks.patch)
 	mkdir -p $(PYTHON)/ctypes
 	cd $(PYTHON)/ctypes
-	$(THREADS_CC) -O2 -w -fno-strict-overflow -DPy_BUILD_CORE_MODULE -DHAVE_DLFCN_H -DHAVE_FFI_PREP_CLOSURE_LOC=1 -DHAVE_FFI_CLOSURE_ALLOC=1 \
-	  -I$(CURDIR)/deps/python/ffi -I$(SRC)/python/Include -I$(SRC)/python/Include/internal -I$(PYTHON) -c $(CTYPES)
+	$(THREADS_CC) -O2 -w -fno-strict-overflow -DPy_BUILD_CORE_MODULE -DHAVE_DLFCN_H -DHAVE_FFI_PREP_CLOSURE_LOC=1 -DHAVE_FFI_CLOSURE_ALLOC=1 -DHAVE_FFI_PREP_CIF_VAR=1 \
+	  -I$(CURDIR)/deps/linux/include -I$(SRC)/python/Include -I$(SRC)/python/Include/internal -I$(PYTHON) -c $(CTYPES)
 	touch $@
 
 $(OUT)/guest/fc-cache: $(TK)/fontconfig.built
@@ -868,10 +868,11 @@ $(LINUX_LIBS)/exports.txt: $(POSIX)/threads/.installed
 	printf "%s\n" --export=pthread_atfork $(POSIX_WRAPPED:%=--export-if-defined=__wrap_%) >> $@
 
 PYTHON_EXTENSION_LIBS := freetype jpeg webp
+PYTHON_LIBRARY_FUNCTIONS := Tcl_AppendResult Tcl_CreateCommand Tcl_SetVar Tcl_SetVar2 Tk_FindPhoto Tk_PhotoGetImage Tk_PhotoPutBlock XCloseDisplay XOpenDisplay
 PYTHON_WRAPPED := _Py_read _Py_write _PyImport_FindSharedFuncptr pthread_create
 PYTHON_FROZEN := $(wildcard deps/python/modules/*.py) $(addprefix $(SRC)/numpy/numpy/_core/,_type_aliases.py arrayprint.py) $(addprefix $(SRC)/python/Lib/multiprocessing/,context.py heap.py)
 
-$(OUT)/bin/python3: $(PYTHON)/.configured deps/linux/libraries.c deps/linux/include/libraries.h $(foreach file,modules.c float-status.c calls.c calls.h extensions/modules.txt libraries/packages.txt symbols-on-demand.mjs,deps/python/$(file)) $(LINUX_LIBS)/exports.txt $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(PYTHON)/_ctypes.built $(OUT)/lib/tk8.6/tk.tcl
+$(OUT)/bin/python3: $(PYTHON)/.configured $(addprefix deps/linux/,dlfcn.c ffi.c libraries.c include/ffi.h include/libraries.h) $(foreach file,modules.c float-status.c calls.c calls.h extensions/modules.txt libraries/packages.txt symbols-on-demand.mjs,deps/python/$(file)) $(LINUX_LIBS)/exports.txt $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(PYTHON)/_ctypes.built $(OUT)/lib/tk8.6/tk.tcl
 	mkdir -p $(@D)
 	cd $(PYTHON)
 	for source in $(abspath $(PYTHON_FROZEN)); do
@@ -884,13 +885,14 @@ $(OUT)/bin/python3: $(PYTHON)/.configured deps/linux/libraries.c deps/linux/incl
 	  archives+=($$(find $(EXTENSIONS)/$${package%-*} -name "$${module##*/}.*.so"))
 	done < $(CURDIR)/deps/python/extensions/modules.txt > extensions.h
 	sed 's/.*/PACKAGE("&")/' $(SHARED)/packages.txt > packages.h
-	for source in $(CURDIR)/deps/{python/{modules,float-status,calls},linux/libraries}.c; do
+	for source in $(CURDIR)/deps/{python/{modules,float-status,calls},linux/{dlfcn,ffi,libraries}}.c; do
 	  $(THREADS_CC) -O2 -I. -I$(SRC)/python/Include -I$(CURDIR)/deps/linux/include -c $$source
 	done
 	$(NICE) $(MAKE) -j $(JOBS) libpython3.14.a
 	$(SYMBOLS) libpython3.14.a | grep -E '^_?Py' | sort -u | sed 's/^/--export-if-defined=/' > exports.txt
+	printf "%s\n" $(PYTHON_LIBRARY_FUNCTIONS:%=--export=%) >> exports.txt
 	cat $(LINUX_LIBS)/exports.txt >> exports.txt
-	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o calls.o libraries.o -Wl,@$(PYTHON)/exports.txt -Wl,--export-table,--growable-table,--initial-memory=16777216,--export=malloc,--export=__stack_pointer $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(patsubst %.c,ctypes/%.o,$(notdir $(CTYPES))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
+	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o calls.o dlfcn.o ffi.o libraries.o -Wl,@$(PYTHON)/exports.txt -Wl,--export-table,--growable-table,--initial-memory=16777216,--export=malloc,--export=__stack_pointer $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(patsubst %.c,ctypes/%.o,$(notdir $(CTYPES))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
 	  -lwasi-emulated-mman -fwasm-exceptions -lsetjmp -lc++ -lc++abi -lunwind -lc-printscan-long-double -Wl,-z,muldefs $(PYTHON_WRAPPED:%=-Wl,--wrap=%)" \
 	  -W $(SRC)/python/Programs/python.c python
 	$(SRC)/wasi-sdk/bin/llvm-strip python -o python.stripped
@@ -939,19 +941,24 @@ LINUX_LINK_FLAGS := -Wl,--import-memory,--export-memory,--max-memory=4294967296,
 
 $(LINUX_LIBS)/liblinux.a: $(wildcard deps/linux/*.c deps/linux/include/* deps/linux/include/net/*) guest/sdk/files.c $(POSIX)/threads/.installed
 	mkdir -p $(LINUX_LIBS)/{linux,include}
-	for source in deps/linux/{linux,ucontext,libraries,stacks}.c guest/sdk/files.c; do
+	for source in deps/linux/{dlfcn,ffi,interfaces,libraries,linux,stacks,ucontext}.c guest/sdk/files.c; do
 	  $(THREADS_CC) $(LINUX_FLAGS) -Wall -Wno-unused-function -c $$source -o $(LINUX_LIBS)/linux/$$(basename $$source .c).o
 	done
 	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(LINUX_LIBS)/linux/*.o
+	for name in dl ffi; do $(SRC)/wasi-sdk/bin/llvm-ar rcs $(LINUX_LIBS)/lib$$name.a; done
+
+define build_openssl
+	mkdir -p $(@D)/openssl
+	cd $(@D)/openssl
+	$(LINUX_TOOLS) $(SRC)/openssl/Configure linux-generic32 --prefix=/usr --openssldir=/etc/ssl threads \
+	  $(addprefix no-,asm shared tests apps docs dso engine async secure-memory ui-console afalgeng thread-pool default-thread-pool) $(1)
+	$(NICE) $(MAKE) -j $(JOBS) build_libs
+	cp libcrypto.a libssl.a $(@D)
+endef
 
 $(LINUX_LIBS)/libssl.a: $(SRC)/openssl/.fetched | $(LINUX_LIBS)/liblinux.a
-	mkdir -p $(LINUX_LIBS)/openssl
-	cd $(LINUX_LIBS)/openssl
-	$(LINUX_TOOLS) $(SRC)/openssl/Configure linux-generic32 --prefix=/usr --openssldir=/etc/ssl threads \
-	  $(addprefix no-,asm shared tests apps docs dso engine async secure-memory ui-console afalgeng thread-pool default-thread-pool) $(LINUX_FLAGS)
-	$(NICE) $(MAKE) -j $(JOBS) build_libs
+	$(call build_openssl,$(LINUX_FLAGS))
 	cp -r $(SRC)/openssl/include/openssl include/openssl $(LINUX_LIBS)/include
-	cp libcrypto.a libssl.a $(LINUX_LIBS)
 
 $(LINUX_LIBS)/libxml2.a: $(SRC)/libxml2/.fetched | $(LINUX_LIBS)/liblinux.a
 	mkdir -p $(LINUX_LIBS)/libxml2

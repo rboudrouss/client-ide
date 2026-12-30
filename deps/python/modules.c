@@ -6,7 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "calls.h"
-#include "program.h"
+#include <libraries.h>
 #include "module_ssl.h"
 #include "module_sysconfigdata.h"
 #include "module_mmap.h"
@@ -68,8 +68,15 @@ static char first_lacking[PATH_MAX];
 
 static void start_again_on_linux(void);
 
+const char included_library[] = "libX11";
+_Thread_local bool _PyWasi_IsCallImpossible;
+
 void require_linux(void) {
   lacks_extension = true;
+}
+
+void report_impossible_call(void) {
+  _PyWasi_IsCallImpossible = true;
 }
 
 static bool starts_with(const char *text, const char *start) {

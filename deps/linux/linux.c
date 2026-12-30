@@ -1,6 +1,5 @@
 #include <errno.h>
 #include <linux_functions.h>
-#include <net/if.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -29,16 +28,6 @@ int setuid(uid_t user) { return unavailable(); }
 
 pid_t gettid(void) { return checked(ul_call(SYS_gettid)); }
 int tgkill(pid_t process, pid_t thread, int signal) { return checked(ul_call(SYS_tgkill, ul_imm(process), ul_imm(thread), ul_imm(signal))); }
-
-unsigned if_nametoindex(const char *name) {
-  errno = ENODEV;
-  return 0;
-}
-
-char *if_indextoname(unsigned index, char *name) {
-  errno = ENXIO;
-  return NULL;
-}
 
 void openlog(const char *name, int options, int facility) {}
 void closelog(void) {}

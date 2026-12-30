@@ -7,7 +7,10 @@ import { TRUST } from '../web/src/network/trust.js';
 const ALLOWED_HOSTS = new Set(['dl-cdn.alpinelinux.org']);
 const TOOLS = '/opt/wasm';
 export const builtUnkernel = (out) => import(pathToFileURL(join(out, 'unkernel/package/dist/node.mjs')));
-export const PROGRAM_IMPORTS = { 'client-ide': new URL('../web/src/machine/dynamic-linker.js', import.meta.url) };
+export const PROGRAM_IMPORTS = {
+  'client-ide': new URL('../web/src/machine/dynamic-linker.js', import.meta.url),
+  'client-ide.functions': new URL('../web/src/machine/foreign-functions.js', import.meta.url),
+};
 const PATH = `${TOOLS}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 const ENVIRONMENT = { PATH, DUNE_JOBS: String(availableParallelism()), GOFLAGS: `-p=${availableParallelism()}` };
 

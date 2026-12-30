@@ -3,6 +3,7 @@ compiler=clang
 case ${0##*/} in *++) compiler=clang++ ;; esac
 sdk=$(dirname "$(dirname "$(readlink -f "$0")")")
 library=
+exports=-Wl,--export-all
 links=yes
 count=$#
 while [ $count -gt 0 ]; do
@@ -11,6 +12,7 @@ while [ $count -gt 0 ]; do
   count=$((count - 1))
   case $argument in
     -shared) library=yes ;;
+    -Wl,--export-if-defined=* | *.cpython-*.so | *.abi3.so) exports= && set -- "$@" "$argument" ;;
     -static | -pie | -no-pie | -rdynamic | -I/usr/include | -I/usr/include/python* | -L/usr/lib | -Wl,--start-group | -Wl,--end-group | -Wl,--as-needed | -Wl,--allow-shlib-undefined | -Wl,-O1 | -Wl,--version-script* | -Wl,-rpath* | -Wl,-z,* | -lm | -lpthread | -ldl | -lrt | -lc | -lstdc++* | -lpython* | -pthread | -march=* | -mtune=* | -mcpu=* | -mbranch-protection=* | -fstack-clash-protection | -fstack-protector*) ;;
     -I*/numpy/_core/include | -I*/numpy/core/include) set -- "$@" "-I$sdk/numpy" ;;
     -c | -S | -E | -M | -MM | -r | -fsyntax-only | --version | -print-* | --print-* | -dumpmachine | -dumpversion) links= && set -- "$@" "$argument" ;;
@@ -18,7 +20,7 @@ while [ $count -gt 0 ]; do
   esac
 done
 if [ -n "$library" ]; then
-  set -- "$@" -shared -nostdlib -Wl,-Bsymbolic -Wl,--experimental-pic -Wl,--unresolved-symbols=import-dynamic -Wl,--no-entry -Wl,--shared-memory -Wl,--import-memory -Wl,--strip-debug \
+  set -- "$@" $exports -shared -nostdlib -Wl,-Bsymbolic -Wl,--experimental-pic -Wl,--unresolved-symbols=import-dynamic -Wl,--no-entry -Wl,--shared-memory -Wl,--import-memory -Wl,--strip-debug \
     -Wl,--export-if-defined=__wasm_init_tls -Wl,--export-if-defined=__tls_size -Wl,--export-if-defined=__tls_align -Wl,--export-if-defined=__wasm_call_ctors
 elif [ -n "$links" ]; then
   libraries=
