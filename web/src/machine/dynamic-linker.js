@@ -71,6 +71,7 @@ export default (program) => {
   const libraries = new Map();
   let indexes;
   let symbolOfProgram;
+  let callOnNewStack;
 
   const view = () => new DataView(program.memory.buffer);
   const textAt = (address) => {
@@ -167,6 +168,10 @@ export default (program) => {
   }
 
   return {
+    run_on_new_stack: new WebAssembly.Suspending((callback, data) => {
+      callOnNewStack ??= WebAssembly.promising(program.instance.exports.call_on_this_stack);
+      return callOnNewStack(callback, data);
+    }),
     count_parameters: (index) => program.instance.exports.__indirect_function_table.get(index).length,
 
     link(address, size, record, result, message, room) {

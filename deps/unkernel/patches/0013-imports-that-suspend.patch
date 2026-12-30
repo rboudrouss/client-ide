@@ -1,0 +1,52 @@
+--- a/js/core/wasi-program.ts	2026-12-30 01:23:53.685990546 +0100
++++ b/js/core/wasi-program.ts	2026-12-30 01:23:53.753989818 +0100
+@@ -680,6 +680,8 @@
+ 	#cpuOthers = 0n;
+ 	#cpuAsked = -Infinity;
+ 	#cpuLast = 0n;
++	/** An import of the embedder's is JSPI Suspending. */
++	#suspends = false;
+ 	/** START's identity, when the program imports LINUX_MODULE. */
+ 	#linux: { ids: number[]; cwd: Uint8Array } | undefined;
+ 	/** This thread sees kwwasi's EV_SIGNAL in CH_SIGNAL (the shared path, the program's own thread); else #sigtake() asks. */
+@@ -714,6 +716,12 @@
+ 		Atomics.store(w, CH_WAITING, 0n);
+ 	}
+ 
++	/** Call `f`, an export: through JSPI when one of the imports suspends the program. */
++	async #enter(f: (...a: any[]) => void, ...args: number[]): Promise<void> {
++		if (this.#ch && !this.#suspends) f(...args);
++		else await WebAssembly.promising(f)(...args);
++	}
++
+ 	#exit(code: number, msg = "", failed = false): void {
+ 		this.#port.post({ t: "exit", code, msg, failed });
+ 	}
+@@ -758,14 +766,12 @@
+ 		try {
+ 			if (thread) {
+ 				// Threads run only on the shared path (the owner checked), so this blocks as `_start` does.
+-				(instance.exports.wasi_thread_start as (tid: number, arg: number) => void)(thread.tid, thread.arg);
++				await this.#enter(instance.exports.wasi_thread_start as (tid: number, arg: number) => void, thread.tid, thread.arg);
+ 				this.#port.post({ t: "done", cpu: threadCpuUs ? this.#threadCpu() : undefined });
+ 				return;
+ 			}
+-			const start = instance.exports._start as () => void;
+ 			// Shared: the imports block, so `_start` runs to its end right here; else they suspend.
+-			if (this.#ch) start();
+-			else await WebAssembly.promising(start)();
++			await this.#enter(instance.exports._start as () => void);
+ 			this.#exit(0);
+ 		} catch (e) {
+ 			if (e instanceof ProcExit) return this.#exit(e.code);
+@@ -1288,7 +1294,9 @@
+ 			},
+ 		});
+ 		for (const imp of WebAssembly.Module.imports(module)) {
+-			if (imp.module === mod && imp.kind === "function" && typeof made?.[imp.name] !== "function")
++			if (imp.module !== mod || imp.kind !== "function") continue;
++			if ((made?.[imp.name] as unknown) instanceof WebAssembly.Suspending) this.#suspends = true;
++			else if (typeof made?.[imp.name] !== "function")
+ 				throw new TypeError(`imports ${mod}.${imp.name}, which the host's import module does not have`);
+ 		}
+ 		return made;
