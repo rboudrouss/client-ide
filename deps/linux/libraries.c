@@ -1,4 +1,3 @@
-#include <Python.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -24,11 +23,15 @@ struct library {
 __attribute__((import_module("client-ide"), import_name("link")))
 enum link_status link_module(const void *bytes, size_t size, struct library *library, library_function *function, char *message, size_t room);
 
-__attribute__((import_module("client-ide"), import_name("count_parameters")))
-int count_parameters(PyCFunctionWithKeywords function);
-
 static struct library *_Atomic first;
 static _Thread_local struct library *last_linked;
+static _Thread_local char problem[PATH_MAX];
+
+uintptr_t first_linked_function = UINTPTR_MAX;
+
+const char *link_problem(void) {
+  return problem;
+}
 
 static struct library *_Atomic *next_library(void) {
   return last_linked ? &last_linked->next : &first;
@@ -53,16 +56,19 @@ static void *read_file(const char *path, size_t *size) {
 static bool link_with_needed(struct library *library, library_function *function) {
   size_t size;
   void *bytes = read_file(library->path, &size);
-  if (!bytes) return false;
-  char message[PATH_MAX];
+  if (!bytes) {
+    snprintf(problem, sizeof problem, "%s", strerror(errno));
+    return false;
+  }
   enum link_status status;
-  while ((status = link_module(bytes, size, library, function, message, sizeof message)) == LACKS_LIBRARY) {
-    char path[PATH_MAX];
-    snprintf(path, sizeof path, SHARED_LIBRARIES "%s", message);
-    if (!link_library(message, path, NULL)) break;
+  while ((status = link_module(bytes, size, library, function, problem, sizeof problem)) == LACKS_LIBRARY) {
+    char name[NAME_MAX], path[PATH_MAX];
+    snprintf(name, sizeof name, "%s", problem);
+    snprintf(path, sizeof path, SHARED_LIBRARIES "%s", name);
+    if (!link_library(name, path, NULL)) break;
   }
   free(bytes);
-  if (status == FAILED && getenv("CLIENT_IDE_DEBUG")) fprintf(stderr, "%s: %s\n", library->path, message);
+  if (status == FAILED && getenv("CLIENT_IDE_DEBUG")) fprintf(stderr, "%s: %s\n", library->path, problem);
   if (status != LINKED) return false;
   atomic_store(next_library(), library);
   last_linked = library;
@@ -73,33 +79,9 @@ void link_missing_libraries(void) {
   for (struct library *library; (library = atomic_load(next_library())); last_linked = library) {
     size_t size;
     library_function function;
-    char message[PATH_MAX];
     void *bytes = read_file(library->path, &size);
-    if (!bytes || link_module(bytes, size, library, &function, message, sizeof message) != LINKED) abort();
+    if (!bytes || link_module(bytes, size, library, &function, problem, sizeof problem) != LINKED) abort();
     free(bytes);
-  }
-}
-
-uintptr_t _PyWasi_FirstLinkedFunction = UINTPTR_MAX;
-
-PyObject *_PyWasi_TrampolineCall(PyCFunctionWithKeywords function, PyObject *self, PyObject *args, PyObject *keywords) {
-  static signed char *counts;
-  static size_t known;
-  size_t index = (uintptr_t)function - _PyWasi_FirstLinkedFunction;
-  if (index >= known) {
-    size_t wanted = (index + 1) * 2;
-    signed char *larger = realloc(counts, wanted);
-    if (!larger) return PyErr_NoMemory();
-    memset(larger + known, -1, wanted - known);
-    counts = larger;
-    known = wanted;
-  }
-  if (counts[index] < 0) counts[index] = count_parameters(function);
-  switch (counts[index]) {
-    case 0: return ((PyObject *(*)(void))function)();
-    case 1: return ((PyObject *(*)(PyObject *))function)(self);
-    case 2: return ((PyObject *(*)(PyObject *, PyObject *))function)(self, args);
-    default: return function(self, args, keywords);
   }
 }
 
@@ -119,7 +101,7 @@ library_function link_library(const char *name, const char *path, const char *sy
   library->symbol = symbol ? strdup(symbol) : NULL;
   library_function function;
   if (link_with_needed(library, &function)) {
-    if (library->table < _PyWasi_FirstLinkedFunction) _PyWasi_FirstLinkedFunction = library->table;
+    if (library->table < first_linked_function) first_linked_function = library->table;
     return function;
   }
   discard(library);

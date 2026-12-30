@@ -20,7 +20,10 @@ struct ifreq {
 
 struct ifconf {
   int ifc_len;
-  char *ifc_buf;
+  union {
+    char *ifc_buf;
+    struct ifreq *ifc_req;
+  };
 };
 
 unsigned if_nametoindex(const char *name);

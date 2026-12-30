@@ -583,6 +583,7 @@ $(OUT)/zig/zls: $(addprefix $(ZIG)/,zls.o linux.o libcompiler_rt.a)
 PYTHON := $(BUILD)/python
 PYTHON_HOST := $(BUILD)/python-host
 PYTHON_LIBS := $(BUILD)/python-libs
+LINUX_LIBS := $(BUILD)/linux-libs
 SQLITE_OPTIONS := THREADSAFE=1 OMIT_WAL MAX_MMAP_SIZE=0 ENABLE_FTS3 ENABLE_FTS4 ENABLE_FTS5 ENABLE_RTREE \
   ENABLE_COLUMN_METADATA ENABLE_DBSTAT_VTAB ENABLE_MATH_FUNCTIONS ENABLE_UNLOCK_NOTIFY SECURE_DELETE
 XZ_OPTIONS := --host=wasm32-wasi --disable-shared --enable-threads=no --disable-nls --disable-doc --disable-scripts \
@@ -858,11 +859,19 @@ $(OUT)/lib/tk8.6/tk.tcl: $(TK)/tk.built
 	cp -r $(TK)/library/opt/wasm/lib/. $(OUT)/lib
 	touch $@
 
+SYMBOLS = $(SRC)/wasi-sdk/bin/llvm-nm --defined-only --extern-only --format=just-symbols --quiet
+
+$(LINUX_LIBS)/exports.txt: $(POSIX)/threads/.installed
+	mkdir -p $(@D)
+	$(SYMBOLS) $(addprefix $(SYSROOT)/lib/$(THREADS)/,libc.a libsetjmp.a eh/libc++.a eh/libc++abi.a eh/libunwind.a) $$($(THREADS_CC) --print-libgcc-file-name) $(POSIX)/threads/libposix.a | \
+	  grep -vE '^(|.*:|__wrap_.*|_*main(_.*)?|_start|_initialize)$$' | sort -u | sed 's/.*/--export=&\n--export-if-defined=__wrap_&/' > $@
+	printf "%s\n" --export=pthread_atfork $(POSIX_WRAPPED:%=--export-if-defined=__wrap_%) >> $@
+
 PYTHON_EXTENSION_LIBS := freetype jpeg webp
 PYTHON_WRAPPED := _Py_read _Py_write _PyImport_FindSharedFuncptr pthread_create
 PYTHON_FROZEN := $(wildcard deps/python/modules/*.py) $(addprefix $(SRC)/numpy/numpy/_core/,_type_aliases.py arrayprint.py) $(addprefix $(SRC)/python/Lib/multiprocessing/,context.py heap.py)
 
-$(OUT)/bin/python3: $(PYTHON)/.configured $(foreach file,modules.c float-status.c libraries.c libraries.h extensions/modules.txt libraries/packages.txt symbols-on-demand.mjs,deps/python/$(file)) $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(PYTHON)/_ctypes.built $(OUT)/lib/tk8.6/tk.tcl
+$(OUT)/bin/python3: $(PYTHON)/.configured deps/linux/libraries.c deps/linux/include/libraries.h $(foreach file,modules.c float-status.c calls.c calls.h extensions/modules.txt libraries/packages.txt symbols-on-demand.mjs,deps/python/$(file)) $(LINUX_LIBS)/exports.txt $(wildcard deps/python/modules/*.py) $(PYTHON_EXTENSIONS:%=$(EXTENSIONS)/%.built) $(PYTHON_EXTENSION_LIBS:%=$(PYTHON_LIBS)/%.built) $(TK)/_tkinter.built $(PYTHON)/_ctypes.built $(OUT)/lib/tk8.6/tk.tcl
 	mkdir -p $(@D)
 	cd $(PYTHON)
 	for source in $(abspath $(PYTHON_FROZEN)); do
@@ -875,16 +884,13 @@ $(OUT)/bin/python3: $(PYTHON)/.configured $(foreach file,modules.c float-status.
 	  archives+=($$(find $(EXTENSIONS)/$${package%-*} -name "$${module##*/}.*.so"))
 	done < $(CURDIR)/deps/python/extensions/modules.txt > extensions.h
 	sed 's/.*/PACKAGE("&")/' $(SHARED)/packages.txt > packages.h
-	for name in modules float-status libraries; do
-	  $(THREADS_CC) -O2 -I. -I$(SRC)/python/Include -c $(CURDIR)/deps/python/$$name.c -o $$name.o
+	for source in $(CURDIR)/deps/{python/{modules,float-status,calls},linux/libraries}.c; do
+	  $(THREADS_CC) -O2 -I. -I$(SRC)/python/Include -I$(CURDIR)/deps/linux/include -c $$source
 	done
 	$(NICE) $(MAKE) -j $(JOBS) libpython3.14.a
-	symbols() { $(SRC)/wasi-sdk/bin/llvm-nm --defined-only --extern-only --format=just-symbols "$$@" 2> /dev/null | grep -v ':$$' | sort -u; }
-	symbols libpython3.14.a | grep -E '^_?Py' | sed 's/^/--export-if-defined=/' > exports.txt
-	symbols $(addprefix $(SYSROOT)/lib/$(THREADS)/,libc.a libsetjmp.a eh/libc++.a eh/libc++abi.a eh/libunwind.a) $$($(THREADS_CC) --print-libgcc-file-name) $(POSIX)/threads/libposix.a | \
-	  grep -vE '^(|__wrap_.*|_*main(_.*)?|_start|_initialize)$$' | sed 's/.*/--export=&\n--export-if-defined=__wrap_&/' >> exports.txt
-	echo --export=pthread_atfork >> exports.txt
-	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o libraries.o -Wl,@$(PYTHON)/exports.txt -Wl,--export-table,--growable-table,--initial-memory=16777216,--export=malloc,--export=__stack_pointer $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(patsubst %.c,ctypes/%.o,$(notdir $(CTYPES))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
+	$(SYMBOLS) libpython3.14.a | grep -E '^_?Py' | sort -u | sed 's/^/--export-if-defined=/' > exports.txt
+	cat $(LINUX_LIBS)/exports.txt >> exports.txt
+	$(NICE) $(MAKE) -j $(JOBS) LINKFORSHARED="modules.o float-status.o calls.o libraries.o -Wl,@$(PYTHON)/exports.txt -Wl,--export-table,--growable-table,--initial-memory=16777216,--export=malloc,--export=__stack_pointer $${archives[*]} $(foreach lib,$(PYTHON_EXTENSION_LIBS),$(PYTHON_LIBS)/$(lib)/lib$(lib).a) $(patsubst %.c,$(TK)/%.o,$(notdir $(TKINTER))) $(patsubst %.c,ctypes/%.o,$(notdir $(CTYPES))) $(TK)/tk/libtk8.6.a $(TK)/tcl/libtcl8.6.a $(TK_LIBRARIES) \
 	  -lwasi-emulated-mman -fwasm-exceptions -lsetjmp -lc++ -lc++abi -lunwind -lc-printscan-long-double -Wl,-z,muldefs $(PYTHON_WRAPPED:%=-Wl,--wrap=%)" \
 	  -W $(SRC)/python/Programs/python.c python
 	$(SRC)/wasi-sdk/bin/llvm-strip python -o python.stripped
@@ -925,104 +931,105 @@ $(OUT)/sdk/.built: $(wildcard guest/sdk/* guest/sdk/include/*) $(wildcard posix/
 	  -Wl,--import-memory,--export-memory,--max-memory=4294967296,--stack-first -Wl,-z,stack-size=8388608 > $(@D)/lib/program
 	touch $@
 
-PHP := $(BUILD)/php
-PHP_LIBS := $(BUILD)/php-libs
-PHP_LINUX := -isystem $(CURDIR)/deps/php/include -isystem $(CURDIR)/guest/sdk/include
-PHP_FLAGS = -O2 -D_WASI_EMULATED_MMAN $(PHP_LINUX) $(SJLJ) -ffile-prefix-map=$(SRC)/=
-PHP_TOOLS = CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib
-PHP_HOST := --host=aarch64-alpine-linux-musl --build=x86_64-linux-gnu
-php: $(OUT)/php/php85
+LINUX_INCLUDES := -isystem $(CURDIR)/deps/linux/include -isystem $(CURDIR)/guest/sdk/include
+LINUX_FLAGS = -O2 -D_WASI_EMULATED_MMAN $(LINUX_INCLUDES) $(SJLJ) -ffile-prefix-map=$(SRC)/=
+LINUX_TOOLS = CC="$(THREADS_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib
+LINUX_HOST := --host=aarch64-alpine-linux-musl --build=x86_64-linux-gnu
+LINUX_LINK_FLAGS := -Wl,--import-memory,--export-memory,--max-memory=4294967296,--strip-all,--stack-first,-z,stack-size=8388608
 
-$(PHP_LIBS)/liblinux.a: $(wildcard deps/php/*.c deps/php/include/* deps/php/include/net/*) guest/sdk/files.c $(POSIX)/threads/.installed
-	mkdir -p $(PHP_LIBS)/{linux,include}
-	for source in deps/php/linux.c deps/php/ucontext.c guest/sdk/files.c; do
-	  $(THREADS_CC) $(PHP_FLAGS) -Wall -c $$source -o $(PHP_LIBS)/linux/$$(basename $$source .c).o
+$(LINUX_LIBS)/liblinux.a: $(wildcard deps/linux/*.c deps/linux/include/* deps/linux/include/net/*) guest/sdk/files.c $(POSIX)/threads/.installed
+	mkdir -p $(LINUX_LIBS)/{linux,include}
+	for source in deps/linux/{linux,ucontext,libraries}.c guest/sdk/files.c; do
+	  $(THREADS_CC) $(LINUX_FLAGS) -Wall -Wno-unused-function -c $$source -o $(LINUX_LIBS)/linux/$$(basename $$source .c).o
 	done
-	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(PHP_LIBS)/linux/*.o
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ $(LINUX_LIBS)/linux/*.o
 
-$(PHP_LIBS)/libssl.a: $(SRC)/openssl/.fetched $(PHP_LIBS)/liblinux.a
-	mkdir -p $(PHP_LIBS)/openssl
-	cd $(PHP_LIBS)/openssl
-	$(PHP_TOOLS) $(SRC)/openssl/Configure linux-generic32 --prefix=/usr --openssldir=/etc/ssl threads \
-	  $(addprefix no-,asm shared tests apps docs dso engine async secure-memory ui-console afalgeng thread-pool default-thread-pool) $(PHP_FLAGS)
+$(LINUX_LIBS)/libssl.a: $(SRC)/openssl/.fetched | $(LINUX_LIBS)/liblinux.a
+	mkdir -p $(LINUX_LIBS)/openssl
+	cd $(LINUX_LIBS)/openssl
+	$(LINUX_TOOLS) $(SRC)/openssl/Configure linux-generic32 --prefix=/usr --openssldir=/etc/ssl threads \
+	  $(addprefix no-,asm shared tests apps docs dso engine async secure-memory ui-console afalgeng thread-pool default-thread-pool) $(LINUX_FLAGS)
 	$(NICE) $(MAKE) -j $(JOBS) build_libs
-	cp -r $(SRC)/openssl/include/openssl include/openssl $(PHP_LIBS)/include
-	cp libcrypto.a libssl.a $(PHP_LIBS)
+	cp -r $(SRC)/openssl/include/openssl include/openssl $(LINUX_LIBS)/include
+	cp libcrypto.a libssl.a $(LINUX_LIBS)
 
-$(PHP_LIBS)/libxml2.a: $(SRC)/libxml2/.fetched $(PHP_LIBS)/liblinux.a
-	mkdir -p $(PHP_LIBS)/libxml2
-	cd $(PHP_LIBS)/libxml2
-	$(SRC)/libxml2/configure $(PHP_HOST) --disable-shared $(addprefix --without-,python lzma zlib http ftp threads modules) $(PHP_TOOLS) CFLAGS="$(PHP_FLAGS)"
+$(LINUX_LIBS)/libxml2.a: $(SRC)/libxml2/.fetched | $(LINUX_LIBS)/liblinux.a
+	mkdir -p $(LINUX_LIBS)/libxml2
+	cd $(LINUX_LIBS)/libxml2
+	$(SRC)/libxml2/configure $(LINUX_HOST) --disable-shared $(addprefix --without-,python lzma zlib http ftp threads modules) $(LINUX_TOOLS) CFLAGS="$(LINUX_FLAGS)"
 	$(NICE) $(MAKE) -j $(JOBS) libxml2.la
-	cp -r $(SRC)/libxml2/include/libxml include/libxml $(PHP_LIBS)/include
+	cp -r $(SRC)/libxml2/include/libxml include/libxml $(LINUX_LIBS)/include
 	cp .libs/libxml2.a $@
 
-$(PHP_LIBS)/libonig.a: $(SRC)/oniguruma/.fetched $(PHP_LIBS)/liblinux.a
-	mkdir -p $(PHP_LIBS)/oniguruma
-	cd $(PHP_LIBS)/oniguruma
-	$(SRC)/oniguruma/configure $(PHP_HOST) --disable-shared $(PHP_TOOLS) CFLAGS="$(PHP_FLAGS)"
+$(LINUX_LIBS)/libonig.a: $(SRC)/oniguruma/.fetched | $(LINUX_LIBS)/liblinux.a
+	mkdir -p $(LINUX_LIBS)/oniguruma
+	cd $(LINUX_LIBS)/oniguruma
+	$(SRC)/oniguruma/configure $(LINUX_HOST) --disable-shared $(LINUX_TOOLS) CFLAGS="$(LINUX_FLAGS)"
 	$(NICE) $(MAKE) -j $(JOBS) -C src
-	cp $(SRC)/oniguruma/src/oniguruma.h $(PHP_LIBS)/include
+	cp $(SRC)/oniguruma/src/oniguruma.h $(LINUX_LIBS)/include
 	cp src/.libs/libonig.a $@
 
-$(PHP_LIBS)/libsodium.a: $(SRC)/libsodium/.fetched $(PHP_LIBS)/liblinux.a
-	mkdir -p $(PHP_LIBS)/libsodium
-	cd $(PHP_LIBS)/libsodium
-	$(SRC)/libsodium/configure $(PHP_HOST) --disable-shared --disable-asm --disable-ssp --disable-pie $(PHP_TOOLS) CFLAGS="$(PHP_FLAGS)"
+$(LINUX_LIBS)/libsodium.a: $(SRC)/libsodium/.fetched | $(LINUX_LIBS)/liblinux.a
+	mkdir -p $(LINUX_LIBS)/libsodium
+	cd $(LINUX_LIBS)/libsodium
+	$(SRC)/libsodium/configure $(LINUX_HOST) --disable-shared --disable-asm --disable-ssp --disable-pie $(LINUX_TOOLS) CFLAGS="$(LINUX_FLAGS)"
 	$(NICE) $(MAKE) -j $(JOBS) -C src
-	cp -r $(SRC)/libsodium/src/libsodium/include/* src/libsodium/include/* $(PHP_LIBS)/include
+	cp -r $(SRC)/libsodium/src/libsodium/include/* src/libsodium/include/* $(LINUX_LIBS)/include
 	cp src/libsodium/.libs/libsodium.a $@
 
-$(PHP_LIBS)/libpng.a: $(SRC)/libpng/.fetched $(SRC)/zlib/.fetched $(PHP_LIBS)/liblinux.a
-	cp $(SRC)/libpng/scripts/pnglibconf.h.prebuilt $(PHP_LIBS)/include/pnglibconf.h
-	cp $(SRC)/libpng/png.h $(SRC)/libpng/pngconf.h $(PHP_LIBS)/include
-	$(call archive,$(PHP_FLAGS) $(addprefix -I,$(PHP_LIBS)/include $(SRC)/zlib),$(filter-out %/pngtest.c,$(wildcard $(SRC)/libpng/png*.c)))
+$(LINUX_LIBS)/libpng.a: $(SRC)/libpng/.fetched $(SRC)/zlib/.fetched | $(LINUX_LIBS)/liblinux.a
+	cp $(SRC)/libpng/scripts/pnglibconf.h.prebuilt $(LINUX_LIBS)/include/pnglibconf.h
+	cp $(SRC)/libpng/png.h $(SRC)/libpng/pngconf.h $(LINUX_LIBS)/include
+	$(call archive,$(LINUX_FLAGS) $(addprefix -I,$(LINUX_LIBS)/include $(SRC)/zlib),$(filter-out %/pngtest.c,$(wildcard $(SRC)/libpng/png*.c)))
 
-$(PHP_LIBS)/libcurl.a: $(SRC)/curl/.fetched $(PHP_LIBS)/libssl.a $(PYTHON_LIBS)/zlib.built
-	mkdir -p $(PHP_LIBS)/curl
-	cd $(PHP_LIBS)/curl
-	PKG_CONFIG=false $(SRC)/curl/configure $(PHP_HOST) --disable-shared --with-openssl --with-zlib --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt \
+$(LINUX_LIBS)/libcurl.a: $(SRC)/curl/.fetched $(LINUX_LIBS)/libssl.a $(PYTHON_LIBS)/zlib.built
+	mkdir -p $(LINUX_LIBS)/curl
+	cd $(LINUX_LIBS)/curl
+	PKG_CONFIG=false $(SRC)/curl/configure $(LINUX_HOST) --disable-shared --with-openssl --with-zlib --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt \
 	  $(addprefix --without-,libpsl brotli zstd nghttp2 libidn2) $(addprefix --disable-,ldap threaded-resolver ntlm smb docs dependency-tracking) \
-	  $(PHP_TOOLS) CFLAGS="$(PHP_FLAGS)" CPPFLAGS="$(addprefix -I,$(PHP_LIBS)/include $(SRC)/zlib)" LIBS="-llinux -lwasi-emulated-mman" \
-	  LDFLAGS="$(addprefix -L,$(PHP_LIBS) $(PYTHON_LIBS)/zlib) -Wl,--import-memory,--export-memory,--max-memory=1073741824"
+	  $(LINUX_TOOLS) CFLAGS="$(LINUX_FLAGS)" CPPFLAGS="$(addprefix -I,$(LINUX_LIBS)/include $(SRC)/zlib)" LIBS="-llinux -lwasi-emulated-mman" \
+	  LDFLAGS="$(addprefix -L,$(LINUX_LIBS) $(PYTHON_LIBS)/zlib) -Wl,--import-memory,--export-memory,--max-memory=1073741824"
 	sed -i 's/^#define HAVE_ALARM 1/#undef HAVE_ALARM/' lib/curl_config.h
-	$(NICE) $(MAKE) -j $(JOBS) -C lib CFLAGS="$(PHP_FLAGS) -include linux_functions.h"
-	cp -r $(SRC)/curl/include/curl $(PHP_LIBS)/include
+	$(NICE) $(MAKE) -j $(JOBS) -C lib CFLAGS="$(LINUX_FLAGS) -include linux_functions.h"
+	cp -r $(SRC)/curl/include/curl $(LINUX_LIBS)/include
 	cp lib/.libs/libcurl.a $@
 
-$(PHP_LIBS)/libzip.a: $(SRC)/libzip/.fetched $(PHP_LIBS)/libssl.a $(PYTHON_LIBS)/zlib.built $(PYTHON_LIBS)/bzip2.built
-	cmake --fresh -G Ninja -S $(SRC)/libzip -B $(PHP_LIBS)/libzip -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$(SRC)/wasi-sdk/share/cmake/wasi-sdk-p1.cmake \
-	  -DCMAKE_C_FLAGS="--target=$(THREADS) -pthread $(PHP_FLAGS) -include linux_functions.h" -DBUILD_SHARED_LIBS=OFF \
+$(LINUX_LIBS)/libzip.a: $(SRC)/libzip/.fetched $(LINUX_LIBS)/libssl.a $(PYTHON_LIBS)/zlib.built $(PYTHON_LIBS)/bzip2.built
+	cmake --fresh -G Ninja -S $(SRC)/libzip -B $(LINUX_LIBS)/libzip -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$(SRC)/wasi-sdk/share/cmake/wasi-sdk-p1.cmake \
+	  -DCMAKE_C_FLAGS="--target=$(THREADS) -pthread $(LINUX_FLAGS) -include linux_functions.h" -DBUILD_SHARED_LIBS=OFF \
 	  $(patsubst %,-DENABLE_%=OFF,GNUTLS MBEDTLS COMMONCRYPTO WINDOWS_CRYPTO LZMA ZSTD) $(patsubst %,-DBUILD_%=OFF,TOOLS REGRESS EXAMPLES DOC OSSFUZZ) \
 	  -DZLIB_INCLUDE_DIR=$(SRC)/zlib -DZLIB_LIBRARY=$(PYTHON_LIBS)/zlib/libz.a -DBZIP2_INCLUDE_DIR=$(SRC)/bzip2 -DBZIP2_LIBRARIES=$(PYTHON_LIBS)/bzip2/libbz2.a \
-	  -DOPENSSL_INCLUDE_DIR=$(PHP_LIBS)/include -DOPENSSL_CRYPTO_LIBRARY=$(PHP_LIBS)/libcrypto.a -DOPENSSL_SSL_LIBRARY=$(PHP_LIBS)/libssl.a
-	$(NICE) ninja -C $(PHP_LIBS)/libzip -j $(JOBS)
-	cp $(SRC)/libzip/lib/zip.h $(PHP_LIBS)/libzip/zipconf.h $(PHP_LIBS)/include
-	cp $(PHP_LIBS)/libzip/lib/libzip.a $@
+	  -DOPENSSL_INCLUDE_DIR=$(LINUX_LIBS)/include -DOPENSSL_CRYPTO_LIBRARY=$(LINUX_LIBS)/libcrypto.a -DOPENSSL_SSL_LIBRARY=$(LINUX_LIBS)/libssl.a
+	$(NICE) ninja -C $(LINUX_LIBS)/libzip -j $(JOBS)
+	cp $(SRC)/libzip/lib/zip.h $(LINUX_LIBS)/libzip/zipconf.h $(LINUX_LIBS)/include
+	cp $(LINUX_LIBS)/libzip/lib/libzip.a $@
+
+PHP := $(BUILD)/php
+php: $(OUT)/php/php85
 
 PHP_BUILT_PYTHON_LIBS := zlib bzip2 sqlite jpeg webp freetype
-$(PHP_LIBS)/bz2/.linked: $(PYTHON_LIBS)/bzip2.built
+$(LINUX_LIBS)/bz2/.linked: $(PYTHON_LIBS)/bzip2.built
 	mkdir -p $(@D)/{include,lib}
 	ln -sf $(SRC)/bzip2/bzlib.h $(@D)/include
 	ln -sf $(PYTHON_LIBS)/bzip2/libbz2.a $(@D)/lib
 	touch $@
 
-PHP_EXTENSIONS := $(addprefix --with-,libxml zlib openssl curl zip sodium jpeg webp freetype iconv bz2=$(PHP_LIBS)/bz2 mysqli=mysqlnd pdo-mysql=mysqlnd) \
+PHP_EXTENSIONS := $(addprefix --with-,libxml zlib openssl curl zip sodium jpeg webp freetype iconv bz2=$(LINUX_LIBS)/bz2 mysqli=mysqlnd pdo-mysql=mysqlnd) \
   $(addprefix --enable-,mbstring bcmath calendar exif ftp gd mysqlnd soap sockets) --without-readline --without-pear
 PHP_LIBRARIES = LIBXML_LIBS=-lxml2 OPENSSL_LIBS="-lssl -lcrypto" SQLITE_LIBS=-lsqlite3 ZLIB_LIBS=-lz CURL_LIBS="-lcurl -lssl -lcrypto -lz" ONIG_LIBS=-lonig \
   LIBZIP_LIBS="-lzip -lbz2 -lcrypto -lz" LIBSODIUM_LIBS=-lsodium PNG_LIBS="-lpng -lz" JPEG_LIBS=-ljpeg WEBP_LIBS=-lwebp FREETYPE2_LIBS="-lfreetype -lz"
-$(OUT)/php/php85: $(SRC)/php/.fetched $(addprefix $(PHP_LIBS)/,$(addprefix lib,linux.a ssl.a xml2.a onig.a sodium.a png.a curl.a zip.a) bz2/.linked) $(PHP_BUILT_PYTHON_LIBS:%=$(PYTHON_LIBS)/%.built)
+$(OUT)/php/php85: $(SRC)/php/.fetched $(addprefix $(LINUX_LIBS)/,$(addprefix lib,linux.a ssl.a xml2.a onig.a sodium.a png.a curl.a zip.a) bz2/.linked) $(PHP_BUILT_PYTHON_LIBS:%=$(PYTHON_LIBS)/%.built)
 	rm -rf $(PHP)
 	mkdir -p $(PHP) $(@D)
 	cd $(PHP)
 	PKG_CONFIG=false $(PHP_LIBRARIES) $(foreach name,LIBXML OPENSSL SQLITE ZLIB CURL ONIG LIBZIP LIBSODIUM PNG JPEG WEBP FREETYPE2,$(name)_CFLAGS=" ") \
 	ac_cv_func_fork=no php_cv_have_stack_limit=yes EXTENSION_DIR=/usr/lib/php85/modules \
-	$(SRC)/php/configure $(PHP_HOST) --prefix=/usr --program-suffix=85 --libdir=/usr/lib/php85 --datadir=/usr/share/php85 --sysconfdir=/etc/php85 --localstatedir=/var --with-layout=GNU \
+	$(SRC)/php/configure $(LINUX_HOST) --prefix=/usr --program-suffix=85 --libdir=/usr/lib/php85 --datadir=/usr/share/php85 --sysconfdir=/etc/php85 --localstatedir=/var --with-layout=GNU \
 	  --with-config-file-path=/etc/php85 --with-config-file-scan-dir=/etc/php85/conf.d $(PHP_EXTENSIONS) \
-	  $(addprefix --disable-,short-tags cgi phpdbg fiber-asm zend-signals opcache-jit) --without-pcre-jit $(PHP_TOOLS) CXX="$(SRC)/wasi-sdk/bin/clang++ --target=$(THREADS) -pthread" \
-	  CFLAGS="$(PHP_FLAGS) -DCURL_STATICLIB -DLIBXML_STATIC -DONIG_STATIC -DSODIUM_STATIC -DPHP_CAN_SUPPORT_PROC_OPEN=1 -DPHP_ON_LINUX='\"/usr/bin/php85.emulated\"'" CXXFLAGS="$(PHP_FLAGS)" \
-	  CPPFLAGS="$(addprefix -I,$(PHP_LIBS)/include $(SRC)/zlib $(SRC)/sqlite $(SRC)/jpeg/src $(PYTHON_LIBS)/jpeg $(SRC)/webp/src $(SRC)/freetype/include)" \
-	  LDFLAGS="-L$(PHP_LIBS) $(PHP_BUILT_PYTHON_LIBS:%=-L$(PYTHON_LIBS)/%) -Wl,--import-memory,--export-memory,--max-memory=4294967296,--strip-all -Wl,-z,stack-size=8388608,--stack-first" \
+	  $(addprefix --disable-,short-tags cgi phpdbg fiber-asm zend-signals opcache-jit) --without-pcre-jit $(LINUX_TOOLS) CXX="$(SRC)/wasi-sdk/bin/clang++ --target=$(THREADS) -pthread" \
+	  CFLAGS="$(LINUX_FLAGS) -DCURL_STATICLIB -DLIBXML_STATIC -DONIG_STATIC -DSODIUM_STATIC -DPHP_CAN_SUPPORT_PROC_OPEN=1 -DPHP_ON_LINUX='\"/usr/bin/php85.emulated\"'" CXXFLAGS="$(LINUX_FLAGS)" \
+	  CPPFLAGS="$(addprefix -I,$(LINUX_LIBS)/include $(SRC)/zlib $(SRC)/sqlite $(SRC)/jpeg/src $(PYTHON_LIBS)/jpeg $(SRC)/webp/src $(SRC)/freetype/include)" \
+	  LDFLAGS="-L$(LINUX_LIBS) $(PHP_BUILT_PYTHON_LIBS:%=-L$(PYTHON_LIBS)/%) $(LINUX_LINK_FLAGS)" \
 	  LIBS="-llinux -lsetjmp -lwasi-emulated-mman"
 	sed -i 's/^#define CONFIGURE_COMMAND .*/#define CONFIGURE_COMMAND ""/' main/build-defs.h
 	$(NICE) $(MAKE) -j $(JOBS) EXTRA_CFLAGS="-include linux_functions.h"

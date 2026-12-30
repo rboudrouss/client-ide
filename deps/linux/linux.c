@@ -2,11 +2,15 @@
 #include <linux_functions.h>
 #include <net/if.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <syslog.h>
 #include <unistd.h>
+#include "../../posix/linux.h"
+
+enum { SYS_tgkill = 131, SYS_gettid = 178 };
 
 #define LETTERS "abcdefghijklmnopqrstuvwxyz0123456789"
 #define LETTERS_CHOSEN 6
@@ -22,6 +26,9 @@ pid_t fork(void) { return unavailable(); }
 int initgroups(const char *name, gid_t group) { return unavailable(); }
 int setgid(gid_t group) { return unavailable(); }
 int setuid(uid_t user) { return unavailable(); }
+
+pid_t gettid(void) { return checked(ul_call(SYS_gettid)); }
+int tgkill(pid_t process, pid_t thread, int signal) { return checked(ul_call(SYS_tgkill, ul_imm(process), ul_imm(thread), ul_imm(signal))); }
 
 unsigned if_nametoindex(const char *name) {
   errno = ENODEV;
@@ -115,4 +122,31 @@ int getgrnam_r(const char *name, struct group *group, char *buffer, size_t size,
 
 int getgrgid_r(gid_t id, struct group *group, char *buffer, size_t size, struct group **result) {
   LOCKED(copy_group(getgrgid(id), group, buffer, size, result));
+}
+
+#define MAX_ARGUMENTS 256
+
+#define COLLECT(arguments, first) \
+  const char *arguments[MAX_ARGUMENTS] = { first }; \
+  va_list rest; \
+  va_start(rest, first); \
+  for (int i = 1; arguments[i - 1]; i++) { \
+    if (i == MAX_ARGUMENTS) { \
+      errno = E2BIG; \
+      return -1; \
+    } \
+    arguments[i] = va_arg(rest, const char *); \
+  }
+
+int execl(const char *path, const char *first, ...) {
+  COLLECT(arguments, first);
+  va_end(rest);
+  return execv(path, (char *const *)arguments);
+}
+
+int execle(const char *path, const char *first, ...) {
+  COLLECT(arguments, first);
+  char *const *environment = va_arg(rest, char *const *);
+  va_end(rest);
+  return execve(path, (char *const *)arguments, environment);
 }

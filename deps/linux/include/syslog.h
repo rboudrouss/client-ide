@@ -30,6 +30,9 @@
 #define LOG_LOCAL6 (22 << 3)
 #define LOG_LOCAL7 (23 << 3)
 
+#define LOG_MASK(priority) (1 << (priority))
+#define LOG_UPTO(priority) ((1 << ((priority) + 1)) - 1)
+
 #define LOG_PID 0x01
 #define LOG_CONS 0x02
 #define LOG_ODELAY 0x04
