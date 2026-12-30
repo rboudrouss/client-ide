@@ -18,3 +18,18 @@ native rust-clippy clippy-driver
 native rust-clippy cargo-clippy
 native rustfmt rustfmt
 native rustfmt cargo-fmt
+
+JAVA=/usr/lib/client-ide/java
+for program in /usr/lib/jvm/*/bin/java /usr/lib/jvm/*/bin/javac; do
+  [ -f $program ] && ! [ -L ${program%/*/*} ] && ! cmp -s $program $JAVA/launcher || continue
+  mv $program $program.jdk
+  cp $JAVA/launcher $program
+done
+archive=/usr/lib/jvm/java-25-openjdk/lib/server/classes.jsa
+if [ -f $archive ] && [ ! -L $archive ] && grep -A 1 -x P:openjdk25-jre-headless /lib/apk/db/installed | grep -qx "V:$(cat $JAVA/version)"; then
+  ln -sf $JAVA/classes.jsa $archive
+fi
+for program in /usr/lib/jvm/*/bin/*.jdk; do
+  [ -f $program ] && [ ! -e ${program%.jdk} ] && rm $program
+done
+exit 0

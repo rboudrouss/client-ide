@@ -235,6 +235,15 @@ In seconds, in Chromium 156, for a project that uses serde with its macros, serd
 | `cargo check` | 318 | 9 |
 | `rust-analyzer analysis-stats` (in Node) | 174 | 13.4 |
 
+## Java
+
+Java is Alpine's, emulated. Its archive of classes ready to use is replaced by one that also has those of the compiler (`vm/java-classes.mjs`), for the version of the JDK that was current when the image was built. `java` and `javac` go through a launcher, `guest/java/launcher.c`, that chooses the serial collector, and the fast compiler for short runs, unless the command chooses a collector.
+
+| Seconds, in Node | Alpine's | With both |
+| --- | --- | --- |
+| `javac` of `guest/java/Usual.java` | 29.0 | 11.0 |
+| `java Exit.java`, one line | 13.5 | 5.7 |
+
 ## Git
 
 `git` is built from the version that Alpine has, `tests/git/commands.sh` prints the same with both. WebAssembly has no `fork`: `deps/git/patches` starts programs with `posix_spawn`, and the automatic maintenance goes on in the background once it has told `git` that it no longer needs it. The scripts and the rarely used programs of `/usr/libexec/git-core` are still Alpine's.

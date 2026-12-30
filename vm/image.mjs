@@ -36,6 +36,7 @@ await check(`
   install -D /opt/wasm/guest/libgallium.so /tmp/root/usr/lib/client-ide/mesa/$(basename /usr/lib/libgallium-*.so)
   install -D /opt/wasm/guest/nil /tmp/root/usr/local/bin/nil
   install -D /opt/wasm/guest/proc-macro-host /tmp/root/usr/lib/client-ide/proc-macro-host
+  cp -a /opt/wasm/guest/java /tmp/root/usr/lib/client-ide/java
   install -D -m 755 /mnt/guest/native-programs /tmp/root/etc/apk/commit_hooks.d/native-programs
   install -D -m 755 /mnt/guest/apk /tmp/root/usr/local/bin/apk
   install -D -m 755 /mnt/guest/nix /tmp/root/usr/local/bin/nix
