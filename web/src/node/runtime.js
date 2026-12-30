@@ -72,10 +72,10 @@ export function createRuntime({ port, env, cwd, pid, argv, execArgv, stdin, pare
       return Reflect.set(target, name, value) || Reflect.defineProperty(target, name, { value, configurable: true, enumerable: true, writable: true });
     },
   });
-  runtime.loader = new Loader({ listings: new Listings(bridge), fs: modules.fs, modules, globals: { ...globals, global, globalThis: global }, conditions, external, useLinux, loadNative: (filename) => createAddon(runtime, filename) });
+  const inherited = Object.fromEntries(INHERITED.map((name) => [name, bind(name, globalThis[name])]));
+  runtime.loader = new Loader({ listings: new Listings(bridge), fs: modules.fs, modules, globals: { ...inherited, ...globals, global, globalThis: global }, conditions, external, useLinux, loadNative: (filename) => createAddon(runtime, filename) });
   if (program) {
     runtime.loader.replaceConstructors();
-    const inherited = Object.fromEntries(INHERITED.map((name) => [name, bind(name, globalThis[name])]));
     for (const [name, value] of Object.entries({ ...inherited, ...globals, global })) if (value) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
     hideOwnFrames();
   }
