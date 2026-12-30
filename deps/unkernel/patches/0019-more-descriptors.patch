@@ -1,0 +1,49 @@
+--- a/guest/src/kwwasi.c
++++ b/guest/src/kwwasi.c
+@@ -96,8 +96,9 @@
+  *   could write past its buffer into this process's heap, and the program
+  *   would hang or fail later, somewhere else. Not on the list: what would
+  *   act on this process instead of the program (fork, clone, execve, exit,
+- *   mmap, brk, rt_sigaction, prctl, seccomp, setrlimit, and set*id, which
+- *   as a bare system call changes one thread), and what WASI has (read,
++ *   mmap, brk, rt_sigaction, prctl, seccomp, setrlimit except for more
++ *   descriptors, and set*id, which as a bare system call changes one
++ *   thread), and what WASI has (read,
+  *   write, lseek...: a descriptor works in both). An ioctl or fcntl is
+  *   listed by its command.
+  * - An argument is a number, or a buffer that the kernel reads (in),
+@@ -284,6 +285,7 @@
+ #include <sys/file.h>
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
++#include <sys/resource.h>
+ #include <sys/socket.h>
+ #include <sys/stat.h>
+ #include <sys/statfs.h>
+@@ -1321,6 +1323,7 @@
+ 	{ SYS_getpriority, 2, 0, ANY, { I, I } },
+ 	{ SYS_setpriority, 3, 0, ANY, { I, I, I } },
+ 	{ SYS_getrusage, 2, 0, ANY, { I, OUT(144) } },
++	{ SYS_prlimit64, 4, 0, RLIMIT_NOFILE, { I, I, IN(16), OUT(16) } }, /* the soft limit, not below what it is */
+ 	{ SYS_prlimit64, 4, 0, ANY, { I, I, NUL, OUT(16) } }, /* reads only: this process needs its own limits */
+ 	{ SYS_times, 1, 0, ANY, { OUT(32) } },
+ 	{ SYS_getcwd, 2, 1, ANY, { OUTN(1, 1), I } },
+@@ -1876,6 +1879,18 @@
+ 	case SYS_epoll_pwait:
+ 		ret = do_epoll_pwait(fd, p[1], (int)v[2], (int)v[3]);
+ 		break;
++	case SYS_prlimit64:
++		if (p[2]) {
++			struct rlimit now, set;
++
++			memcpy(&set, p[2], sizeof(set));
++			if (fd && fd != getpid())
++				return EPERM;
++			if (getrlimit(RLIMIT_NOFILE, &now) < 0 || set.rlim_cur < now.rlim_cur || set.rlim_max < now.rlim_max)
++				return EPERM;
++		}
++		ret = raw(syscall(nr, v[0], v[1], v[2], v[3]));
++		break;
+ 	case SYS_flock:
+ 		ret = do_lock(nr, fd, (int)v[1] | LOCK_NB, NULL, !(v[1] & LOCK_NB));
+ 		break;

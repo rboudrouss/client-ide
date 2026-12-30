@@ -196,8 +196,7 @@ int getrlimit(int resource, struct rlimit *limit) {
 }
 
 int setrlimit(int resource, const struct rlimit *limit) {
-  errno = ENOSYS;
-  return -1;
+  return checked(ul_call(SYS_prlimit64, ul_imm(0), ul_imm(resource), ul_in(limit, sizeof *limit), ul_imm(0)));
 }
 
 int getrusage(int who, struct rusage *usage) {

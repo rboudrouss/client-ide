@@ -358,6 +358,11 @@ int main(int argc, char **argv) {
         "a child starts in the current directory");
   struct rlimit limit;
   check(!getrlimit(RLIMIT_NOFILE, &limit) && limit.rlim_cur >= 256 && limit.rlim_cur <= limit.rlim_max, "getrlimit");
+  struct rlimit raised = { limit.rlim_max, limit.rlim_max };
+  check(!setrlimit(RLIMIT_NOFILE, &raised) && !getrlimit(RLIMIT_NOFILE, &limit) && limit.rlim_cur == limit.rlim_max && !shell("[ $(ulimit -n) = $(ulimit -Hn) ]"),
+        "more descriptors");
+  raised.rlim_cur = 100;
+  check(setrlimit(RLIMIT_NOFILE, &raised) && errno == EPERM, "never fewer");
   check(getpid() > 1 && getppid() > 1, "getpid");
   check_files();
   check_signals();
