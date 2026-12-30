@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go rust zig php git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go rust zig php curl git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go rust zig php git apk busybox sqlite image site
+all: unkernel llvm ocaml python go rust zig php curl git apk busybox sqlite image site
 
 -include config.mk
 
@@ -1004,6 +1004,14 @@ $(LINUX_LIBS)/libzip.a: $(SRC)/libzip/.fetched $(LINUX_LIBS)/libssl.a $(PYTHON_L
 	cp $(SRC)/libzip/lib/zip.h $(LINUX_LIBS)/libzip/zipconf.h $(LINUX_LIBS)/include
 	cp $(LINUX_LIBS)/libzip/lib/libzip.a $@
 
+curl: $(OUT)/bin/curl
+
+$(OUT)/bin/curl: $(LINUX_LIBS)/libcurl.a
+	mkdir -p $(@D)
+	$(NICE) $(MAKE) -j $(JOBS) -C $(LINUX_LIBS)/curl/src CFLAGS="$(LINUX_FLAGS) -include linux_functions.h -DCURL_STATICLIB" \
+	  LDFLAGS="$(addprefix -L,$(LINUX_LIBS) $(PYTHON_LIBS)/zlib) $(LINUX_LINK_FLAGS)"
+	cp $(LINUX_LIBS)/curl/src/curl $@
+
 PHP := $(BUILD)/php
 php: $(OUT)/php/php85
 
@@ -1296,7 +1304,7 @@ $(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
 	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
 	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85 $(OUT)/bin/curl
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched

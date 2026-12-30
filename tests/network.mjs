@@ -10,6 +10,9 @@ const GROUPS = {
     ['curl -sS https://test.example/big | tr -d a | wc -c && curl -sS https://test.example/big | wc -c', /^0\n20000000\n$/],
     ['curl -sS https://test.example/compressed | wc -c && curl -sSI https://test.example/compressed', /^1000\n(?!.*content-length)/s],
     ['curl -sS -X POST https://test.example/empty https://test.example/a', /"method":"POST"/],
+    ['cd /tmp && curl -sS https://test.example/big | head -c 5000000 > big && curl -sS -T big https://test.example/up | wc -c && curl -sSfO https://test.example/big && wc -c < big', /^50000\d\d\n20000000\n$/],
+    ['curl --version', /^curl .*OpenSSL.*HTTPS/s],
+    ['curl -sS http://127.0.0.1:1 2>&1 || true', /Could not connect/],
     ['wget -qO- https://test.example/a', /test.example/],
     [`/usr/bin/python3 -c 'import urllib.request as r; print(r.urlopen("https://test.example/py").read())'`, /test.example\/py/],
     ['cd /tmp && git clone -q --depth 1 https://github.com/rboudrouss/C_of_ocaml.git && ls C_of_ocaml', /README/],
@@ -34,6 +37,7 @@ const answer = async ({ method, url, headers, body }) => {
 };
 const { backend, certificate } = await createHttpNetwork(answer, { log: (error) => console.log('tls:', error.message) });
 const { vm, run } = await startVm({ out, net: backend, certificate, packages, memoryMiB: 4096 });
+if (packages.includes('curl')) await run('ln -sf /opt/wasm/bin/curl /usr/bin/curl', { user: 'root' });
 
 let failures = 0;
 const test = async (command, expected) => {
