@@ -1,0 +1,79 @@
+--- a/guest/src/kwwasi.c
++++ b/guest/src/kwwasi.c
+@@ -168,8 +168,10 @@
+  *   taken. Signals that come before that call end it together, a later one
+  *   ends another. A program with an event loop, or a thread that waits for
+  *   signals, polls the descriptor R_SIGFD gives instead: an eventfd that is
+- *   readable while a caught signal is not taken (sig_sync()). That holds for the program's own thread; other wasm
+- *   threads are not interrupted. SIGCHLD always has a handler (for wait4),
++ *   readable while a caught signal is not taken (sig_sync()). That holds for
++ *   the program's own thread; another wasm thread is interrupted by a signal
++ *   sent to it alone (tgkill), which it lets in only while it waits
++ *   (wait_fds()). SIGCHLD always has a handler (for wait4),
+  *   so it can be caught, not ignored; the signals of a fault (SIGSEGV...)
+  *   can be neither.
+  * - A child (do_spawn_proc()) is posix_spawn()'s: a program cannot fork, as
+@@ -374,6 +376,8 @@
+  * pays nothing for threads.
+  */
+ static __thread int sock = -1, thread_conn;
++/* A signal came to this wasm thread, and has ended no call yet. */
++static __thread volatile sig_atomic_t thread_rang;
+ /* The program's token, from MODULE. */
+ static uint8_t token[TOKEN];
+ /* The program's "/" while its paths are resolved (resolve()), else -1; and "/" for those that go there. */
+@@ -704,7 +708,10 @@
+ 
+ 	if (sig_caught & bit) {
+ 		sig_pending |= bit;
+-		sig_new |= bit;
++		if (thread_conn)
++			thread_rang = 1;
++		else
++			sig_new |= bit;
+ 		if (sig_fd >= 0)
+ 			(void)!write(sig_fd, &one, sizeof(one));
+ 	}
+@@ -797,7 +804,18 @@
+ 			last = left <= INT32_MAX;
+ 			ms = last ? left : INT32_MAX;
+ 		}
+-		k = poll(p, n + 1 + sig, ms);
++		if (thread_conn && linux_mode) {
++			sigset_t none;
++
++			sigemptyset(&none);
++			k = ppoll(p, n + 1, ms < 0 ? NULL : &(struct timespec){ ms / 1000, ms % 1000 * 1000000l }, &none);
++			if (k < 0 && errno == EINTR && thread_rang) {
++				thread_rang = 0;
++				return -EINTR;
++			}
++		} else {
++			k = poll(p, n + 1 + sig, ms);
++		}
+ 		if (k < 0 && errno == EINTR)
+ 			continue;
+ 		if (k < 0)
+@@ -1331,6 +1349,7 @@
+ 	{ SYS_fchdir, 1, 0, ANY, { F } },
+ 	/* Others. */
+ 	{ SYS_kill, 2, 0, ANY, { I, I } },
++	{ SYS_tgkill, 3, 0, ANY, { I, I, I } },
+ 	{ SYS_wait4, 4, 0, ANY, { I, OUT(4), I, OUT(144) } },
+ 	{ SYS_pidfd_open, 2, 0, ANY, { I, I } },
+ 	{ SYS_pidfd_send_signal, 4, 0, ANY, { F, I, NUL, I } },
+@@ -2912,8 +2931,14 @@
+ 	struct spawn *sp = p;
+ 	struct buf f = { 0 };
+ 	int s = connect_host();
++	sigset_t held;
+ 
+ 	thread_conn = 1;
++	/* wait_fds() lets them in. Without those two, a background job that uses its terminal would fail, not stop. */
++	sigfillset(&held);
++	sigdelset(&held, SIGTTIN);
++	sigdelset(&held, SIGTTOU);
++	pthread_sigmask(SIG_SETMASK, &held, NULL);
+ 	if (s < 0) {
+ 		sp->err = errno;
+ 		sem_post(&sp->done);
