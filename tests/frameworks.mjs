@@ -6,7 +6,7 @@ const APPLICATIONS = {
   Express: ['server.js', heading('Messages')],
   FastAPI: ['main.py', (frame) => frame.getByText('Open /docs to try')],
   Flask: ['app.py', heading('Messages')],
-  Laravel: ['web.php', (frame) => frame.getByText('Laravel').first()],
+  Laravel: ['web.php', (frame) => frame.getByText('get started')],
   React: ['App.jsx', heading('Hello from React')],
   Slim: ['index.php', heading('Messages')],
   Svelte: ['App.svelte', heading('Hello from Svelte')],
