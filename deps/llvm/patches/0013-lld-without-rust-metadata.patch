@@ -1,0 +1,87 @@
+--- a/lld/ELF/InputFiles.cpp
++++ b/lld/ELF/InputFiles.cpp
+@@ -19,6 +19,7 @@
+ #include "lld/Common/DWARF.h"
+ #include "llvm/ADT/CachedHashString.h"
+ #include "llvm/ADT/STLExtras.h"
++#include "llvm/ADT/ScopeExit.h"
+ #include "llvm/LTO/LTO.h"
+ #include "llvm/Object/IRObjectFile.h"
+ #include "llvm/Support/AArch64AttributeParser.h"
+@@ -216,6 +217,60 @@
+ 
+ InputFile::~InputFile() {}
+ 
++#ifdef __wasi__
++// Without mmap, a file is read whole: leave out the metadata of a Rust library,
++// most of its size, which only the compiler uses.
++static ErrorOr<std::unique_ptr<MemoryBuffer>> readRustLibrary(StringRef path) {
++  constexpr uint64_t headerSize = 60, elfHeader = 4096, elfTables = 65536;
++  Expected<sys::fs::file_t> file = sys::fs::openNativeFileForRead(path);
++  if (!file)
++    return errorToErrorCode(file.takeError());
++  scope_exit close([&] { sys::fs::closeFile(*file); });
++  sys::fs::file_status status;
++  if (std::error_code ec = sys::fs::status(*file, status))
++    return ec;
++  uint64_t size = status.getSize();
++  auto buffer = WritableMemoryBuffer::getNewUninitMemBuffer(size, path);
++  if (!buffer)
++    return errc::not_enough_memory;
++  auto read = [&](uint64_t from, uint64_t to) {
++    while (from < to) {
++      Expected<size_t> got = sys::fs::readNativeFileSlice(
++          *file, buffer->getBuffer().slice(from, to - from), from);
++      if (!got || !*got) {
++        consumeError(got.takeError());
++        return false;
++      }
++      from += *got;
++    }
++    return true;
++  };
++
++  uint64_t unread = 0;
++  for (uint64_t at = 8; at + headerSize < size;) {
++    if (!read(at, at + headerSize))
++      return errc::io_error;
++    StringRef header(buffer->getBufferStart() + at, headerSize);
++    uint64_t length;
++    if (header.substr(48, 10).rtrim().getAsInteger(10, length))
++      break;
++    uint64_t start = at + headerSize, end = start + length;
++    if (end > size)
++      break;
++    if (header.starts_with("lib.rmeta/") && length > elfHeader + elfTables) {
++      if (!read(unread, start + elfHeader))
++        return errc::io_error;
++      unread = end - elfTables;
++      break;
++    }
++    at = end + (end & 1);
++  }
++  if (!read(unread, size))
++    return errc::io_error;
++  return std::unique_ptr<MemoryBuffer>(std::move(buffer));
++}
++#endif
++
+ std::optional<MemoryBufferRef> elf::readFile(Ctx &ctx, StringRef path) {
+   llvm::TimeTraceScope timeScope("Load input files", path);
+ 
+@@ -250,8 +305,15 @@
+   Log(ctx) << path;
+   ctx.arg.dependencyFiles.insert(llvm::CachedHashString(path));
+ 
++#ifdef __wasi__
++  auto mbOrErr = path.ends_with(".rlib")
++                     ? readRustLibrary(path)
++                     : MemoryBuffer::getFile(path, /*IsText=*/false,
++                                             /*RequiresNullTerminator=*/false);
++#else
+   auto mbOrErr = MemoryBuffer::getFile(path, /*IsText=*/false,
+                                        /*RequiresNullTerminator=*/false);
++#endif
+   if (auto ec = mbOrErr.getError()) {
+     ErrAlways(ctx) << "cannot open " << path << ": " << ec.message();
+     return std::nullopt;
