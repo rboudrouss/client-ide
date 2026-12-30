@@ -1,6 +1,6 @@
 import { openIde } from './browser.mjs';
 
-const { page, test, inGuest, untilFile, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
+const { page, test, palette, inGuest, untilFile, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 const CRATE = '/home/user/rust/hello-rust';
 const INSTALLED = 240_000;
 const code = page.locator('.editor-instance .view-lines');
@@ -21,6 +21,28 @@ const MACRO = `use proc_macro::TokenStream;
 pub fn named(input: TokenStream) -> TokenStream {
     let name = input.into_iter().nth(1).unwrap();
     format!("impl {name} {{ fn name() -> &'static str {{ \\"{name}\\" }} }}").parse().unwrap()
+}
+`;
+
+const TESTED = `fn main() {
+    println!("{}", double(2));
+}
+
+fn double(value: u32) -> u32 {
+    2 * value
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn twice() {
+        assert_eq!(super::double(2), 4);
+    }
+
+    #[test]
+    fn wrong() {
+        assert_eq!(super::double(2), 5);
+    }
 }
 `;
 
@@ -75,6 +97,16 @@ await test('it formats, and clippy finds what is careless', async () => {
 await test('the native cargo downloads packages', async () => {
   const { stderr } = await inGuest(`cd ${CRATE} && cargo add itoa ryu && cargo fetch && ls ~/.cargo/registry/src/*/itoa-*/src/lib.rs`);
   if (!/Downloaded itoa v/.test(stderr)) throw new Error(stderr);
+});
+await test('its tests are in the Testing view', async () => {
+  const inTree = (name) => page.locator('.test-explorer').getByRole('treeitem', { name }).first();
+  await inGuest(`cat > ${CRATE}/src/main.rs`, TESTED);
+  await page.locator('.activitybar').getByRole('tab', { name: /^Testing/ }).click();
+  await inTree(/hello_rust/).waitFor({ timeout: 60_000 });
+  await palette('Test: Run All Tests');
+  await inTree(/hello_rust.*Failed/).waitFor({ timeout: INSTALLED });
+  await page.locator('.editor-instance').getByText('Test Failed').waitFor();
+  for (const name of ['wrong', 'twice']) await page.locator('.testing-output-tree, .test-output-peek-tree').getByText(name).first().waitFor();
 });
 await test('it has nothing to say about its settings', async () => {
   await page.locator('.statusbar').getByText('rust-analyzer').hover();
