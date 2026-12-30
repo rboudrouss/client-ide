@@ -1,10 +1,12 @@
 export const HOME = '/home/user';
 export const OPENGL_DRIVER = `${HOME}/.local/state/client-ide/opengl-driver`;
 const PARALLELISM = String(navigator.hardwareConcurrency);
+const COMPILERS_THAT_FIT_IN_MEMORY = String(Math.min(navigator.hardwareConcurrency, 8));
 
 export const ENVIRONMENT = {
   HOME,
   PATH: `${HOME}/.local/bin:${HOME}/.cargo/bin:${HOME}/go/bin:${HOME}/.nix-profile/bin:/opt/wasm/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
+  CARGO_BUILD_JOBS: COMPILERS_THAT_FIT_IN_MEMORY,
   DUNE_JOBS: PARALLELISM,
   GOFLAGS: `-p=${PARALLELISM}`,
   NPM_CONFIG_PREFIX: `${HOME}/.local`,
