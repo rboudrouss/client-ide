@@ -2,15 +2,18 @@ import { openIde } from './browser.mjs';
 
 const heading = (name) => (frame) => frame.getByRole('heading', { name });
 const APPLICATIONS = {
+  Django: ['urls.py', (frame) => frame.getByText('The install worked successfully!')],
   Express: ['server.js', heading('Messages')],
   FastAPI: ['main.py', (frame) => frame.getByText('Open /docs to try')],
   Flask: ['app.py', heading('Messages')],
+  Laravel: ['web.php', (frame) => frame.getByText('Laravel').first()],
   React: ['App.jsx', heading('Hello from React')],
   Slim: ['index.php', heading('Messages')],
   Svelte: ['App.svelte', heading('Hello from Svelte')],
   'Three.js': ['main.js', (frame) => frame.locator('canvas[data-engine^="three"]')],
   Vue: ['App.vue', heading('Hello from Vue')],
 };
+const GENERATED = ['Django', 'Laravel'];
 const names = process.env.FRAMEWORKS?.split(',') ?? Object.keys(APPLICATIONS);
 const { page, test, until, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 
@@ -27,11 +30,15 @@ for (const name of names) {
   await test(`an application in ${name} starts and is shown`, async () => {
     await page.goto(new URL(`/?language=${name}`, page.url()).href);
     await guestReady();
-    await page.getByRole('tab', { name: file }).waitFor({ timeout: 60_000 });
-    await page.waitForTimeout(1500);
+    const opened = page.getByRole('tab', { name: file }).waitFor({ timeout: 240_000 });
+    opened.catch(() => {});
+    if (!GENERATED.includes(name)) await opened;
+    await terminal.waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(GENERATED.includes(name) ? 15_000 : 1500);
     await terminal.click();
     await page.keyboard.press('Enter');
-    await page.locator('.notifications-toasts').getByRole('button', { name: 'Open Preview' }).click({ timeout: 120_000 });
+    await page.locator('.notifications-toasts').getByRole('button', { name: 'Open Preview' }).click({ timeout: 240_000 });
+    await opened;
     await until(() => isShown(content), 60_000);
   });
 }

@@ -27,6 +27,16 @@ async function writeExample({ file, content, files }) {
   }
 }
 
+const openFile = (file) => vscode.commands.executeCommand('vscode.open', vscode.Uri.file(`${PROJECT}/${file}`));
+
+function openOnceCreated(file) {
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.workspace.workspaceFolders[0], file));
+  watcher.onDidCreate(() => {
+    watcher.dispose();
+    openFile(file);
+  });
+}
+
 const INTERRUPTED = /Failed to fetch/;
 
 const installExtension = (id) => repeated(() => vscode.commands.executeCommand('workbench.extensions.installExtension', id), (error) => INTERRUPTED.test(error.message));
@@ -44,9 +54,13 @@ async function installLanguage(guest, language) {
 
 export async function addLanguage(guest, language) {
   await installLanguage(guest, language);
+  if (language.command) {
+    openOnceCreated(language.file);
+    return void proposeInTerminal(language.command);
+  }
   await writeExample(language);
   if (!isPage(language.file) && isRunnable(language.file)) proposeInTerminal(await exampleCommand(language));
-  await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(`${PROJECT}/${language.file}`));
+  await openFile(language.file);
   if (isPage(language.file)) await openPage(guest, language.file);
 }
 
