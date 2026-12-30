@@ -1,0 +1,305 @@
+--- a/js/core/wasi-exec.ts
++++ b/js/core/wasi-exec.ts
+@@ -60,6 +60,7 @@
+ // not keep, and kwwasi exits with an error (126).
+ 
+ import type { Shm } from "./shm.ts";
++import { KEPT_DESCRIPTORS, newPages } from "./wasi-pages.ts";
+ import type { Vsock, VsockConnection, VsockListener } from "./vsock.ts";
+ import {
+ 	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, CH_SIGNAL, CH_SPAWNED, channelRoom, CH_AT_SIGNAL, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, EV_SIGNAL, FILES, FILES_NOT_HERE, H_CPU, H_REPLY, hostClockNs, LANE_BYTES, LANE_REPLY, laneControl,
+@@ -135,6 +136,11 @@
+ 	 */
+ 	files?: WasiFiles;
+ 	/**
++	 * How many bytes of the system's files to keep at most for the programs
++	 * that read them again (wasi-pages.ts; 0: none). Needs the shared path.
++	 */
++	keep?: number;
++	/**
+ 	 * The machine's shm: requests go through its memory while kwwasi listens
+ 	 * there (kwwasi.c, struct lane), once laneSetup ran in the guest.
+ 	 */
+@@ -289,7 +295,7 @@
+ 		imports.set(mod, new URL(url).href);
+ 	}
+ 	const lanes = shared && opts.shm ? new LanePool(opts.shm) : undefined;
+-	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, imports, lanes, files: shared ? opts.files : undefined, programs: new Map() };
++	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, imports, lanes, files: shared ? opts.files : undefined, pages: shared && opts.keep !== 0 ? newPages(opts.keep ?? KEPT_BYTES) : undefined, programs: new Map() };
+ 	const listener: VsockListener = vsock.listen(port, (conn) => {
+ 		void accept(conn, ctx).catch((e) => log(`[wasi] ${errorText(e)}`));
+ 	});
+@@ -371,6 +377,7 @@
+ const nsToMs = (ns: bigint) => Number(ns) / 1e6;
+ 
+ interface RunContext {
++	pages: SharedArrayBuffer | undefined;
+ 	files: WasiFiles | undefined;
+ 	log: (msg: string) => void;
+ 	maxModule: number;
+@@ -784,7 +791,7 @@
+ 	const umask = ids.pop()!;
+ 	const files = ctx.files && { roots: ctx.files.roots(), cwd: utf8d.decode(cwd) };
+ 	const own = files?.roots.length ? ctx.files!.open({ cwd: files.cwd, umask, uid: ids[3]! }) : undefined;
+-	prog = new Program(ctx, hex(token), name, compiled, { args, env, preopens, clock, imports, files: own && files, linux: linux ? { ids, cwd } : undefined }, memory, own);
++	prog = new Program(ctx, hex(token), name, compiled, { args, env, preopens, clock, imports, files: own && files, pages: ctx.pages && ids[3] ? { memory: ctx.pages, closed: memory && new SharedArrayBuffer(KEPT_DESCRIPTORS * 4) } : undefined, linux: linux ? { ids, cwd } : undefined }, memory, own);
+ 	prog.run(link);
+ }
+ 
+@@ -1080,12 +1087,14 @@
+ 	}
+ }
+ 
++/** Default for WasiExecOptions.keep. */
++const KEPT_BYTES = 512 << 20;
+ /** How long this thread answers requests on files in a row (ms), and how many times it looks for the next one. */
+ const FILES_TURN_MS = 4, FILES_SPINS = 400;
+ const pause: (() => void) | undefined = (Atomics as { pause?: () => void }).pause;
+ 
+ /** What every thread's "start" brings of its program's START. */
+-type ProgramStart = Pick<Extract<WasiToProgram, { t: "start" }>, "args" | "env" | "preopens" | "clock" | "imports" | "files" | "linux">;
++type ProgramStart = Pick<Extract<WasiToProgram, { t: "start" }>, "args" | "env" | "preopens" | "clock" | "imports" | "files" | "pages" | "linux">;
+ 
+ /** One of a program's threads: its connection and its worker (tid 0: the program's own, `_start`). */
+ interface Part {
+--- /dev/null
++++ b/js/core/wasi-pages.ts
+@@ -0,0 +1,110 @@
++/**
++ * What the programs read of the system's files, kept in memory that they all
++ * share: each run of a compiler reads the same libraries, through a kernel
++ * that is one for all of them. Only for files that the program's user cannot
++ * change: root replaces them, by files with another number.
++ */
++
++const PAGE = 1 << 16;
++const FILES = 4096, FILE_WORDS = 16, KEY_WORDS = 5, PROBES = 32;
++/** Where the files' entries and the pages' states are, after the count of the pages taken. */
++const ENTRIES = 64, STATES = ENTRIES + FILES * FILE_WORDS * 4, FIRST_PAGE = 8;
++const FREE = 0, KNOWN = 2, STARTING = 1;
++/** An entry: its state, its first page (0: there was no room), then the key. */
++const E_STATE = 0, E_PAGE = 1, E_KEY = 2;
++
++/** The descriptors followed (kept files are looked up by descriptor), and the least read worth it. */
++export const KEPT_DESCRIPTORS = 1024, KEPT_LEAST = 1 << 15;
++
++export function newPages(bytes: number): SharedArrayBuffer | undefined {
++	try {
++		return new SharedArrayBuffer(FIRST_PAGE * PAGE, { maxByteLength: bytes });
++	} catch {
++		return undefined;
++	}
++}
++
++export class KeptFile {
++	readonly size: number;
++	#states: Uint8Array;
++	#bytes: Uint8Array;
++
++	constructor(memory: SharedArrayBuffer, page: number, size: number) {
++		this.size = size;
++		this.#states = new Uint8Array(memory, STATES + page, Math.ceil(size / PAGE));
++		this.#bytes = new Uint8Array(memory, page * PAGE, size);
++	}
++
++	/** The first run of bytes to read before `from`..`to` are there: whole pages. */
++	missing(from: number, to: number): [number, number] | undefined {
++		const end = Math.ceil(to / PAGE);
++		let first = Math.floor(from / PAGE);
++		while (first < end && Atomics.load(this.#states, first)) first++;
++		if (first === end) return undefined;
++		let last = first;
++		while (last < end && !Atomics.load(this.#states, last)) last++;
++		return [first * PAGE, Math.min(last * PAGE, this.size)];
++	}
++
++	/** Keep the pages that `bytes`, read at the page `at`, have whole: how many bytes. */
++	put(at: number, bytes: Uint8Array): number {
++		const end = at + bytes.length, whole = end >= this.size ? this.size : end - end % PAGE;
++		this.#bytes.set(bytes.subarray(0, whole - at), at);
++		for (let page = at / PAGE; page * PAGE < whole; page++) Atomics.store(this.#states, page, 1);
++		return whole - at;
++	}
++
++	read(from: number, to: number): Uint8Array {
++		return this.#bytes.subarray(from, to);
++	}
++}
++
++export class Pages {
++	#memory: SharedArrayBuffer;
++	#words: Int32Array;
++
++	constructor(memory: SharedArrayBuffer) {
++		this.#memory = memory;
++		this.#words = new Int32Array(memory, 0, STATES / 4);
++	}
++
++	/** The first of the pages for `size` bytes; 0: there is no room. */
++	#take(size: number): number {
++		const pages = Math.ceil(size / PAGE), most = this.#memory.maxByteLength / PAGE;
++		if (pages > most / 4) return 0;
++		const page = FIRST_PAGE + Atomics.add(this.#words, 0, pages);
++		if (page + pages > most) {
++			Atomics.sub(this.#words, 0, pages);
++			return 0;
++		}
++		while (this.#memory.byteLength < (page + pages) * PAGE) {
++			try {
++				this.#memory.grow((page + pages) * PAGE);
++			} catch {
++				// Another thread made it larger meanwhile, or there is no memory left.
++				if (this.#memory.byteLength < (page + pages) * PAGE) return 0;
++			}
++		}
++		return page;
++	}
++
++	/** The file with that key (its device, number, size and times), which starts empty; undefined: it cannot be kept. */
++	find(key: BigInt64Array): KeptFile | undefined {
++		const size = Number(key[2]), words = this.#words, asked = new Int32Array(key.buffer, key.byteOffset, KEY_WORDS * 2);
++		for (let i = 0; i < PROBES; i++) {
++			const entry = ENTRIES / 4 + (Number(BigInt.asUintN(32, key[1]!)) + i) % FILES * FILE_WORDS;
++			if (Atomics.compareExchange(words, entry + E_STATE, FREE, STARTING) === FREE) {
++				words.set(asked, entry + E_KEY);
++				words[entry + E_PAGE] = this.#take(size);
++				Atomics.store(words, entry + E_STATE, KNOWN);
++				Atomics.notify(words, entry + E_STATE);
++			}
++			// Not for long: the program that starts it may have been ended.
++			Atomics.wait(words, entry + E_STATE, STARTING, 20);
++			if (Atomics.load(words, entry + E_STATE) !== KNOWN || asked.some((word, j) => words[entry + E_KEY + j] !== word)) continue;
++			const page = words[entry + E_PAGE]!;
++			return page ? new KeptFile(this.#memory, page, size) : undefined;
++		}
++		return undefined;
++	}
++}
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -64,6 +64,8 @@
+ // program (wasi-exec.ts, WorkerPool).
+ // Universal: no node: imports, no DOM.
+ 
++import { KEPT_DESCRIPTORS, KEPT_LEAST, Pages, type KeptFile } from "./wasi-pages.ts";
++
+ /** @internal kwwasi.c's protocol version and the frames the owner handles. */
+ export const WASI_PROTOCOL_VERSION = 4;
+ export const OP_START = 1;
+@@ -206,7 +208,26 @@
+ const AT_FDCWD = -100 >>> 0;
+ /** The system calls on a path whose first argument is its directory, and that on a path alone. */
+ const PATH_CALLS = new Set([34, 48, 53, 54, 56, 79]), SYS_statfs = 43;
+-const SYS_inotify_add_watch = 27, SYS_fcntl = 25, SYS_chdir = 49, SYS_fchdir = 50, SYS_openat = 56, SYS_lseek = 62, SYS_ppoll = 73, SYS_umask = 166;
++const SYS_fstat = 80, STAT_BYTES = 128;
++/** For how long a kept file is taken to be as it was: root may still write to it (ms). */
++const KEPT_MS = 500;
++const SYS_inotify_add_watch = 27, SYS_fcntl = 25, SYS_chdir = 49, SYS_fchdir = 50, SYS_openat = 56, SYS_ppoll = 73, SYS_umask = 166;
++
++/** The descriptors that a request closes. */
++function closes(op: number, payload: Uint8Array): number[] | undefined {
++	const u32 = (at: number) => new DataView(payload.buffer, payload.byteOffset, payload.length).getUint32(at, true);
++	if (op === R_CLOSE) return [u32(0)];
++	if (op === R_RENUMBER) return [u32(0), u32(4)];
++	if (op !== R_SYSCALL) return undefined;
++	const nr = u32(0);
++	return nr === SYS_close ? [u32(16)] : nr === SYS_dup3 ? [u32(32)] : undefined;
++}
++
++/** @internal The files kept for all programs (wasi-pages.ts), and a threaded program's count of the times that each descriptor was closed. */
++export interface WasiPages {
++	memory: SharedArrayBuffer;
++	closed?: SharedArrayBuffer;
++}
+ 
+ /** @internal A program's lane: a /dev/shm file in the kernel's shared memory, by runs of consecutive pages (kwwasi.c, struct lane). */
+ export interface WasiLane {
+@@ -561,6 +582,7 @@
+ 		clock: ProgramClock;
+ 		/** A threaded program's CPU words (CPU_DONE, CPU_LIVE). */
+ 		cpu?: SharedArrayBuffer;
++		pages?: WasiPages;
+ 		/** The directories whose files the embedder answers for (WasiExecOptions.files), and the cwd. */
+ 		files?: { roots: string[]; cwd: string };
+ 		/** START's pid, ppid, uid, euid, gid, egid and cwd, for a program that imports LINUX_MODULE. */
+@@ -690,6 +712,10 @@
+ 	/** This thread sees kwwasi's EV_SIGNAL in CH_SIGNAL (the shared path, the program's own thread); else #sigtake() asks. */
+ 	#sigHint = false;
+ 	#files: { roots: string[]; cwd: string } | undefined;
++	#pages: Pages | undefined;
++	/** How many times each descriptor was closed, by any thread, and the files kept that descriptors are open on. */
++	#closed: Int32Array = new Int32Array(0);
++	#kept = new Map<number, { closed: number; until: number; file: KeptFile | undefined }>();
+ 	/** The next thread that this one spawns waits for a signal (CH_AT_SIGNAL). */
+ 	#atSignal = false;
+ 
+@@ -739,6 +765,10 @@
+ 		this.#linux = start.linux;
+ 		// Another thread may change the directory: the owner knows it.
+ 		this.#files = this.#ch && start.files && (start.cpu ? { roots: start.files.roots, cwd: FILES_CWD } : start.files);
++		if (this.#ch && start.pages) {
++			this.#pages = new Pages(start.pages.memory);
++			this.#closed = start.pages.closed ? new Int32Array(start.pages.closed) : new Int32Array(KEPT_DESCRIPTORS);
++		}
+ 		this.#sigHint = !!this.#ctl && !thread;
+ 		this.#clock = start.clock;
+ 		this.#realBase = originNs + start.clock.real;
+@@ -805,9 +835,58 @@
+ 	 * once, into the channel or the frame.
+ 	 */
+ 	#call(op: number, req: Enc, tail?: Uint8Array[]): Maybe<Reply> {
++		if (this.#pages) {
++			const payload = req.payload();
++			if (op === R_PREAD) {
++				const reply = this.#fromPages(payload);
++				if (reply) return reply;
++			} else {
++				const closed = closes(op, payload);
++				if (closed) {
++					// Before too: from here on the number is of no file.
++					this.#forget(closed);
++					const reply = this.#callFiles(op, req, tail);
++					this.#forget(closed);
++					return reply;
++				}
++			}
++		}
++		return this.#callFiles(op, req, tail);
++	}
++	#callFiles(op: number, req: Enc, tail?: Uint8Array[]): Reply | Promise<Reply> {
+ 		if (!this.#files) return this.#guest(op, req, tail);
+ 		return this.#fromFiles(op, req.payload(), tail) ?? this.#numbered(op, req.payload(), this.#guest(op, req, tail) as Reply);
+ 	}
++	#forget(closed: number[]): void {
++		for (const fd of closed) if (fd < KEPT_DESCRIPTORS) Atomics.add(this.#closed, fd, 1);
++	}
++	/** A read of a file that is kept, or undefined. */
++	#fromPages(payload: Uint8Array): Reply | undefined {
++		const dv = new DataView(payload.buffer, payload.byteOffset, payload.length);
++		const u32 = (at: number) => dv.getUint32(at, true);
++		const fd = u32(0), room = u32(4), offset = Number(dv.getBigInt64(8, true));
++		if (fd >= KEPT_DESCRIPTORS || offset < 0 || (!offset && room < KEPT_LEAST) || (this.#files && fd >= FILES_FIRST && fd < FILES_END)) return undefined;
++		const closed = Atomics.load(this.#closed, fd), now = performance.now();
++		let kept = this.#kept.get(fd);
++		if (!kept || kept.closed !== closed || now > kept.until) this.#kept.set(fd, kept = { closed, until: now + KEPT_MS, file: this.#keptFile(fd) });
++		const { file } = kept;
++		if (!file) return undefined;
++		const from = Math.min(offset, file.size), to = Math.min(offset + room, file.size);
++		for (let run; run = file.missing(from, to);) {
++			const reply = this.#guest(R_PREAD, new Enc().u32(fd).u32(Math.min(run[1] - run[0], MAX_IO)).u64(BigInt(run[0]))) as Reply;
++			if (reply.err || !file.put(run[0], reply.data)) return undefined;
++		}
++		return { err: 0, linux: 0, data: file.read(from, to) };
++	}
++	/** The kept file that `fd` is open on: one of root's that nobody else may change. */
++	#keptFile(fd: number): KeptFile | undefined {
++		const reply = this.#guest(R_SYSCALL, new Enc().u32(SYS_fstat).u32(2).u32(0).u32(0).u64(BigInt(fd)).u32(2).u32(STAT_BYTES).u64(0n)) as Reply;
++		if (reply.err || reply.data.length < 12 + STAT_BYTES) return undefined;
++		const stat = new DataView(reply.data.slice(12).buffer), mode = stat.getUint32(16, true), word = (at: number) => stat.getBigInt64(at, true);
++		if ((mode & 0o170000) !== 0o100000 || mode & 0o022 || stat.getUint32(24, true) !== 0) return undefined;
++		const time = (at: number) => word(at) * 1000000000n + word(at + 8);
++		return this.#pages!.find(BigInt64Array.of(word(0), word(8), word(48), time(88), time(104)));
++	}
+ 	/** One request to the owner on the embedder's files; undefined: not one of them, kwwasi's. */
+ 	#askFiles(op: number, payload: Uint8Array, tail?: Uint8Array[], bases: string[] = []): Reply | undefined {
+ 		const ch = this.#ch!, ctl = this.#ctl!;

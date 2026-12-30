@@ -222,16 +222,17 @@ The image comes with the standard library compiled, and with gopls's analysis of
 `rustc` and rust-analyzer are those of the version that Alpine has, with its LLVM 22: `/usr/bin/rustc` becomes the native one when `apk` installs that version, and stays Alpine's for another. `cargo`, rustfmt and clippy are emulated. `deps/rustc` started from [bjorn3's work](https://github.com/bjorn3/rust/tree/compile_rustc_for_wasm20) on running rustc on WASI.
 
 - A procedural macro is an ordinary Linux library, that a WebAssembly program cannot load: `proc-macro-host`, a small emulated process, runs them for rustc, and rust-analyzer uses the server that comes with Rust.
-- WASI has no `mmap`: the metadata of the libraries are read by parts when they are looked at, 12 MB of the 91 of the standard library. It makes each start of rustc 0.4 s shorter.
+- WASI has no `mmap`: the metadata of the libraries are read by parts when they are looked at, 12 MB of the 91 of the standard library. It makes each start of rustc 0.4 s shorter. The linker leaves them out too (`deps/llvm/patches/0013-lld-without-rust-metadata.patch`): it reads 27 MB instead of 117 for a small program.
+- What the native programs read of the system's files stays in memory that they share (`deps/unkernel/patches/0016-pages-kept-for-all-programs.patch`): four compilers at once no longer wait for one another in the kernel, and take 1.4 s for four small programs instead of 2.9. Only files of root that nobody else may change are kept, 512 MB at most.
 - The engine limits the depth of the calls, which rustc exceeds on deep expressions: it goes on on another stack, with JavaScript Promise Integration.
 
 In seconds, in Chromium 156, for a project that uses serde with its macros, serde_json and regex (2026-12-30):
 
 | | Emulated | Native |
 | --- | --- | --- |
-| `cargo build` | 656 | 32, 42 the first time |
-| The same after a change of `main.rs` | 107 | 2.6, 9.6 the first time |
-| `cargo check` | 318 | 10.7 |
+| `cargo build` | 656 | 27, 36 the first time |
+| The same after a change of `main.rs` | 107 | 2.2 |
+| `cargo check` | 318 | 9.5 |
 | `rust-analyzer analysis-stats` (in Node) | 174 | 13.4 |
 
 ## Git

@@ -15,6 +15,7 @@ const DISK_NAME = 'client-ide';
 const DISK_SIZE = 32 * 2 ** 30;
 const MOST_CPUS = 4;
 const MOST_MODULES = 64;
+const SYSTEM_FILES_IN_MEMORY = Math.min(navigator.deviceMemory ?? 8, 8) << 26;
 
 const prepare = (vm) => `
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -65,7 +66,7 @@ export async function bootMachine({ isReset, announce, sound, files }) {
     memoryMiB: 2048,
     cpus: Math.max(1, Math.min(MOST_CPUS, navigator.hardwareConcurrency >> 1)),
   });
-  serveWasiPrograms(vm.vsock, { log: console.error, compile, files, imports: PROGRAM_IMPORTS, shm: vm.shm, moduleCache: { count: MOST_MODULES } });
+  serveWasiPrograms(vm.vsock, { log: console.error, compile, files, imports: PROGRAM_IMPORTS, shm: vm.shm, moduleCache: { count: MOST_MODULES }, keep: SYSTEM_FILES_IN_MEMORY });
   const program = await runner;
   const input = new Blob([program, network.certificate]);
   const { exitCode, stderr } = await vm.exec('sh', ['-c', prepare(vm), 'prepare', '/run/kw-lower/kw/distro', '/data/client-ide', '/data/distros/alpine/history', String(program.length)], { user: 'root', input: await input.bytes() });
