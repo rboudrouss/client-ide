@@ -46,9 +46,16 @@ await test('the native php runs it', async () => {
   await page.keyboard.type(' > /tmp/output; readlink /usr/bin/php85 >> /tmp/output\n');
   await untilFile('/tmp/output', 'Hello from PHP\n/opt/wasm/php/php85', INSTALLED);
 });
+await test('its server shows an error', async () => {
+  await page.locator('.editor-instance .view-lines').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.insertText('strlenn("a");\n');
+  await page.keyboard.press('Control+Shift+M');
+  await page.getByRole('treeitem', { name: /Undefined function 'strlenn'/ }).first().waitFor({ timeout: 90_000 });
+});
 await test('its tests are listed', async () => {
-  await inGuest('cat > composer.json', '{ "require-dev": { "phpunit/phpunit": "^12" } }\n');
-  await inGuest('mkdir -p tests; cat > tests/WordsTest.php', TESTS);
+  await inGuest('cat > ~/php/composer.json', '{ "require-dev": { "phpunit/phpunit": "^12" } }\n');
+  await inGuest('mkdir -p ~/php/tests; cat > ~/php/tests/WordsTest.php', TESTS);
   await page.locator('.activitybar').getByRole('tab', { name: /^Testing/ }).click({ timeout: 20_000 });
   await inTree(/WordsTest\.php/).click();
   await page.keyboard.press('ArrowRight');
@@ -69,7 +76,7 @@ await test('the difference is in the editor', async () => {
   await page.locator('.editor-instance').getByText('Failed asserting that two strings are identical').first().waitFor();
 });
 await test('a file that does not compile breaks its tests', async () => {
-  await inGuest('cat > tests/WordsTest.php', TESTS.replace("strlen('four')", "strlen('four'"));
+  await inGuest('cat > ~/php/tests/WordsTest.php', TESTS.replace("strlen('four')", "strlen('four'"));
   await palette('Test: Run All Tests');
   await inTree(/testLength.*Errored/).waitFor({ timeout: 60_000 });
 });

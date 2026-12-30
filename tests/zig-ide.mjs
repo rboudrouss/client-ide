@@ -1,6 +1,6 @@
 import { openIde } from './browser.mjs';
 
-const { page, test, inGuest, untilFile, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
+const { page, test, until, untilFile, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 const INSTALLED = 240_000;
 const code = page.locator('.editor-instance .view-lines');
 const problem = (name) => page.getByRole('treeitem', { name }).first();
@@ -45,8 +45,11 @@ await test('it formats, and finds what the library has', async () => {
   await page.keyboard.insertText(TESTED.replaceAll(/\n+ */g, ' '));
   await page.keyboard.press('Control+Shift+I');
   await code.getByText('return 2 * value;').waitFor({ timeout: 60_000 });
-  await code.getByText('expectEqual').hover();
-  await page.locator('.monaco-hover').getByText(/fn\sexpectEqual/).first().waitFor({ timeout: 60_000 });
+  await until(async () => {
+    await page.mouse.move(0, 0);
+    await code.getByText('expectEqual').hover();
+    return page.locator('.monaco-hover').getByText(/fn\sexpectEqual/).first().waitFor({ timeout: 5000 }).then(() => true, () => false);
+  }, 60_000);
 });
 await test('a test runs from the editor', async () => {
   await page.keyboard.press('Control+s');
