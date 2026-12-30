@@ -1,0 +1,153 @@
+--- a/js/core/instance.ts
++++ b/js/core/instance.ts
+@@ -424,6 +424,8 @@
+ 	consoleRing?: SharedArrayBuffer;
+ 	/** @internal KernelConfig.flushOutput (the worker's batched "output" messages). */
+ 	flushOutput?: () => void;
++	/** KernelConfig.poll. */
++	poll?: () => void;
+ }
+ 
+ export interface VsockOption {
+@@ -1403,6 +1405,7 @@
+ 			whyNoCpus: platform.whyNoCpus,
+ 			consoleRing: opts.consoleRing,
+ 			flushOutput: opts.flushOutput,
++			poll: opts.poll,
+ 			profile: opts.profile === true ? {} : opts.profile || undefined,
+ 			spawnSampler: platform.spawnSampler,
+ 			restore: opts.restore,
+--- a/js/core/kernel.ts
++++ b/js/core/kernel.ts
+@@ -278,6 +278,8 @@
+ 	 * now (worker mode with the messages transport).
+ 	 */
+ 	flushOutput?: () => void;
++	/** Called in every monotonic clock read of CPU 0, while the kernel runs on this thread: for a host that has others to answer. Cheap when nothing is new, and it must not suspend. */
++	poll?: () => void;
+ 	/** Sample guest pcs (profile.ts): time samples need spawnSampler and a shared memory. */
+ 	profile?: ProfileOptions;
+ 	/** Start the time sampler's thread (Platform.spawnSampler). */
+--- a/js/core/wasi-exec.ts
++++ b/js/core/wasi-exec.ts
+@@ -200,6 +200,11 @@
+ 	/** Requests go through a SharedArrayBuffer (WasiExecOptions.sharedMemory), not messages. */
+ 	readonly shared: boolean;
+ 	readonly stats: WasiExecStats;
++	/**
++	 * Answer the requests on the embedder's files that wait. This thread's event loop does it anyway; from the poll()
++	 * of a kernel on the same thread (createKernel), a program does not wait for the guest to have nothing to do.
++	 */
++	poll(): void;
+ 	/** Stop listening and end the idle workers (running programs go on). The kernel's exit does it too. */
+ 	close(): void;
+ }
+@@ -295,7 +300,7 @@
+ 		imports.set(mod, new URL(url).href);
+ 	}
+ 	const lanes = shared && opts.shm ? new LanePool(opts.shm) : undefined;
+-	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, imports, lanes, files: shared ? opts.files : undefined, pages: shared && opts.keep !== 0 ? newPages(opts.keep ?? KEPT_BYTES) : undefined, programs: new Map() };
++	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, imports, lanes, files: shared ? opts.files : undefined, pages: shared && opts.keep !== 0 ? newPages(opts.keep ?? KEPT_BYTES) : undefined, programs: new Map(), links: new Set() };
+ 	const listener: VsockListener = vsock.listen(port, (conn) => {
+ 		void accept(conn, ctx).catch((e) => log(`[wasi] ${errorText(e)}`));
+ 	});
+@@ -306,7 +311,10 @@
+ 	// With a handler, accept() resolves only with null: once the listener is closed or the kernel
+ 	// exited. Then end the idle workers, so that a stopped machine leaves no thread behind.
+ 	void listener.accept().then(close);
+-	return { port, shared, stats, close };
++	const poll = () => {
++		for (const link of ctx.links) link.poll();
++	};
++	return { port, shared, stats, poll, close };
+ }
+ 
+ const LANES_AT_FIRST = 8;
+@@ -390,6 +398,8 @@
+ 	lanes: LanePool | undefined;
+ 	/** Running programs by their token (MODULE gave it to kwwasi; its THREAD frames bring it back). */
+ 	programs: Map<string, Program>;
++	/** The connections with a channel. */
++	links: Set<Link>;
+ 	/** The best guest-minus-host monotonic offset of recent STARTs (programClock()). */
+ 	clockBest?: { offset: bigint; at: bigint };
+ }
+@@ -814,6 +824,10 @@
+ 	/** The message path's requests, in order (each waits for the one before). */
+ 	#queue = Promise.resolve();
+ 	#ctl: Int32Array | undefined;
++	#channel: SharedArrayBuffer | undefined;
++	#op: Uint32Array | undefined;
++	/** The channel's last request that is answered, or being so. */
++	#seen = 0;
+ 	/** H_CPU's answer (a threaded program's channel): the CPU time of the program's other threads (ns). */
+ 	cpu: (() => Promise<bigint>) | undefined;
+ 	files: WasiProgramFiles | undefined;
+@@ -1024,29 +1038,38 @@
+ 		}
+ 	}
+ 
++	/** Answer the request on the embedder's files that waits in the channel, if one does (WasiExecServer.poll). */
++	poll(): void {
++		const ctl = this.#ctl!, op = this.#op![0]!;
++		const seq = Atomics.load(ctl, CH_REQ);
++		if (seq === this.#seen || op < FILES || op >= LANE_REPLY || this.stopped) return;
++		this.#seen = seq;
++		this.#seen = this.#answerFiles(this.#channel!, ctl, this.#op!, seq);
++	}
++
+ 	/**
+ 	 * The shared path: a channel (CH_*) whose requests this serves until
+ 	 * stop(), waiting (never blocking) for the worker to bump CH_REQ, then
+ 	 * answering in place and setting CH_REP.
+ 	 */
+ 	channel(): SharedArrayBuffer {
+-		const channel = new SharedArrayBuffer(CH_INITIAL, { maxByteLength: CH_MAX });
++		const channel = this.#channel = new SharedArrayBuffer(CH_INITIAL, { maxByteLength: CH_MAX });
+ 		const ctl = this.#ctl = new Int32Array(channel, 0, CH_DATA / 4);
+ 		this.#wait = new BigInt64Array(channel, 0, CH_DATA / 8);
+-		const op = new Uint32Array(channel, CH_DATA, 1);
++		const op = this.#op = new Uint32Array(channel, CH_DATA, 1);
++		this.#ctx.links.add(this);
+ 		const serve = async () => {
+-			let seen = 0;
+ 			for (;;) {
+-				const w = Atomics.waitAsync(ctl, CH_REQ, seen);
++				const w = Atomics.waitAsync(ctl, CH_REQ, this.#seen);
+ 				if (w.async) await w.value;
+ 				if (this.stopped) return;
+ 				const seq = Atomics.load(ctl, CH_REQ);
+-				if (seq === seen) continue;
+-				seen = seq;
++				if (seq === this.#seen) continue;
++				this.#seen = seq;
+ 				const len = Atomics.load(ctl, CH_LEN);
+ 				let n: number;
+ 				if (op[0]! >= FILES && op[0]! < LANE_REPLY) {
+-					seen = this.#answerFiles(channel, ctl, op, seq);
++					this.#seen = this.#answerFiles(channel, ctl, op, seq);
+ 					continue;
+ 				} else if (op[0]! >= LANE_REPLY) {
+ 					this.#ctx.stats.requests++;
+@@ -1081,7 +1104,10 @@
+ 				this.#ctx.log(`[wasi] ${this.name}: ${errorText(e)}`);
+ 				this.#fail();
+ 			})
+-			.finally(() => this.#ctx.stats.channels--);
++			.finally(() => {
++				this.#ctx.stats.channels--;
++				this.#ctx.links.delete(this);
++			});
+ 		return channel;
+ 	}
+ }
+--- a/js/core/wasi.ts
++++ b/js/core/wasi.ts
+@@ -380,6 +380,7 @@
+ 				// Worker mode's shared transport looks for input and frame requests here.
+ 				const p = k.poller;
+ 				if (p !== null) p.poll();
++				k.opts.poll?.();
+ 				const ns = Math.round((performance.now() + w.monoOffset) * 1e6);
+ 				dv.setUint32(time, ns >>> 0, true);
+ 				dv.setUint32(time + 4, Math.floor(ns / 4294967296), true);

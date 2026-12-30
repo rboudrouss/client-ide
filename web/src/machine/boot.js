@@ -54,7 +54,9 @@ export async function bootMachine({ isReset, announce, sound, files }) {
   const nix = new Nix(machine.promise);
   const runner = download(runnerAddress);
   const [backend, network] = await Promise.all([chooseBackend(isReset, announce), createHttpNetwork(nix.answer, { log: (error) => console.warn(error.message) })]);
+  let programs;
   const vm = await createKernel({
+    poll: () => programs?.poll(),
     onDiskError: () => announce('diskFailed'),
     distro: new URL('/files/image.erofs', self.location.origin).href,
     disks: [{ kind: 'data', template: 'bundled', name: DISK_NAME, size: DISK_SIZE, mode: 'persistent', backend }],
@@ -66,7 +68,7 @@ export async function bootMachine({ isReset, announce, sound, files }) {
     memoryMiB: 2048,
     cpus: Math.max(1, Math.min(MOST_CPUS, navigator.hardwareConcurrency >> 1)),
   });
-  serveWasiPrograms(vm.vsock, { log: console.error, compile, files, imports: PROGRAM_IMPORTS, shm: vm.shm, moduleCache: { count: MOST_MODULES }, keep: SYSTEM_FILES_IN_MEMORY });
+  programs = serveWasiPrograms(vm.vsock, { log: console.error, compile, files, imports: PROGRAM_IMPORTS, shm: vm.shm, moduleCache: { count: MOST_MODULES }, keep: SYSTEM_FILES_IN_MEMORY });
   const program = await runner;
   const input = new Blob([program, network.certificate]);
   const { exitCode, stderr } = await vm.exec('sh', ['-c', prepare(vm), 'prepare', '/run/kw-lower/kw/distro', '/data/client-ide', '/data/distros/alpine/history', String(program.length)], { user: 'root', input: await input.bytes() });
