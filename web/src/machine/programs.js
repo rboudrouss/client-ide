@@ -8,8 +8,9 @@ const USED_BY = {
   go: ['go', 'compile', 'link', 'gopls'],
   ocaml: ['ocamlopt.opt', 'ocamlc.opt', 'dune', 'ocamldep.opt', 'ocamllsp'],
   python: ['python3'],
+  rust: ['rustc', 'rust-analyzer'],
 };
-const LANGUAGES = { c: 'c', cc: 'c', cpp: 'c', cxx: 'c', h: 'c', hpp: 'c', go: 'go', ml: 'ocaml', mli: 'ocaml', py: 'python' };
+const LANGUAGES = { c: 'c', cc: 'c', cpp: 'c', cxx: 'c', h: 'c', hpp: 'c', go: 'go', ml: 'ocaml', mli: 'ocaml', py: 'python', rs: 'rust' };
 const FROM_CACHE = { cache: 'only-if-cached', mode: 'same-origin' };
 
 const modules = new Map();

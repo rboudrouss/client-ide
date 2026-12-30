@@ -85,6 +85,8 @@ await initUserConfiguration(JSON.stringify({
   'files.exclude': { '**/_build': true },
   'terminal.integrated.defaultProfile.linux': 'bash',
   'nil.nix.flake.nixpkgsInputName': null,
+  'rust-analyzer.server.path': '/opt/wasm/rust/rust-analyzer',
+  'rust-analyzer.inlayHints.implicitDrops.enable': false,
   'java.server.launchMode': 'Standard',
   'java.jdt.ls.vmargs': '-XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xmx1G -Xms200m -Xlog:disable',
 }));

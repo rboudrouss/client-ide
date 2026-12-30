@@ -217,6 +217,23 @@ The image comes with the standard library compiled, and with gopls's analysis of
 
 `deps/go/patches/0002-hash-of-a-nil-interface-on-wasm.patch` fixes a crash when a nil interface is looked up in a map of more than about 900 entries. It is upstream's [#83042](https://github.com/golang/go/issues/83042), fixed after Go 1.27.5.
 
+## Rust
+
+`rustc` and rust-analyzer are those of the version that Alpine has, with its LLVM 22: `/usr/bin/rustc` becomes the native one when `apk` installs that version, and stays Alpine's for another. `cargo`, rustfmt and clippy are emulated. `deps/rustc` started from [bjorn3's work](https://github.com/bjorn3/rust/tree/compile_rustc_for_wasm20) on running rustc on WASI.
+
+- A procedural macro is an ordinary Linux library, that a WebAssembly program cannot load: `proc-macro-host`, a small emulated process, runs them for rustc, and rust-analyzer uses the server that comes with Rust.
+- WASI has no `mmap`: the metadata of the libraries are read by parts when they are looked at, 12 MB of the 91 of the standard library. It makes each start of rustc 0.4 s shorter.
+- The engine limits the depth of the calls, which rustc exceeds on deep expressions: it goes on on another stack, with JavaScript Promise Integration.
+
+In seconds, in Chromium 156, for a project that uses serde with its macros, serde_json and regex (2026-12-30):
+
+| | Emulated | Native |
+| --- | --- | --- |
+| `cargo build` | 656 | 32, 42 the first time |
+| The same after a change of `main.rs` | 107 | 2.6, 9.6 the first time |
+| `cargo check` | 318 | 10.7 |
+| `rust-analyzer analysis-stats` (in Node) | 174 | 13.4 |
+
 ## Git
 
 `git` is built from the version that Alpine has, `tests/git/commands.sh` prints the same with both. WebAssembly has no `fork`: `deps/git/patches` starts programs with `posix_spawn`, and the automatic maintenance goes on in the background once it has told `git` that it no longer needs it. The scripts and the rarely used programs of `/usr/libexec/git-core` are still Alpine's.

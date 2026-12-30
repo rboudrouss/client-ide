@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go rust git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go git apk busybox sqlite image site
+all: unkernel llvm ocaml python go rust git apk busybox sqlite image site
 
 -include config.mk
 
@@ -210,6 +210,10 @@ mesa_SHA := 5296b88a0f1e012e2cb9ada150a2bbadf728ca81e5a4fb2ab43c83a4d2158606
 
 rust_VERSION := 1.98.1
 
+rustc_VERSION := 1.96.1
+rustc_URL := https://static.rust-lang.org/dist/rustc-$(rustc_VERSION)-src.tar.xz
+rustc_SHA := 77a6ff3003a4ad0cb00697b043c879e3e1a15d945b1a1f63818903bfc3fa8b98
+
 git_URL := https://www.kernel.org/pub/software/scm/git/git-2.54.1.tar.xz
 git_SHA := ca988eb9af7d8770339df7cdc38106fec8244664ff886840767cb9be3ef0e16c
 
@@ -363,14 +367,14 @@ $(BUILD)/tests/posix-threads: tests/posix.c $(POSIX)/threads/.installed
 	mkdir -p $(@D)
 	$(WASI_CC) --target=wasm32-wasip1-threads -pthread -Wl,--import-memory,--export-memory,--max-memory=268435456 -O2 -Wall $< -o $@
 
-TBLGEN := $(BUILD)/llvm-tblgen
-LLVM_OPTIONS := -Wno-dev -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD="AArch64;WebAssembly" \
-  -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
-  -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF
 $(BUILD)/tests/files-of-threads: tests/files-of-threads.c $(POSIX)/threads/.installed
 	mkdir -p $(@D)
 	$(WASI_CC) --target=wasm32-wasip1-threads -pthread -Wl,--import-memory,--export-memory,--max-memory=268435456 -O2 -Wall $< -o $@
 
+TBLGEN := $(BUILD)/llvm-tblgen
+LLVM_OPTIONS := -Wno-dev -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD="AArch64;WebAssembly" \
+  -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
+  -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF
 WASI_DEFINES := -D_WASI_EMULATED_MMAN
 WASI_LINK_FLAGS := -lwasi-emulated-mman \
   -Wl,--max-memory=4294967296 -Wl,-z,stack-size=8388608,--stack-first,--strip-all
@@ -417,6 +421,82 @@ $(OUT)/bin/clangd: $(TBLGEN)/bin/clang-tblgen $(POSIX)/threads/.installed
 	cp -L $(BUILD)/clangd/bin/clangd $@
 
 THREADS := wasm32-wasip1-threads
+
+comma := ,
+rust: $(OUT)/rust/rustc $(OUT)/rust/rust-analyzer
+RUSTC_LIBRARIES := $(BUILD)/clangd/.rustc
+$(RUSTC_LIBRARIES): $(OUT)/bin/clangd
+	$(NICE) ninja -C $(BUILD)/clangd -j $(JOBS) $(addprefix LLVM,AArch64AsmParser AArch64CodeGen BitWriter Coverage Instrumentation LTO Linker Passes \
+	  WebAssemblyAsmParser WebAssemblyCodeGen ipo)
+	touch $@
+
+RUSTC_HASH := 31fca3adb283cc9dfd56b49cdee9a96eb9c96ffd
+RUSTC_TOOLCHAIN := $(BUILD)/rust/rustup/toolchains/$(rustc_VERSION)-x86_64-unknown-linux-gnu
+RUST_LINK_FLAGS := $(addprefix -Clink-arg=,--target=wasm32-wasip1-threads -lwasi-emulated-mman $(SYSROOT)/lib/wasm32-wasip1-threads/eh/libunwind.a \
+  -Wl,--import-memory$(comma)--export-memory$(comma)--max-memory=4294967296$(comma)--stack-first$(comma)--strip-all)
+RUST_BUILD := --offline --release --target wasm32-wasip1-threads -Zbuild-std=std,panic_unwind -j $(JOBS)
+NATIVE_RUST := $(OUT)/rust/rustc $(OUT)/rust/rust-analyzer
+$(NATIVE_RUST): export RUSTUP_HOME := $(BUILD)/rust/rustup
+$(NATIVE_RUST): export CARGO_HOME := $(BUILD)/rust/cargo
+$(OUT)/rust/rustc: export CARGO_TARGET_DIR := $(BUILD)/rustc
+$(NATIVE_RUST): export CARGO_PROFILE_RELEASE_CODEGEN_UNITS := 1
+$(NATIVE_RUST): export CARGO_PROFILE_RELEASE_DEBUG := 0
+$(NATIVE_RUST): export CARGO_TARGET_WASM32_WASIP1_THREADS_RUSTFLAGS := -Cpanic=unwind -Ctarget-feature=+exception-handling \
+  -Cllvm-args=-wasm-use-legacy-eh=false --cap-lints=warn -Zunstable-options -Clink-self-contained=no -Clinker=$(SRC)/wasi-sdk/bin/clang
+$(NATIVE_RUST): export RUSTC_BOOTSTRAP := 1
+$(NATIVE_RUST): export CFG_RELEASE := $(rustc_VERSION)
+$(NATIVE_RUST): export CFG_RELEASE_CHANNEL := stable
+$(OUT)/rust/rustc: export CFG_VERSION := $(rustc_VERSION) (31fca3adb 2026-06-26) (Alpine Linux Rust $(rustc_VERSION)-r0)
+$(OUT)/rust/rustc: export CFG_VER_DATE := 2026-06-26
+$(OUT)/rust/rustc: export CFG_VER_HASH := $(RUSTC_HASH)
+$(OUT)/rust/rustc: export CFG_VIRTUAL_RUST_SOURCE_BASE_DIR := /rustc/$(RUSTC_HASH)
+$(OUT)/rust/rustc: export CFG_DEFAULT_CODEGEN_BACKEND := llvm
+$(OUT)/rust/rustc: export CFG_LIBDIR_RELATIVE := lib
+$(OUT)/rust/rustc: export CFG_DISABLE_UNSTABLE_FEATURES := 1
+$(OUT)/rust/rustc: export CFG_COMPILER_HOST_TRIPLE := aarch64-alpine-linux-musl
+$(OUT)/rust/rustc: export RUSTC_INSTALL_BINDIR := bin
+$(OUT)/rust/rustc: export REAL_LIBRARY_PATH_VAR := LD_LIBRARY_PATH
+$(OUT)/rust/rustc: export DOC_RUST_LANG_ORG_CHANNEL := https://doc.rust-lang.org/$(rustc_VERSION)
+$(OUT)/rust/rustc: export LLVM_CONFIG := $(CURDIR)/deps/rustc/llvm-config
+$(OUT)/rust/rustc: export LLVM_SOURCE := $(SRC)/llvm/llvm
+$(OUT)/rust/rustc: export LLVM_BUILD := $(BUILD)/clangd
+$(OUT)/rust/rustc: export LLVM_USE_LIBCXX := 1
+$(OUT)/rust/rustc: export CC_wasm32_wasip1_threads := $(SRC)/wasi-sdk/bin/clang
+$(OUT)/rust/rustc: export CXX_wasm32_wasip1_threads := $(SRC)/wasi-sdk/bin/clang++
+$(OUT)/rust/rustc: export AR_wasm32_wasip1_threads := $(SRC)/wasi-sdk/bin/llvm-ar
+$(OUT)/rust/rustc: export CFLAGS_wasm32_wasip1_threads := --target=wasm32-wasip1-threads
+$(OUT)/rust/rustc: export CXXFLAGS_wasm32_wasip1_threads := --target=wasm32-wasip1-threads
+$(BUILD)/rust/.installed: $(SRC)/rustc/.fetched
+	rustup toolchain install $(rustc_VERSION) --profile minimal --target wasm32-wasip1-threads --no-self-update
+	mkdir -p $(RUSTC_TOOLCHAIN)/lib/rustlib/src
+	ln -sfn $(SRC)/rustc $(RUSTC_TOOLCHAIN)/lib/rustlib/src/rust
+	touch $@
+$(BUILD)/rust/.installed: export RUSTUP_HOME := $(BUILD)/rust/rustup
+$(BUILD)/rust/.installed: export CARGO_HOME := $(BUILD)/rust/cargo
+
+$(BUILD)/rustc/stack.o: deps/rustc/stack.c $(SRC)/wasi-sdk/.fetched
+	mkdir -p $(@D)
+	$(SRC)/wasi-sdk/bin/clang --target=wasm32-wasip1-threads -pthread -O2 -Wall -c $< -o $@
+
+$(OUT)/rust/rustc: $(BUILD)/rust/.installed $(BUILD)/rustc/stack.o $(RUSTC_LIBRARIES) $(POSIX)/threads/.installed deps/rustc/llvm-config
+	mkdir -p $(@D)
+	cd $(SRC)/rustc
+	touch compiler/rustc/src/main.rs
+	$(NICE) cargo +$(rustc_VERSION) rustc -p rustc-main --bin rustc-main --features llvm,max_level_info $(RUST_BUILD) -- $(RUST_LINK_FLAGS) \
+	  $(addprefix -Clink-arg=,$(BUILD)/rustc/stack.o -lc++ -lc++abi -ldl -Wl$(comma)-z$(comma)stack-size=67108864)
+	cp $(CARGO_TARGET_DIR)/wasm32-wasip1-threads/release/rustc-main.wasm $@
+
+$(OUT)/rust/rust-analyzer: export CARGO_TARGET_DIR := $(BUILD)/rust-analyzer
+$(OUT)/rust/rust-analyzer: $(BUILD)/rust/.installed $(POSIX)/threads/.installed $(wildcard deps/rust-analyzer/home/Cargo.toml deps/rust-analyzer/home/src/*)
+	mkdir -p $(@D)
+	cd $(SRC)/rustc/src/tools/rust-analyzer
+	$(NICE) cargo +$(rustc_VERSION) --config 'patch.crates-io.home.path="$(CURDIR)/deps/rust-analyzer/home"' \
+	  rustc -p rust-analyzer --bin rust-analyzer $(RUST_BUILD) -- $(RUST_LINK_FLAGS) -Clink-arg=-Wl,-z,stack-size=8388608
+	cp $(CARGO_TARGET_DIR)/wasm32-wasip1-threads/release/rust-analyzer.wasm $@
+
+$(OUT)/guest/proc-macro-host: deps/rustc/proc-macro-host.c $(SRC)/zig/.fetched
+	mkdir -p $(@D)
+	$(SRC)/zig/zig cc -target aarch64-linux-musl -mcpu=generic -dynamic -O2 -Wall -s -o $@ $<
 THREADS_CC := $(WASI_CC) --target=$(THREADS) -pthread
 PYTHON := $(BUILD)/python
 PYTHON_HOST := $(BUILD)/python-host
@@ -989,7 +1069,7 @@ $(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
 	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
 	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST)
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
@@ -999,7 +1079,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 $(MATPLOTLIB_FONTS): vm/font-list.mjs | vm/vm.mjs $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE) $(OUT)/bin/python3 $(OUT)/programs.json
 	$(NICE) node vm/font-list.mjs $(OUT) $@
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/git $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILT) $(OUT)/sdk/.built | $(OUT)/programs.json $(UNKERNEL_PACKAGE)
+$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/native-programs guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/guest/proc-macro-host $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/git $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILT) $(OUT)/sdk/.built | $(OUT)/programs.json $(UNKERNEL_PACKAGE)
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar $(OUT)/programs.json vm/restub.py vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs $(UNKERNEL_PACKAGE)
@@ -1057,6 +1137,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	node tests/go.mjs $(OUT)
 	node tests/git-commands.mjs $(OUT)
 	node tests/sqlite-shell.mjs $(OUT)
+	node tests/rust.mjs $(OUT)
 	node tests/gopls.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs
@@ -1082,6 +1163,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	OUT=$(OUT) SRC=$(SRC) node tests/notebook.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/offline.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/pages.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/rust-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/run-button.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/frameworks.mjs

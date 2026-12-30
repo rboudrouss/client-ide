@@ -1,0 +1,779 @@
+diff --git a/library/std/src/io/error.rs b/library/std/src/io/error.rs
+index e6c6f7d..a9250ce 100644
+--- a/library/std/src/io/error.rs
++++ b/library/std/src/io/error.rs
+@@ -1048,6 +1048,8 @@ impl fmt::Display for Error {
+         match self.repr.data() {
+             ErrorData::Os(code) => {
+                 let detail = sys::io::error_string(code);
++                #[cfg(target_os = "wasi")]
++                let code = sys::io::linux_error(code);
+                 write!(fmt, "{detail} (os error {code})")
+             }
+             ErrorData::Custom(ref c) => c.error.fmt(fmt),
+diff --git a/library/std/src/sys/io/error/wasi.rs b/library/std/src/sys/io/error/wasi.rs
+index 719fc0c..66977b6 100644
+--- a/library/std/src/sys/io/error/wasi.rs
++++ b/library/std/src/sys/io/error/wasi.rs
+@@ -78,3 +78,16 @@ pub fn error_string(errno: i32) -> String {
+         str::from_utf8(CStr::from_ptr(p).to_bytes()).unwrap().to_owned()
+     }
+ }
++
++#[rustfmt::skip]
++static LINUX_ERRORS: [u8; 76] = [
++    0, 7, 13, 98, 99, 97, 11, 114, 9, 74, 16, 125, 10, 103, 111, 104, 35, 89, 33,
++    122, 17, 14, 27, 113, 43, 84, 115, 4, 22, 5, 106, 21, 40, 24, 31, 90, 72, 36,
++    100, 102, 101, 23, 105, 19, 2, 8, 37, 67, 12, 42, 92, 28, 38, 107, 20, 39, 131,
++    88, 95, 25, 6, 75, 130, 1, 32, 71, 93, 91, 34, 30, 29, 3, 116, 110, 26, 18,
++];
++
++/// The number of the error on Linux, the system whose programs show it.
++pub fn linux_error(errno: i32) -> i32 {
++    LINUX_ERRORS.get(errno as usize).map_or(errno, |&error| error.into())
++}
+diff --git a/library/std/src/sys/io/mod.rs b/library/std/src/sys/io/mod.rs
+index b3587ab..2cc04c2 100644
+--- a/library/std/src/sys/io/mod.rs
++++ b/library/std/src/sys/io/mod.rs
+@@ -62,6 +62,8 @@ pub use error::errno_location;
+     target_os = "wasi",
+ ))]
+ pub use error::set_errno;
++#[cfg(target_os = "wasi")]
++pub use error::linux_error;
+ pub use error::{RawOsError, decode_error_kind, errno, error_string, is_interrupted};
+ pub use io_slice::{IoSlice, IoSliceMut};
+ pub use is_terminal::is_terminal;
+diff --git a/library/std/src/sys/paths/mod.rs b/library/std/src/sys/paths/mod.rs
+index 8880a83..8ae143a 100644
+--- a/library/std/src/sys/paths/mod.rs
++++ b/library/std/src/sys/paths/mod.rs
+@@ -39,8 +39,8 @@ cfg_select! {
+         #[expect(dead_code)]
+         mod unsupported;
+         mod imp {
+-            pub use super::wasi::{getcwd, chdir, temp_dir};
+-            pub use super::unsupported::{current_exe, SplitPaths, split_paths, JoinPathsError, join_paths, home_dir};
++            pub use super::wasi::{getcwd, chdir, temp_dir, home_dir, SplitPaths, split_paths, JoinPathsError, join_paths};
++            pub use super::unsupported::current_exe;
+         }
+     }
+     target_os = "windows" => {
+diff --git a/library/std/src/sys/paths/wasi.rs b/library/std/src/sys/paths/wasi.rs
+index 1e1f951..1229e0e 100644
+--- a/library/std/src/sys/paths/wasi.rs
++++ b/library/std/src/sys/paths/wasi.rs
+@@ -1,10 +1,12 @@
+ #![forbid(unsafe_op_in_unsafe_fn)]
+ 
+-use crate::ffi::{CStr, OsString};
+-use crate::io;
++use crate::ffi::{CStr, OsStr, OsString};
+ use crate::os::wasi::prelude::*;
+ use crate::path::{self, PathBuf};
+ use crate::sys::helpers::run_path_with_cstr;
++use crate::{fmt, io, iter, slice};
++
++const PATH_SEPARATOR: u8 = b':';
+ 
+ pub fn getcwd() -> io::Result<PathBuf> {
+     let mut buf = Vec::with_capacity(512);
+@@ -41,5 +43,60 @@ pub fn chdir(p: &path::Path) -> io::Result<()> {
+ }
+ 
+ pub fn temp_dir() -> PathBuf {
+-    panic!("not supported by WASI yet")
++    crate::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"))
++}
++
++pub fn home_dir() -> Option<PathBuf> {
++    crate::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from)
+ }
++
++// This can't just be `impl Iterator` because that requires `'a` to be live on
++// drop (see #146045).
++pub type SplitPaths<'a> = iter::Map<
++    slice::Split<'a, u8, impl FnMut(&u8) -> bool + 'static>,
++    impl FnMut(&[u8]) -> PathBuf + 'static,
++>;
++
++#[define_opaque(SplitPaths)]
++pub fn split_paths(unparsed: &OsStr) -> SplitPaths<'_> {
++    fn is_separator(&b: &u8) -> bool {
++        b == PATH_SEPARATOR
++    }
++
++    fn into_pathbuf(part: &[u8]) -> PathBuf {
++        PathBuf::from(OsStr::from_bytes(part))
++    }
++
++    unparsed.as_bytes().split(is_separator).map(into_pathbuf)
++}
++
++#[derive(Debug)]
++pub struct JoinPathsError;
++
++pub fn join_paths<I, T>(paths: I) -> Result<OsString, JoinPathsError>
++where
++    I: Iterator<Item = T>,
++    T: AsRef<OsStr>,
++{
++    let mut joined = Vec::new();
++
++    for (i, path) in paths.enumerate() {
++        let path = path.as_ref().as_bytes();
++        if i > 0 {
++            joined.push(PATH_SEPARATOR)
++        }
++        if path.contains(&PATH_SEPARATOR) {
++            return Err(JoinPathsError);
++        }
++        joined.extend_from_slice(path);
++    }
++    Ok(OsStringExt::from_vec(joined))
++}
++
++impl fmt::Display for JoinPathsError {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(f, "path segment contains separator `{}`", char::from(PATH_SEPARATOR))
++    }
++}
++
++impl crate::error::Error for JoinPathsError {}
+diff --git a/library/std/src/sys/pipe/mod.rs b/library/std/src/sys/pipe/mod.rs
+index 8522896..64976de 100644
+--- a/library/std/src/sys/pipe/mod.rs
++++ b/library/std/src/sys/pipe/mod.rs
+@@ -1,7 +1,7 @@
+ #![forbid(unsafe_op_in_unsafe_fn)]
+ 
+ cfg_select! {
+-    unix => {
++    any(unix, all(target_os = "wasi", target_env = "p1")) => {
+         mod unix;
+         pub use unix::{Pipe, pipe};
+     }
+diff --git a/library/std/src/sys/pipe/unix.rs b/library/std/src/sys/pipe/unix.rs
+index bb97e80..564c729 100644
+--- a/library/std/src/sys/pipe/unix.rs
++++ b/library/std/src/sys/pipe/unix.rs
+@@ -5,6 +5,14 @@ use crate::sys::pal::cvt;
+ 
+ pub type Pipe = FileDesc;
+ 
++#[cfg(target_os = "wasi")]
++mod libc {
++    pub use libc::c_int;
++    unsafe extern "C" {
++        pub fn pipe(fds: *mut c_int) -> c_int;
++    }
++}
++
+ pub fn pipe() -> io::Result<(Pipe, Pipe)> {
+     let mut fds = [0; 2];
+ 
+diff --git a/library/std/src/sys/process/mod.rs b/library/std/src/sys/process/mod.rs
+index 46f4ebf..93b3439 100644
+--- a/library/std/src/sys/process/mod.rs
++++ b/library/std/src/sys/process/mod.rs
+@@ -11,6 +11,10 @@ cfg_select! {
+         mod uefi;
+         use uefi as imp;
+     }
++    all(target_os = "wasi", target_env = "p1") => {
++        mod wasi;
++        use wasi as imp;
++    }
+     target_os = "motor" => {
+         mod motor;
+         use motor as imp;
+@@ -45,6 +49,7 @@ pub use imp::{
+         ))
+     ),
+     target_os = "windows",
++    all(target_os = "wasi", target_env = "p1"),
+     target_os = "motor"
+ ))]
+ pub fn output(cmd: &mut Command) -> crate::io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+@@ -83,6 +88,7 @@ pub fn output(cmd: &mut Command) -> crate::io::Result<(ExitStatus, Vec<u8>, Vec<
+         ))
+     ),
+     target_os = "windows",
++    all(target_os = "wasi", target_env = "p1"),
+     target_os = "motor"
+ )))]
+ pub use imp::output;
+diff --git a/library/std/src/sys/process/wasi.rs b/library/std/src/sys/process/wasi.rs
+new file mode 100644
+index 0000000..fc65dc6
+--- /dev/null
++++ b/library/std/src/sys/process/wasi.rs
+@@ -0,0 +1,548 @@
++use super::env::{CommandEnv, CommandEnvs};
++pub use crate::ffi::OsString as EnvKey;
++use crate::ffi::{CString, OsStr, OsString, c_char, c_int, c_void};
++use crate::num::NonZero;
++use crate::os::fd::{AsRawFd, RawFd};
++use crate::os::wasi::ffi::{OsStrExt, OsStringExt};
++use crate::path::Path;
++use crate::process::StdioPipes;
++use crate::sys::fd::FileDesc;
++use crate::sys::fs::File;
++use crate::sys::pipe::pipe;
++use crate::sys::{IntoInner, cvt, cvt_r};
++use crate::{fmt, io, mem, ptr};
++
++#[repr(C)]
++struct FileActions {
++    actions: *mut c_void,
++    count: c_int,
++    cwd: *mut c_char,
++}
++
++unsafe extern "C" {
++    static environ: *const *const c_char;
++
++    #[link_name = "getpid"]
++    fn libc_getpid() -> c_int;
++    fn kill(pid: c_int, signal: c_int) -> c_int;
++    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
++    fn posix_spawnp(
++        pid: *mut c_int,
++        file: *const c_char,
++        actions: *const FileActions,
++        attributes: *const c_void,
++        argv: *const *const c_char,
++        envp: *const *const c_char,
++    ) -> c_int;
++    fn posix_spawn_file_actions_init(actions: *mut FileActions) -> c_int;
++    fn posix_spawn_file_actions_destroy(actions: *mut FileActions) -> c_int;
++    fn posix_spawn_file_actions_addopen(
++        actions: *mut FileActions,
++        fd: c_int,
++        path: *const c_char,
++        flags: c_int,
++        mode: libc::mode_t,
++    ) -> c_int;
++    fn posix_spawn_file_actions_adddup2(
++        actions: *mut FileActions,
++        fd: c_int,
++        target: c_int,
++    ) -> c_int;
++    fn posix_spawn_file_actions_addchdir_np(
++        actions: *mut FileActions,
++        path: *const c_char,
++    ) -> c_int;
++}
++
++const WNOHANG: c_int = 1;
++const SIGKILL: c_int = 9;
++
++////////////////////////////////////////////////////////////////////////////////
++// Command
++////////////////////////////////////////////////////////////////////////////////
++
++pub struct Command {
++    program: OsString,
++    args: Vec<OsString>,
++    env: CommandEnv,
++
++    cwd: Option<OsString>,
++    stdin: Option<Stdio>,
++    stdout: Option<Stdio>,
++    stderr: Option<Stdio>,
++}
++
++#[derive(Debug)]
++pub enum Stdio {
++    Inherit,
++    Null,
++    MakePipe,
++    ParentStdout,
++    ParentStderr,
++    InheritFile(File),
++    Pipe(ChildPipe),
++}
++
++enum ChildStdio {
++    Inherit,
++    Null,
++    Parent(RawFd),
++    Owned(FileDesc),
++}
++
++impl Stdio {
++    fn to_child_stdio(&self, readable: bool) -> io::Result<(ChildStdio, Option<ChildPipe>)> {
++        Ok(match self {
++            Stdio::Inherit => (ChildStdio::Inherit, None),
++            Stdio::Null => (ChildStdio::Null, None),
++            Stdio::ParentStdout => (ChildStdio::Parent(libc::STDOUT_FILENO), None),
++            Stdio::ParentStderr => (ChildStdio::Parent(libc::STDERR_FILENO), None),
++            Stdio::InheritFile(file) => {
++                (ChildStdio::Owned(file.duplicate()?.into_inner()), None)
++            }
++            Stdio::Pipe(pipe) => (ChildStdio::Owned(pipe.duplicate()?), None),
++            Stdio::MakePipe => {
++                let (reader, writer) = pipe()?;
++                let (ours, theirs) = if readable { (writer, reader) } else { (reader, writer) };
++                (ChildStdio::Owned(theirs), Some(ours))
++            }
++        })
++    }
++}
++
++struct Actions(FileActions);
++
++impl Actions {
++    fn new() -> io::Result<Actions> {
++        let mut actions = Actions(unsafe { mem::zeroed() });
++        cvt_nz(unsafe { posix_spawn_file_actions_init(&mut actions.0) })?;
++        Ok(actions)
++    }
++
++    fn redirect(&mut self, stdio: &ChildStdio, target: RawFd) -> io::Result<()> {
++        let source = match stdio {
++            ChildStdio::Inherit => return Ok(()),
++            ChildStdio::Null => {
++                let flags = if target == libc::STDIN_FILENO { libc::O_RDONLY } else { libc::O_WRONLY };
++                return cvt_nz(unsafe {
++                    posix_spawn_file_actions_addopen(&mut self.0, target, c"/dev/null".as_ptr(), flags, 0)
++                });
++            }
++            ChildStdio::Parent(fd) => *fd,
++            ChildStdio::Owned(fd) => fd.as_raw_fd(),
++        };
++        cvt_nz(unsafe { posix_spawn_file_actions_adddup2(&mut self.0, source, target) })
++    }
++}
++
++impl Drop for Actions {
++    fn drop(&mut self) {
++        unsafe { posix_spawn_file_actions_destroy(&mut self.0) };
++    }
++}
++
++fn cvt_nz(error: c_int) -> io::Result<()> {
++    if error == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(error)) }
++}
++
++fn pointers(strings: &[CString]) -> Vec<*const c_char> {
++    strings.iter().map(|string| string.as_ptr()).chain([ptr::null()]).collect()
++}
++
++impl Command {
++    pub fn new(program: &OsStr) -> Command {
++        Command {
++            program: program.to_owned(),
++            args: vec![program.to_owned()],
++            env: Default::default(),
++            cwd: None,
++            stdin: None,
++            stdout: None,
++            stderr: None,
++        }
++    }
++
++    pub fn arg(&mut self, arg: &OsStr) {
++        self.args.push(arg.to_owned());
++    }
++
++    pub fn env_mut(&mut self) -> &mut CommandEnv {
++        &mut self.env
++    }
++
++    pub fn cwd(&mut self, dir: &OsStr) {
++        self.cwd = Some(dir.to_owned());
++    }
++
++    pub fn stdin(&mut self, stdin: Stdio) {
++        self.stdin = Some(stdin);
++    }
++
++    pub fn stdout(&mut self, stdout: Stdio) {
++        self.stdout = Some(stdout);
++    }
++
++    pub fn stderr(&mut self, stderr: Stdio) {
++        self.stderr = Some(stderr);
++    }
++
++    pub fn get_program(&self) -> &OsStr {
++        &self.program
++    }
++
++    pub fn get_args(&self) -> CommandArgs<'_> {
++        let mut iter = self.args.iter();
++        iter.next();
++        CommandArgs { iter }
++    }
++
++    pub fn get_envs(&self) -> CommandEnvs<'_> {
++        self.env.iter()
++    }
++
++    pub fn get_env_clear(&self) -> bool {
++        self.env.does_clear()
++    }
++
++    pub fn get_current_dir(&self) -> Option<&Path> {
++        self.cwd.as_ref().map(|cs| Path::new(cs))
++    }
++
++    pub fn spawn(
++        &mut self,
++        default: Stdio,
++        needs_stdin: bool,
++    ) -> io::Result<(Process, StdioPipes)> {
++        let default_stdin = if needs_stdin { &default } else { &Stdio::Null };
++        let (their_stdin, stdin) =
++            self.stdin.as_ref().unwrap_or(default_stdin).to_child_stdio(true)?;
++        let (their_stdout, stdout) =
++            self.stdout.as_ref().unwrap_or(&default).to_child_stdio(false)?;
++        let (their_stderr, stderr) =
++            self.stderr.as_ref().unwrap_or(&default).to_child_stdio(false)?;
++
++        let program = CString::new(self.program.as_bytes())?;
++        let args = self
++            .args
++            .iter()
++            .map(|arg| CString::new(arg.as_bytes()))
++            .collect::<Result<Vec<_>, _>>()?;
++        let env = self
++            .env
++            .capture_if_changed()
++            .map(|env| {
++                env.into_iter()
++                    .map(|(mut entry, value)| {
++                        entry.push("=");
++                        entry.push(value);
++                        CString::new(entry.into_vec())
++                    })
++                    .collect::<Result<Vec<_>, _>>()
++            })
++            .transpose()?;
++        let env_pointers = env.as_deref().map(pointers);
++        let cwd = self.cwd.as_ref().map(|cwd| CString::new(cwd.as_bytes())).transpose()?;
++
++        let mut actions = Actions::new()?;
++        actions.redirect(&their_stdin, libc::STDIN_FILENO)?;
++        match (&their_stdout, &their_stderr) {
++            (ChildStdio::Parent(libc::STDERR_FILENO), ChildStdio::Parent(libc::STDOUT_FILENO)) => {
++                return Err(io::Error::UNSUPPORTED_PLATFORM);
++            }
++            (_, ChildStdio::Parent(libc::STDOUT_FILENO)) => {
++                actions.redirect(&their_stderr, libc::STDERR_FILENO)?;
++                actions.redirect(&their_stdout, libc::STDOUT_FILENO)?;
++            }
++            _ => {
++                actions.redirect(&their_stdout, libc::STDOUT_FILENO)?;
++                actions.redirect(&their_stderr, libc::STDERR_FILENO)?;
++            }
++        }
++        if let Some(cwd) = &cwd {
++            cvt_nz(unsafe { posix_spawn_file_actions_addchdir_np(&mut actions.0, cwd.as_ptr()) })?;
++        }
++
++        let mut pid = 0;
++        cvt_nz(unsafe {
++            posix_spawnp(
++                &mut pid,
++                program.as_ptr(),
++                &actions.0,
++                ptr::null(),
++                pointers(&args).as_ptr(),
++                env_pointers.as_ref().map_or(environ, |env| env.as_ptr()),
++            )
++        })?;
++        Ok((Process { pid, status: None }, StdioPipes { stdin, stdout, stderr }))
++    }
++}
++
++impl From<ChildPipe> for Stdio {
++    fn from(pipe: ChildPipe) -> Stdio {
++        Stdio::Pipe(pipe)
++    }
++}
++
++impl From<io::Stdout> for Stdio {
++    fn from(_: io::Stdout) -> Stdio {
++        Stdio::ParentStdout
++    }
++}
++
++impl From<io::Stderr> for Stdio {
++    fn from(_: io::Stderr) -> Stdio {
++        Stdio::ParentStderr
++    }
++}
++
++impl From<File> for Stdio {
++    fn from(file: File) -> Stdio {
++        Stdio::InheritFile(file)
++    }
++}
++
++impl fmt::Debug for Command {
++    // show all attributes
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        if f.alternate() {
++            let mut debug_command = f.debug_struct("Command");
++            debug_command.field("program", &self.program).field("args", &self.args);
++            if !self.env.is_unchanged() {
++                debug_command.field("env", &self.env);
++            }
++
++            if self.cwd.is_some() {
++                debug_command.field("cwd", &self.cwd);
++            }
++
++            if self.stdin.is_some() {
++                debug_command.field("stdin", &self.stdin);
++            }
++            if self.stdout.is_some() {
++                debug_command.field("stdout", &self.stdout);
++            }
++            if self.stderr.is_some() {
++                debug_command.field("stderr", &self.stderr);
++            }
++
++            debug_command.finish()
++        } else {
++            if let Some(ref cwd) = self.cwd {
++                write!(f, "cd {cwd:?} && ")?;
++            }
++            if self.env.does_clear() {
++                write!(f, "env -i ")?;
++                // Altered env vars will be printed next, that should exactly work as expected.
++            } else {
++                // Removed env vars need the command to be wrapped in `env`.
++                let mut any_removed = false;
++                for (key, value_opt) in self.get_envs() {
++                    if value_opt.is_none() {
++                        if !any_removed {
++                            write!(f, "env ")?;
++                            any_removed = true;
++                        }
++                        write!(f, "-u {} ", key.to_string_lossy())?;
++                    }
++                }
++            }
++            // Altered env vars can just be added in front of the program.
++            for (key, value_opt) in self.get_envs() {
++                if let Some(value) = value_opt {
++                    write!(f, "{}={value:?} ", key.to_string_lossy())?;
++                }
++            }
++            if self.program != self.args[0] {
++                write!(f, "[{:?}] ", self.program)?;
++            }
++            write!(f, "{:?}", self.args[0])?;
++
++            for arg in &self.args[1..] {
++                write!(f, " {:?}", arg)?;
++            }
++            Ok(())
++        }
++    }
++}
++
++#[derive(PartialEq, Eq, Clone, Copy, Debug, Default)]
++pub struct ExitStatus(c_int);
++
++impl ExitStatus {
++    pub fn exit_ok(&self) -> Result<(), ExitStatusError> {
++        match NonZero::try_from(self.0) {
++            Ok(failure) => Err(ExitStatusError(failure)),
++            Err(_) => Ok(()),
++        }
++    }
++
++    pub fn code(&self) -> Option<i32> {
++        (self.0 & 0x7f == 0).then_some(self.0 >> 8 & 0xff)
++    }
++}
++
++impl fmt::Display for ExitStatus {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self.code() {
++            Some(code) => write!(f, "exit status: {code}"),
++            None => write!(f, "signal: {}", self.0 & 0x7f),
++        }
++    }
++}
++
++#[derive(PartialEq, Eq, Clone, Copy, Debug)]
++pub struct ExitStatusError(NonZero<c_int>);
++
++impl Into<ExitStatus> for ExitStatusError {
++    fn into(self) -> ExitStatus {
++        ExitStatus(self.0.into())
++    }
++}
++
++impl ExitStatusError {
++    pub fn code(self) -> Option<NonZero<i32>> {
++        ExitStatus(self.0.into()).code().map(|code| code.try_into().unwrap())
++    }
++}
++
++#[derive(PartialEq, Eq, Clone, Copy, Debug)]
++pub struct ExitCode(u8);
++
++impl ExitCode {
++    pub const SUCCESS: ExitCode = ExitCode(0);
++    pub const FAILURE: ExitCode = ExitCode(1);
++
++    pub fn as_i32(&self) -> i32 {
++        self.0 as i32
++    }
++}
++
++impl From<u8> for ExitCode {
++    fn from(code: u8) -> Self {
++        Self(code)
++    }
++}
++
++pub struct Process {
++    pid: c_int,
++    status: Option<ExitStatus>,
++}
++
++impl Process {
++    pub fn id(&self) -> u32 {
++        self.pid as u32
++    }
++
++    pub fn kill(&mut self) -> io::Result<()> {
++        if self.status.is_some() {
++            return Ok(());
++        }
++        cvt(unsafe { kill(self.pid, SIGKILL) }).map(drop)
++    }
++
++    pub fn wait(&mut self) -> io::Result<ExitStatus> {
++        if let Some(status) = self.status {
++            return Ok(status);
++        }
++        let mut status = 0;
++        cvt_r(|| unsafe { waitpid(self.pid, &mut status, 0) })?;
++        self.status = Some(ExitStatus(status));
++        Ok(ExitStatus(status))
++    }
++
++    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
++        if self.status.is_none() {
++            let mut status = 0;
++            if cvt(unsafe { waitpid(self.pid, &mut status, WNOHANG) })? != 0 {
++                self.status = Some(ExitStatus(status));
++            }
++        }
++        Ok(self.status)
++    }
++}
++
++pub struct CommandArgs<'a> {
++    iter: crate::slice::Iter<'a, OsString>,
++}
++
++impl<'a> Iterator for CommandArgs<'a> {
++    type Item = &'a OsStr;
++    fn next(&mut self) -> Option<&'a OsStr> {
++        self.iter.next().map(|os| &**os)
++    }
++    fn size_hint(&self) -> (usize, Option<usize>) {
++        self.iter.size_hint()
++    }
++}
++
++impl<'a> ExactSizeIterator for CommandArgs<'a> {
++    fn len(&self) -> usize {
++        self.iter.len()
++    }
++    fn is_empty(&self) -> bool {
++        self.iter.is_empty()
++    }
++}
++
++impl<'a> fmt::Debug for CommandArgs<'a> {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_list().entries(self.iter.clone()).finish()
++    }
++}
++
++pub type ChildPipe = crate::sys::pipe::Pipe;
++
++pub fn read_output(
++    out: ChildPipe,
++    stdout: &mut Vec<u8>,
++    err: ChildPipe,
++    stderr: &mut Vec<u8>,
++) -> io::Result<()> {
++    // Set both pipes into nonblocking mode as we're gonna be reading from both
++    // in the `select` loop below, and we wouldn't want one to block the other!
++    out.set_nonblocking(true)?;
++    err.set_nonblocking(true)?;
++
++    let mut fds: [libc::pollfd; 2] = unsafe { mem::zeroed() };
++    fds[0].fd = out.as_raw_fd();
++    fds[0].events = libc::POLLIN;
++    fds[1].fd = err.as_raw_fd();
++    fds[1].events = libc::POLLIN;
++    loop {
++        // wait for either pipe to become readable using `poll`
++        cvt_r(|| unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) })?;
++
++        if fds[0].revents != 0 && read(&out, stdout)? {
++            err.set_nonblocking(false)?;
++            return err.read_to_end(stderr).map(drop);
++        }
++        if fds[1].revents != 0 && read(&err, stderr)? {
++            out.set_nonblocking(false)?;
++            return out.read_to_end(stdout).map(drop);
++        }
++    }
++
++    // Read as much as we can from each pipe, ignoring EWOULDBLOCK or
++    // EAGAIN. If we hit EOF, then this will happen because the underlying
++    // reader will return Ok(0), in which case we'll see `Ok` ourselves. In
++    // this case we flip the other fd back into blocking mode and read
++    // whatever's leftover on that file descriptor.
++    fn read(fd: &FileDesc, dst: &mut Vec<u8>) -> Result<bool, io::Error> {
++        match fd.read_to_end(dst) {
++            Ok(_) => Ok(true),
++            Err(e) => {
++                if e.raw_os_error() == Some(libc::EWOULDBLOCK)
++                    || e.raw_os_error() == Some(libc::EAGAIN)
++                {
++                    Ok(false)
++                } else {
++                    Err(e)
++                }
++            }
++        }
++    }
++}
++
++pub fn getpid() -> u32 {
++    unsafe { libc_getpid() as u32 }
++}
+diff --git a/library/std/src/sys/thread/unix.rs b/library/std/src/sys/thread/unix.rs
+index 2f3ef17..7f96763 100644
+--- a/library/std/src/sys/thread/unix.rs
++++ b/library/std/src/sys/thread/unix.rs
+@@ -155,7 +155,14 @@ pub fn available_parallelism() -> io::Result<NonZero<usize>> {
+             target_os = "aix",
+             target_vendor = "apple",
+             target_os = "cygwin",
++            target_os = "wasi",
+         ) => {
++            #[cfg(target_os = "wasi")]
++            mod libc {
++                pub use libc::sysconf;
++                pub const _SC_NPROCESSORS_ONLN: libc::c_int = 84;
++            }
++
+             #[allow(unused_assignments)]
+             #[allow(unused_mut)]
+             let mut quota = usize::MAX;

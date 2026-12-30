@@ -1,0 +1,116 @@
+diff --git a/compiler/rustc_data_structures/src/stack.rs b/compiler/rustc_data_structures/src/stack.rs
+index 3d6d000..8171878 100644
+--- a/compiler/rustc_data_structures/src/stack.rs
++++ b/compiler/rustc_data_structures/src/stack.rs
+@@ -1,11 +1,12 @@
+ // This is the amount of bytes that need to be left on the stack before increasing the size.
+ // It must be at least as large as the stack required by any code that does not call
+ // `ensure_sufficient_stack`.
++#[cfg(not(target_os = "wasi"))]
+ const RED_ZONE: usize = 100 * 1024; // 100k
+ 
+ // Only the first stack that is pushed, grows exponentially (2^n * STACK_PER_RECURSION) from then
+ // on. This flag has performance relevant characteristics. Don't set it too high.
+-#[cfg(not(target_os = "aix"))]
++#[cfg(not(any(target_os = "aix", target_os = "wasi")))]
+ const STACK_PER_RECURSION: usize = 1024 * 1024; // 1MB
+ // LLVM for AIX doesn't feature TCO, increase recursion size for workaround.
+ #[cfg(target_os = "aix")]
+@@ -16,7 +17,40 @@ const STACK_PER_RECURSION: usize = 16 * 1024 * 1024; // 16MB
+ /// from this.
+ ///
+ /// Should not be sprinkled around carelessly, as it causes a little bit of overhead.
++#[cfg(not(target_os = "wasi"))]
+ #[inline]
+ pub fn ensure_sufficient_stack<R>(f: impl FnOnce() -> R) -> R {
+     stacker::maybe_grow(RED_ZONE, STACK_PER_RECURSION, f)
+ }
++
++#[cfg(target_os = "wasi")]
++mod wasi {
++    use std::ffi::c_void;
++
++    unsafe extern "C" {
++        pub(super) safe fn is_stack_sufficient() -> bool;
++        fn run_on_new_stack(callback: unsafe extern "C" fn(*mut c_void), data: *mut c_void);
++    }
++
++    pub(super) fn grow(mut callback: &mut dyn FnMut()) {
++        unsafe extern "C" fn call(callback: *mut c_void) {
++            unsafe { (*callback.cast::<&mut dyn FnMut()>())() }
++        }
++        unsafe { run_on_new_stack(call, (&raw mut callback).cast()) }
++    }
++}
++
++/// The stack of the calls belongs to the engine, which cannot grow it: `f` runs on another one.
++#[cfg(target_os = "wasi")]
++#[inline]
++pub fn ensure_sufficient_stack<R>(f: impl FnOnce() -> R) -> R {
++    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
++
++    if wasi::is_stack_sufficient() {
++        return f();
++    }
++    let mut f = Some(f);
++    let mut result = None;
++    wasi::grow(&mut || result = Some(catch_unwind(AssertUnwindSafe(f.take().unwrap()))));
++    result.unwrap().unwrap_or_else(|panic| resume_unwind(panic))
++}
+diff --git a/compiler/rustc_mir_transform/src/promote_consts.rs b/compiler/rustc_mir_transform/src/promote_consts.rs
+index a47b3ce..cf10fe8 100644
+--- a/compiler/rustc_mir_transform/src/promote_consts.rs
++++ b/compiler/rustc_mir_transform/src/promote_consts.rs
+@@ -16,6 +16,7 @@ use std::{assert_matches, cmp, iter, mem};
+ use either::{Left, Right};
+ use rustc_const_eval::check_consts::{ConstCx, qualifs};
+ use rustc_data_structures::fx::FxHashSet;
++use rustc_data_structures::stack::ensure_sufficient_stack;
+ use rustc_hir as hir;
+ use rustc_hir::def::DefKind;
+ use rustc_index::{IndexSlice, IndexVec};
+@@ -197,7 +198,7 @@ impl<'tcx> Validator<'_, 'tcx> {
+ 
+         // We can only promote interior borrows of promotable temps (non-temps
+         // don't get promoted anyway).
+-        self.validate_local(place.local)?;
++        ensure_sufficient_stack(|| self.validate_local(place.local))?;
+ 
+         // The reference operation itself must be promotable.
+         // (Needs to come after `validate_local` to avoid ICEs.)
+@@ -224,7 +225,7 @@ impl<'tcx> Validator<'_, 'tcx> {
+                 let Some((_, rhs)) = statement.kind.as_assign() else {
+                     span_bug!(statement.source_info.span, "{:?} is not an assignment", statement)
+                 };
+-                qualifs::in_rvalue::<Q, _>(self.ccx, &mut |l| self.qualif_local::<Q>(l), rhs)
++                qualifs::in_rvalue::<Q, _>(self.ccx, &mut |l| ensure_sufficient_stack(|| self.qualif_local::<Q>(l)), rhs)
+             }
+             Right(terminator) => {
+                 assert_matches!(terminator.kind, TerminatorKind::Call { .. });
+@@ -284,7 +285,7 @@ impl<'tcx> Validator<'_, 'tcx> {
+ 
+     fn validate_place(&mut self, place: PlaceRef<'tcx>) -> Result<(), Unpromotable> {
+         let Some((place_base, elem)) = place.last_projection() else {
+-            return self.validate_local(place.local);
++            return ensure_sufficient_stack(|| self.validate_local(place.local));
+         };
+ 
+         // Validate topmost projection, then recurse.
+@@ -337,7 +338,7 @@ impl<'tcx> Validator<'_, 'tcx> {
+                     // If the index is in-bounds, go ahead.
+                     && idx < len
+                 {
+-                    self.validate_local(local)?;
++                    ensure_sufficient_stack(|| self.validate_local(local))?;
+                     // Recurse.
+                 } else {
+                     return Err(Unpromotable);
+@@ -965,7 +966,7 @@ impl<'a, 'tcx> MutVisitor<'tcx> for Promoter<'a, 'tcx> {
+ 
+     fn visit_local(&mut self, local: &mut Local, _: PlaceContext, _: Location) {
+         if self.is_temp_kind(*local) {
+-            *local = self.promote_temp(*local);
++            *local = ensure_sufficient_stack(|| self.promote_temp(*local));
+         }
+     }
+ 

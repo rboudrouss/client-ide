@@ -1,0 +1,11 @@
+#!/bin/sh
+for argument; do
+  case "$argument" in
+    --help) echo "usage: llvm-config" ;;
+    --components) echo aarch64 webassembly ipo bitreader bitwriter linker asmparser lto coverage instrumentation ;;
+    --cxxflags) echo "-I$LLVM_SOURCE/include -I$LLVM_BUILD/include -std=c++17 -fno-exceptions -fno-rtti -funwind-tables -pthread -D_WASI_EMULATED_MMAN -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS" ;;
+    --libs) for library in "$LLVM_BUILD"/lib/libLLVM*.a; do library=${library##*/lib}; printf ' -l%s' "${library%.a}"; done; echo ;;
+    --ldflags) echo "-L$LLVM_BUILD/lib" ;;
+    --version) echo 22.1.3 ;;
+  esac
+done

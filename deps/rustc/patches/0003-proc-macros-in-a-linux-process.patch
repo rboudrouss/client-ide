@@ -1,0 +1,435 @@
+diff --git a/compiler/rustc_expand/src/lib.rs b/compiler/rustc_expand/src/lib.rs
+index d2ac710..bcb17fa 100644
+--- a/compiler/rustc_expand/src/lib.rs
++++ b/compiler/rustc_expand/src/lib.rs
+@@ -12,6 +12,8 @@ mod build;
+ mod errors;
+ mod mbe;
+ mod placeholders;
++#[cfg(target_os = "wasi")]
++pub mod proc_macro_host;
+ mod proc_macro_server;
+ mod stats;
+ 
+diff --git a/compiler/rustc_expand/src/proc_macro.rs b/compiler/rustc_expand/src/proc_macro.rs
+index 5b2482f..30631da 100644
+--- a/compiler/rustc_expand/src/proc_macro.rs
++++ b/compiler/rustc_expand/src/proc_macro.rs
+@@ -12,6 +12,12 @@ use rustc_span::{LocalExpnId, Span};
+ use crate::base::{self, *};
+ use crate::{errors, proc_macro_server};
+ 
++#[cfg(target_os = "wasi")]
++fn exec_strategy(_: &Session) -> impl pm::bridge::server::ExecutionStrategy + 'static {
++    pm::bridge::server::Remote(crate::proc_macro_host::run)
++}
++
++#[cfg(not(target_os = "wasi"))]
+ fn exec_strategy(sess: &Session) -> impl pm::bridge::server::ExecutionStrategy + 'static {
+     pm::bridge::server::MaybeCrossThread {
+         cross_thread: sess.opts.unstable_opts.proc_macro_execution_strategy
+diff --git a/compiler/rustc_expand/src/proc_macro_host.rs b/compiler/rustc_expand/src/proc_macro_host.rs
+new file mode 100644
+index 0000000..2176c89
+--- /dev/null
++++ b/compiler/rustc_expand/src/proc_macro_host.rs
+@@ -0,0 +1,129 @@
++//! Runs the proc macros of the shared libraries of the target system in a process of that system.
++
++use std::io::{self, Read, Write};
++use std::path::Path;
++use std::process::{ChildStdin, ChildStdout, Command, Stdio};
++use std::sync::{Mutex, OnceLock};
++
++use pm::bridge::Buffer;
++use pm::bridge::client::{Client, ProcMacro};
++use rustc_proc_macro as pm;
++
++const HOST: &str = "/usr/lib/client-ide/proc-macro-host";
++
++const LOAD: u8 = 0;
++const RUN: u8 = 1;
++const REPLY: u8 = 2;
++const REQUEST: u8 = 3;
++const DONE: u8 = 4;
++
++struct Host {
++    input: Mutex<ChildStdin>,
++    output: Mutex<ChildStdout>,
++}
++
++impl Host {
++    fn start() -> io::Result<Host> {
++        let mut child =
++            Command::new(HOST).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
++        Ok(Host {
++            input: Mutex::new(child.stdin.take().unwrap()),
++            output: Mutex::new(child.stdout.take().unwrap()),
++        })
++    }
++
++    fn get() -> Result<&'static Host, String> {
++        static HOST_PROCESS: OnceLock<Result<Host, String>> = OnceLock::new();
++        HOST_PROCESS
++            .get_or_init(|| Host::start().map_err(|error| format!("{HOST}: {error}")))
++            .as_ref()
++            .map_err(String::clone)
++    }
++
++    fn send(&self, kind: u8, parts: &[&[u8]]) -> io::Result<()> {
++        let length: usize = parts.iter().map(|part| part.len()).sum();
++        let mut message = Vec::with_capacity(5 + length);
++        message.extend((length as u32).to_le_bytes());
++        message.push(kind);
++        parts.iter().for_each(|part| message.extend_from_slice(part));
++        self.input.lock().unwrap().write_all(&message)
++    }
++
++    fn receive(&self) -> io::Result<(u8, Vec<u8>)> {
++        let mut output = self.output.lock().unwrap();
++        let mut header = [0; 5];
++        output.read_exact(&mut header)?;
++        let mut message = vec![0; u32::from_le_bytes(header[..4].try_into().unwrap()) as usize];
++        output.read_exact(&mut message)?;
++        Ok((header[4], message))
++    }
++}
++
++struct Reader<'a>(&'a [u8]);
++
++impl<'a> Reader<'a> {
++    fn take(&mut self, length: usize) -> &'a [u8] {
++        let (taken, rest) = self.0.split_at(length);
++        self.0 = rest;
++        taken
++    }
++
++    fn number(&mut self) -> u32 {
++        u32::from_le_bytes(self.take(4).try_into().unwrap())
++    }
++
++    fn string(&mut self) -> &'static str {
++        let length = self.number() as usize;
++        str::from_utf8(self.take(length)).unwrap().to_owned().leak()
++    }
++}
++
++pub fn load(path: &Path, symbol: &str) -> Result<&'static [ProcMacro], String> {
++    let host = Host::get()?;
++    let path = path.as_os_str().as_encoded_bytes();
++    let (loaded, message) = host
++        .send(LOAD, &[path, b"\0", symbol.as_bytes(), b"\0"])
++        .and_then(|()| host.receive())
++        .map_err(|error| format!("{HOST}: {error}"))?;
++    if loaded != DONE {
++        return Err(String::from_utf8_lossy(&message).into_owned());
++    }
++    let mut reader = Reader(&message);
++    let macros = (0..reader.number())
++        .map(|_| {
++            let client = reader.number();
++            let kind = reader.number();
++            let name = reader.string();
++            match kind {
++                0 => ProcMacro::CustomDerive {
++                    trait_name: name,
++                    attributes: (0..reader.number())
++                        .map(|_| reader.string())
++                        .collect::<Vec<_>>()
++                        .leak(),
++                    client: Client::remote(client),
++                },
++                1 => ProcMacro::Attr { name, client: Client::remote(client) },
++                _ => ProcMacro::Bang { name, client: Client::remote(client) },
++            }
++        })
++        .collect::<Vec<_>>();
++    Ok(macros.leak())
++}
++
++pub(crate) fn run(
++    client: u32,
++    input: Buffer,
++    force_show_panics: bool,
++    dispatch: &mut dyn FnMut(Buffer) -> Buffer,
++) -> Buffer {
++    let host = Host::get().expect("a macro has been loaded");
++    host.send(RUN, &[&client.to_le_bytes(), &[force_show_panics as u8], &input]).unwrap();
++    loop {
++        match host.receive() {
++            Ok((REQUEST, request)) => host.send(REPLY, &[&dispatch(request.into())]).unwrap(),
++            Ok((_, output)) => return output.into(),
++            Err(error) => panic!("the process running proc macros stopped: {error}"),
++        }
++    }
++}
+diff --git a/compiler/rustc_metadata/src/creader.rs b/compiler/rustc_metadata/src/creader.rs
+index f36485c..c34ef67 100644
+--- a/compiler/rustc_metadata/src/creader.rs
++++ b/compiler/rustc_metadata/src/creader.rs
+@@ -1,8 +1,10 @@
+ //! Validates all used crates and extern libraries and loads their metadata
+ 
++#[cfg(any(unix, windows))]
+ use std::error::Error;
+ use std::path::Path;
+ use std::str::FromStr;
++#[cfg(any(unix, windows))]
+ use std::time::Duration;
+ use std::{cmp, env, iter};
+ 
+@@ -14,6 +16,7 @@ use rustc_data_structures::svh::Svh;
+ use rustc_data_structures::sync::{self, FreezeReadGuard, FreezeWriteGuard};
+ use rustc_data_structures::unord::UnordMap;
+ use rustc_expand::base::SyntaxExtension;
++#[cfg(any(unix, windows))]
+ use rustc_fs_util::try_canonicalize;
+ use rustc_hir as hir;
+ use rustc_hir::def_id::{CrateNum, LOCAL_CRATE, LocalDefId, StableCrateId};
+@@ -927,6 +930,11 @@ impl CStore {
+         let sym_name = sess.generate_proc_macro_decls_symbol(stable_crate_id);
+         debug!("trying to dlsym proc_macros {} for symbol `{}`", path.display(), sym_name);
+ 
++        #[cfg(target_os = "wasi")]
++        return rustc_expand::proc_macro_host::load(path, &sym_name)
++            .map_err(|error| CrateError::DlOpen(path.display().to_string(), error));
++
++        #[cfg(not(target_os = "wasi"))]
+         unsafe {
+             let result = load_symbol_from_dylib::<*const &[ProcMacro]>(path, &sym_name);
+             match result {
+@@ -1381,10 +1389,12 @@ fn fn_spans(krate: &ast::Crate, name: Symbol) -> Vec<Span> {
+     f.spans
+ }
+ 
++#[cfg(any(unix, windows))]
+ fn format_dlopen_err(e: &(dyn std::error::Error + 'static)) -> String {
+     e.sources().map(|e| format!(": {e}")).collect()
+ }
+ 
++#[cfg(any(unix, windows))]
+ fn attempt_load_dylib(path: &Path) -> Result<libloading::Library, libloading::Error> {
+     #[cfg(target_os = "aix")]
+     if let Some(ext) = path.extension()
+@@ -1412,6 +1422,7 @@ fn attempt_load_dylib(path: &Path) -> Result<libloading::Library, libloading::Er
+ // proc-macro DLL with `Error::LoadLibraryExW`. It is suspected that something in the
+ // system still holds a lock on the file, so we retry a few times before calling it
+ // an error.
++#[cfg(any(unix, windows))]
+ fn load_dylib(path: &Path, max_attempts: usize) -> Result<libloading::Library, String> {
+     assert!(max_attempts > 0);
+ 
+@@ -1475,6 +1486,7 @@ impl From<DylibError> for CrateError {
+     }
+ }
+ 
++#[cfg(any(unix, windows))]
+ pub unsafe fn load_symbol_from_dylib<T: Copy>(
+     path: &Path,
+     sym_name: &str,
+@@ -1494,3 +1506,14 @@ pub unsafe fn load_symbol_from_dylib<T: Copy>(
+ 
+     Ok(*sym)
+ }
++
++#[cfg(not(any(unix, windows)))]
++pub unsafe fn load_symbol_from_dylib<T: Copy>(
++    path: &Path,
++    _sym_name: &str,
++) -> Result<T, DylibError> {
++    Err(DylibError::DlOpen(
++        path.display().to_string(),
++        "dlopen not supported on this platform".to_owned(),
++    ))
++}
+diff --git a/library/proc_macro/src/bridge/client.rs b/library/proc_macro/src/bridge/client.rs
+index 696cd4e..201dd7e 100644
+--- a/library/proc_macro/src/bridge/client.rs
++++ b/library/proc_macro/src/bridge/client.rs
+@@ -213,6 +213,9 @@ pub struct Client<I, O> {
+ 
+     pub(super) run: extern "C" fn(BridgeConfig<'_>) -> Buffer,
+ 
++    #[cfg(target_os = "wasi")]
++    pub(super) remote: u32,
++
+     pub(super) _marker: PhantomData<fn(I) -> O>,
+ }
+ 
+@@ -291,6 +294,16 @@ fn run_client<A: for<'a, 's> Decode<'a, 's, ()>, R: Encode<()>>(
+     buf
+ }
+ 
++#[cfg(target_os = "wasi")]
++impl<I, O> Client<I, O> {
++    pub fn remote(remote: u32) -> Self {
++        extern "C" fn run(_: BridgeConfig<'_>) -> Buffer {
++            unreachable!()
++        }
++        Client { handle_counters: &COUNTERS, run, remote, _marker: PhantomData }
++    }
++}
++
+ impl Client<crate::TokenStream, crate::TokenStream> {
+     pub const fn expand1(f: impl Fn(crate::TokenStream) -> crate::TokenStream + Copy) -> Self {
+         Client {
+@@ -298,6 +311,8 @@ impl Client<crate::TokenStream, crate::TokenStream> {
+             run: super::selfless_reify::reify_to_extern_c_fn_hrt_bridge(move |bridge| {
+                 run_client(bridge, |input| f(crate::TokenStream(Some(input))).0)
+             }),
++            #[cfg(target_os = "wasi")]
++            remote: 0,
+             _marker: PhantomData,
+         }
+     }
+@@ -314,6 +329,8 @@ impl Client<(crate::TokenStream, crate::TokenStream), crate::TokenStream> {
+                     f(crate::TokenStream(Some(input)), crate::TokenStream(Some(input2))).0
+                 })
+             }),
++            #[cfg(target_os = "wasi")]
++            remote: 0,
+             _marker: PhantomData,
+         }
+     }
+diff --git a/library/proc_macro/src/bridge/mod.rs b/library/proc_macro/src/bridge/mod.rs
+index 72f4e2d..f9bbd56 100644
+--- a/library/proc_macro/src/bridge/mod.rs
++++ b/library/proc_macro/src/bridge/mod.rs
+@@ -107,7 +107,7 @@ pub mod server;
+ #[allow(unsafe_code)]
+ mod symbol;
+ 
+-use buffer::Buffer;
++pub use buffer::Buffer;
+ pub use rpc::PanicMessage;
+ use rpc::{Decode, Encode};
+ 
+diff --git a/library/proc_macro/src/bridge/rpc.rs b/library/proc_macro/src/bridge/rpc.rs
+index 7fee865..9f58663 100644
+--- a/library/proc_macro/src/bridge/rpc.rs
++++ b/library/proc_macro/src/bridge/rpc.rs
+@@ -109,7 +109,19 @@ impl<S> Decode<'_, '_, S> for u8 {
+ }
+ 
+ rpc_encode_decode!(le u32);
+-rpc_encode_decode!(le usize);
++rpc_encode_decode!(le u64);
++
++impl<S> Encode<S> for usize {
++    fn encode(self, w: &mut Buffer, s: &mut S) {
++        (self as u64).encode(w, s);
++    }
++}
++
++impl<S> Decode<'_, '_, S> for usize {
++    fn decode(r: &mut &[u8], s: &mut S) -> Self {
++        u64::decode(r, s) as usize
++    }
++}
+ 
+ impl<S> Encode<S> for bool {
+     fn encode(self, w: &mut Buffer, s: &mut S) {
+diff --git a/library/proc_macro/src/bridge/server.rs b/library/proc_macro/src/bridge/server.rs
+index 1151798..c00ab16 100644
+--- a/library/proc_macro/src/bridge/server.rs
++++ b/library/proc_macro/src/bridge/server.rs
+@@ -130,6 +130,7 @@ pub trait ExecutionStrategy {
+         dispatcher: &mut Dispatcher<impl Server>,
+         input: Buffer,
+         run_client: extern "C" fn(BridgeConfig<'_>) -> Buffer,
++        #[cfg(target_os = "wasi")] remote: u32,
+         force_show_panics: bool,
+     ) -> Buffer;
+ }
+@@ -179,6 +180,7 @@ impl ExecutionStrategy for MaybeCrossThread {
+         dispatcher: &mut Dispatcher<impl Server>,
+         input: Buffer,
+         run_client: extern "C" fn(BridgeConfig<'_>) -> Buffer,
++        #[cfg(target_os = "wasi")] remote: u32,
+         force_show_panics: bool,
+     ) -> Buffer {
+         if self.cross_thread || ALREADY_RUNNING_SAME_THREAD.get() {
+@@ -212,6 +214,25 @@ impl ExecutionStrategy for MaybeCrossThread {
+     }
+ }
+ 
++#[cfg(target_os = "wasi")]
++pub struct Remote(
++    pub fn(u32, Buffer, bool, &mut dyn FnMut(Buffer) -> Buffer) -> Buffer,
++);
++
++#[cfg(target_os = "wasi")]
++impl ExecutionStrategy for Remote {
++    fn run_bridge_and_client(
++        &self,
++        dispatcher: &mut Dispatcher<impl Server>,
++        input: Buffer,
++        _run_client: extern "C" fn(BridgeConfig<'_>) -> Buffer,
++        remote: u32,
++        force_show_panics: bool,
++    ) -> Buffer {
++        (self.0)(remote, input, force_show_panics, &mut |request| dispatcher.dispatch(request))
++    }
++}
++
+ /// A message pipe used for communicating between server and client threads.
+ struct MessagePipe<T> {
+     tx: mpsc::SyncSender<T>,
+@@ -250,6 +271,7 @@ fn run_server<
+     server: S,
+     input: I,
+     run_client: extern "C" fn(BridgeConfig<'_>) -> Buffer,
++    #[cfg(target_os = "wasi")] remote: u32,
+     force_show_panics: bool,
+ ) -> Result<O, PanicMessage> {
+     let mut dispatcher = Dispatcher { handle_store: HandleStore::new(handle_counters), server };
+@@ -260,7 +282,14 @@ fn run_server<
+     (<ExpnGlobals<MarkedSpan<S>> as Mark>::mark(globals), input)
+         .encode(&mut buf, &mut dispatcher.handle_store);
+ 
+-    buf = strategy.run_bridge_and_client(&mut dispatcher, buf, run_client, force_show_panics);
++    buf = strategy.run_bridge_and_client(
++        &mut dispatcher,
++        buf,
++        run_client,
++        #[cfg(target_os = "wasi")]
++        remote,
++        force_show_panics,
++    );
+ 
+     Result::decode(&mut &buf[..], &mut dispatcher.handle_store)
+ }
+@@ -276,13 +305,15 @@ impl client::Client<crate::TokenStream, crate::TokenStream> {
+     where
+         S: Server,
+     {
+-        let client::Client { handle_counters, run, _marker } = *self;
++        let client::Client { handle_counters, run, .. } = *self;
+         run_server(
+             strategy,
+             handle_counters,
+             server,
+             <MarkedTokenStream<S>>::mark(input),
+             run,
++            #[cfg(target_os = "wasi")]
++            self.remote,
+             force_show_panics,
+         )
+         .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default())
+@@ -301,13 +332,15 @@ impl client::Client<(crate::TokenStream, crate::TokenStream), crate::TokenStream
+     where
+         S: Server,
+     {
+-        let client::Client { handle_counters, run, _marker } = *self;
++        let client::Client { handle_counters, run, .. } = *self;
+         run_server(
+             strategy,
+             handle_counters,
+             server,
+             (<MarkedTokenStream<S>>::mark(input), <MarkedTokenStream<S>>::mark(input2)),
+             run,
++            #[cfg(target_os = "wasi")]
++            self.remote,
+             force_show_panics,
+         )
+         .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default())

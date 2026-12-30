@@ -1,0 +1,215 @@
+diff --git a/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs b/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
+index 67fbc0f..a4dc96f 100644
+--- a/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
+@@ -89,6 +89,45 @@ pub(crate) enum LLVMRustVerifierFailureAction {
+ pub(crate) use self::Enzyme_AD::*;
+ 
+ pub(crate) mod Enzyme_AD {
++    #[cfg(target_os = "wasi")]
++    mod libloading {
++        #[derive(Debug)]
++        pub(super) struct Error;
++
++        impl std::fmt::Display for Error {
++            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++                f.write_str("shared libraries cannot be loaded on this platform")
++            }
++        }
++
++        pub(super) struct Library;
++
++        impl Library {
++            pub(super) unsafe fn new<P>(_: P) -> Result<Library, Error> {
++                Err(Error)
++            }
++
++            pub(super) unsafe fn get<T>(&self, _: &[u8]) -> Result<Symbol<'_, T>, Error> {
++                Err(Error)
++            }
++        }
++
++        pub(super) struct Symbol<'lib, T>(&'lib T);
++
++        impl<T> Symbol<'_, T> {
++            pub(super) fn try_as_raw_ptr(self) -> Option<*mut std::ffi::c_void> {
++                None
++            }
++        }
++
++        impl<T> std::ops::Deref for Symbol<'_, T> {
++            type Target = T;
++            fn deref(&self) -> &T {
++                self.0
++            }
++        }
++    }
++
+     use std::ffi::{c_char, c_void};
+     use std::sync::{Mutex, MutexGuard, OnceLock};
+ 
+diff --git a/compiler/rustc_data_structures/src/flock.rs b/compiler/rustc_data_structures/src/flock.rs
+index f33f6b7..1b13d66 100644
+--- a/compiler/rustc_data_structures/src/flock.rs
++++ b/compiler/rustc_data_structures/src/flock.rs
+@@ -9,6 +9,10 @@ cfg_select! {
+         mod linux;
+         use linux as imp;
+     }
++    target_os = "wasi" => {
++        mod wasi;
++        use wasi as imp;
++    }
+     target_os = "redox" => {
+         mod linux;
+         use linux as imp;
+diff --git a/compiler/rustc_data_structures/src/flock/wasi.rs b/compiler/rustc_data_structures/src/flock/wasi.rs
+new file mode 100644
+index 0000000..5896794
+--- /dev/null
++++ b/compiler/rustc_data_structures/src/flock/wasi.rs
+@@ -0,0 +1,39 @@
++use std::ffi::c_int;
++use std::fs::{File, OpenOptions};
++use std::io;
++use std::os::fd::AsRawFd;
++use std::path::Path;
++
++const LOCK_SH: c_int = 1;
++const LOCK_EX: c_int = 2;
++const LOCK_NB: c_int = 4;
++
++const ENOSYS: c_int = 52;
++const ENOTSUP: c_int = 58;
++
++unsafe extern "C" {
++    fn flock(fd: c_int, operation: c_int) -> c_int;
++}
++
++#[derive(Debug)]
++pub struct Lock {
++    _file: File,
++}
++
++impl Lock {
++    pub fn new(p: &Path, wait: bool, create: bool, exclusive: bool) -> io::Result<Lock> {
++        let file = OpenOptions::new().read(true).write(true).create(create).open(p)?;
++
++        let mut operation = if exclusive { LOCK_EX } else { LOCK_SH };
++        if !wait {
++            operation |= LOCK_NB
++        }
++
++        let ret = unsafe { flock(file.as_raw_fd(), operation) };
++        if ret == -1 { Err(io::Error::last_os_error()) } else { Ok(Lock { _file: file }) }
++    }
++
++    pub fn error_unsupported(err: &io::Error) -> bool {
++        matches!(err.raw_os_error(), Some(ENOTSUP | ENOSYS))
++    }
++}
+diff --git a/compiler/rustc_data_structures/src/jobserver.rs b/compiler/rustc_data_structures/src/jobserver.rs
+index 3ed1ea7..39d957a 100644
+--- a/compiler/rustc_data_structures/src/jobserver.rs
++++ b/compiler/rustc_data_structures/src/jobserver.rs
+@@ -100,29 +100,32 @@ impl Proxy {
+             wake_pending: Condvar::new(),
+             helper: OnceLock::new(),
+         });
+-        let proxy_ = Arc::clone(&proxy);
+-        let helper = proxy
+-            .client
+-            .clone()
+-            .into_helper_thread(move |token| {
+-                if let Ok(token) = token {
+-                    let mut data = proxy_.data.lock();
+-                    if data.pending > 0 {
+-                        // Give the token to a waiting thread
+-                        token.drop_without_releasing();
+-                        assert!(data.used > 0);
+-                        data.used += 1;
+-                        data.pending -= 1;
+-                        proxy_.wake_pending.notify_one();
+-                    } else {
+-                        // The token is no longer needed, drop it.
+-                        drop(data);
+-                        drop(token);
++        #[cfg(not(target_os = "wasi"))]
++        {
++            let proxy_ = Arc::clone(&proxy);
++            let helper = proxy
++                .client
++                .clone()
++                .into_helper_thread(move |token| {
++                    if let Ok(token) = token {
++                        let mut data = proxy_.data.lock();
++                        if data.pending > 0 {
++                            // Give the token to a waiting thread
++                            token.drop_without_releasing();
++                            assert!(data.used > 0);
++                            data.used += 1;
++                            data.pending -= 1;
++                            proxy_.wake_pending.notify_one();
++                        } else {
++                            // The token is no longer needed, drop it.
++                            drop(data);
++                            drop(token);
++                        }
+                     }
+-                }
+-            })
+-            .expect("failed to create helper thread");
+-        proxy.helper.set(helper).unwrap();
++                })
++                .expect("failed to create helper thread");
++            proxy.helper.set(helper).unwrap();
++        }
+         proxy
+     }
+ 
+diff --git a/compiler/rustc_driver/Cargo.toml b/compiler/rustc_driver/Cargo.toml
+index 5190971..bd6f96f 100644
+--- a/compiler/rustc_driver/Cargo.toml
++++ b/compiler/rustc_driver/Cargo.toml
+@@ -4,7 +4,7 @@ version = "0.0.0"
+ edition = "2024"
+ 
+ [lib]
+-crate-type = ["dylib"]
++crate-type = ["lib", "dylib"]
+ 
+ [dependencies]
+ # tidy-alphabetical-start
+diff --git a/compiler/rustc_interface/src/util.rs b/compiler/rustc_interface/src/util.rs
+index 24b23cc..d7950f5 100644
+--- a/compiler/rustc_interface/src/util.rs
++++ b/compiler/rustc_interface/src/util.rs
+@@ -137,6 +137,15 @@ fn run_in_thread_with_globals<F: FnOnce(CurrentGcx, Arc<Proxy>) -> R + Send, R:
+     extra_symbols: &[&'static str],
+     f: F,
+ ) -> R {
++    if cfg!(target_os = "wasi") {
++        return rustc_span::create_session_globals_then(
++            edition,
++            extra_symbols,
++            Some(sm_inputs),
++            || f(CurrentGcx::new(), Proxy::new()),
++        );
++    }
++
+     // The "thread pool" is a single spawned thread in the non-parallel
+     // compiler. We run on a spawned thread instead of the main thread (a) to
+     // provide control over the stack size, and (b) to increase similarity with
+diff --git a/compiler/rustc_session/src/filesearch.rs b/compiler/rustc_session/src/filesearch.rs
+index 12b294e..62e6116 100644
+--- a/compiler/rustc_session/src/filesearch.rs
++++ b/compiler/rustc_session/src/filesearch.rs
+@@ -181,7 +181,7 @@ fn current_dll_path() -> Result<PathBuf, String> {
+ 
+ #[cfg(target_os = "wasi")]
+ fn current_dll_path() -> Result<PathBuf, String> {
+-    Err("current_dll_path is not supported on WASI".to_string())
++    Ok(PathBuf::from("/usr/lib/librustc_driver.so"))
+ }
+ 
+ /// This function checks if sysroot is found using env::args().next(), and if it

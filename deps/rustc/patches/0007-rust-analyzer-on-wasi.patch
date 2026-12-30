@@ -1,0 +1,94 @@
+--- a/src/tools/rust-analyzer/crates/rust-analyzer/Cargo.toml	2026-12-30 01:23:33.638205116 +0100
++++ b/src/tools/rust-analyzer/crates/rust-analyzer/Cargo.toml	2026-12-30 01:23:33.642205074 +0100
+@@ -30,7 +30,7 @@
+ itertools.workspace = true
+ scip = "0.5.2"
+ lsp-types = { version = "=0.95.0", features = ["proposed"] }
+-parking_lot = "0.12.4"
++parking_lot = { version = "0.12.4", features = ["nightly"] }
+ xflags = "0.3.2"
+ oorandom = "11.1.5"
+ rayon.workspace = true
+--- a/src/tools/rust-analyzer/crates/rust-analyzer/src/config.rs	2026-12-30 01:23:33.634205159 +0100
++++ b/src/tools/rust-analyzer/crates/rust-analyzer/src/config.rs	2026-12-30 01:23:33.634205159 +0100
+@@ -2736,15 +2736,15 @@
+ 
+     pub fn prime_caches_num_threads(&self) -> usize {
+         match self.cachePriming_numThreads() {
+-            NumThreads::Concrete(0) | NumThreads::Physical => num_cpus::get_physical(),
++            NumThreads::Concrete(0) | NumThreads::Physical => std::thread::available_parallelism().map_or(1, usize::from),
+             &NumThreads::Concrete(n) => n,
+-            NumThreads::Logical => num_cpus::get(),
++            NumThreads::Logical => std::thread::available_parallelism().map_or(1, usize::from),
+         }
+     }
+ 
+     pub fn proc_macro_num_processes(&self) -> usize {
+         match self.procMacro_processes() {
+-            NumProcesses::Concrete(0) | NumProcesses::Physical => num_cpus::get_physical(),
++            NumProcesses::Concrete(0) | NumProcesses::Physical => std::thread::available_parallelism().map_or(1, usize::from),
+             &NumProcesses::Concrete(n) => n,
+         }
+     }
+@@ -2752,10 +2752,10 @@
+     pub fn main_loop_num_threads(&self) -> usize {
+         match self.numThreads() {
+             Some(NumThreads::Concrete(0)) | None | Some(NumThreads::Physical) => {
+-                num_cpus::get_physical()
++                std::thread::available_parallelism().map_or(1, usize::from)
+             }
+             &Some(NumThreads::Concrete(n)) => n,
+-            Some(NumThreads::Logical) => num_cpus::get(),
++            Some(NumThreads::Logical) => std::thread::available_parallelism().map_or(1, usize::from),
+         }
+     }
+ 
+--- a/src/tools/rust-analyzer/crates/stdx/src/process.rs	2026-12-30 01:23:33.618205330 +0100
++++ b/src/tools/rust-analyzer/crates/stdx/src/process.rs	2026-12-30 01:23:33.622205287 +0100
+@@ -259,15 +259,41 @@
+ #[cfg(target_arch = "wasm32")]
+ mod imp {
+     use std::{
+-        io,
++        io::{self, Read},
+         process::{ChildStderr, ChildStdout},
++        sync::mpsc,
++        thread,
+     };
+ 
+     pub(crate) fn read2(
+-        _out_pipe: ChildStdout,
+-        _err_pipe: ChildStderr,
+-        _data: &mut dyn FnMut(bool, &mut Vec<u8>, bool),
++        out_pipe: ChildStdout,
++        err_pipe: ChildStderr,
++        data: &mut dyn FnMut(bool, &mut Vec<u8>, bool),
+     ) -> io::Result<()> {
+-        panic!("no processes on wasm")
++        fn forward(mut pipe: impl Read, is_out: bool, sender: mpsc::Sender<(bool, io::Result<Vec<u8>>)>) {
++            let mut buffer = vec![0; 64 << 10];
++            loop {
++                let read = pipe.read(&mut buffer).map(|length| buffer[..length].to_vec());
++                let ended = read.as_ref().map_or(true, |bytes| bytes.is_empty());
++                if sender.send((is_out, read)).is_err() || ended {
++                    return;
++                }
++            }
++        }
++
++        thread::scope(|scope| {
++            let (sender, receiver) = mpsc::channel();
++            let sender_of_errors = sender.clone();
++            scope.spawn(|| forward(out_pipe, true, sender));
++            scope.spawn(|| forward(err_pipe, false, sender_of_errors));
++            let (mut out, mut err) = (Vec::new(), Vec::new());
++            for (is_out, read) in receiver {
++                let read = read?;
++                let pending = if is_out { &mut out } else { &mut err };
++                pending.extend_from_slice(&read);
++                data(is_out, pending, read.is_empty());
++            }
++            Ok(())
++        })
+     }
+ }

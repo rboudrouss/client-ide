@@ -36,3 +36,4 @@ for scripts in "$image/lib/apk/db/scripts.tar.gz" $db/scripts.tar.gz; do tar -xz
 cp "$work/installed" "$work/triggers" "$work/scripts.tar.gz" $db
 cp "$work/world" /etc/apk/world
 save
+/etc/apk/commit_hooks.d/native-programs post-commit

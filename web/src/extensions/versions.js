@@ -4,13 +4,13 @@ export const MACHINE_PLATFORM = 'alpine-arm64';
 const SUITABLE = [MACHINE_PLATFORM, 'linux-arm64', 'universal', undefined, 'web'];
 const PRE_RELEASE = 'Microsoft.VisualStudio.Code.PreRelease';
 
-const WITH_ITS_OWN_RUNTIME = ['redhat.java'];
+const BETTER_WITHOUT_PROGRAMS = ['redhat.java', 'rust-lang.rust-analyzer'];
 
 const isSuitable = ({ targetPlatform }) => SUITABLE.includes(targetPlatform);
 const isPreRelease = ({ properties }) => properties?.some(({ key, value }) => key === PRE_RELEASE && value === 'true');
 
 function forMachine({ publisher, extensionName, versions }) {
-  const preferred = WITH_ITS_OWN_RUNTIME.includes(`${publisher.publisherName}.${extensionName}`.toLowerCase()) ? ['universal', ...SUITABLE] : SUITABLE;
+  const preferred = BETTER_WITHOUT_PROGRAMS.includes(`${publisher.publisherName}.${extensionName}`.toLowerCase()) ? ['universal', ...SUITABLE] : SUITABLE;
   const best = new Map();
   for (const version of versions.filter(isSuitable)) {
     const chosen = best.get(version.version);
