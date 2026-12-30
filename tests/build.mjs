@@ -30,6 +30,10 @@ await test('lld gives the same program as the emulated one',
   'cc -c /mnt/bench/hello.cpp -o hello.o && c++ hello.o -o wasm && c++ --ld-path=/usr/bin/ld.lld hello.o -o emulated && cmp wasm emulated');
 await test('a missing header is an error', 'echo "#include <missing.h>" | cc -xc - -c -o missing.o 2> error.txt; [ $? = 1 ] && grep -q missing.h error.txt');
 await test('an undefined symbol is an error', 'echo "int f(void); int main(void) { return f(); }" | cc -xc - -o undefined 2> error.txt; [ $? = 1 ] && grep -q "undefined symbol: f" error.txt');
+await test('an archive, its symbols, and a program without them', `echo 'int twice(int n) { return 2 * n; }' > twice.c
+echo 'int twice(int); int main(void) { return twice(21); }' > main.c
+cc -c twice.c && ar rcs libtwice.a twice.o && ranlib libtwice.a && ar t libtwice.a && nm libtwice.a | grep -o 'T twice'
+cc main.c -L. -ltwice -o main && strip main && ! nm main 2> /dev/null | grep twice; ./main; echo $?`, 'twice.o\nT twice\n42\n');
 await test('make builds Lua', 'cp -r /mnt/sources/lua lua && make -s -C lua posix CC=cc AR="ar rcu" 2> make.txt || { cat make.txt; exit 1; }');
 await test('Lua runs', `lua/src/lua -e 'print(_VERSION, 6 * 7)'`, 'Lua 5.4\t42\n');
 
