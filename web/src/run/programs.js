@@ -5,20 +5,26 @@ const started = (path) => quoted(path.includes('/') ? path : `./${path}`);
 const from = (directory, command) => (directory === '.' ? command : `(cd ${quoted(directory)} && ${command})`);
 const defines = (makefile, target) => makefile?.split('\n').some((line) => line.startsWith(`${target}:`));
 
-const LIBRARIES = [
+const SYSTEM_LIBRARIES = [
   [/^\s*#\s*include\s*<raylib\.h>/m, '-lraylib -lm'],
   [/^\s*#\s*include\s*<SDL3\//m, '-lSDL3'],
   [/^\s*#\s*include\s*<SDL2\//m, '-lSDL2'],
   [/^\s*#\s*include\s*<gtk\/gtk\.h>/m, '$(pkg-config --cflags --libs gtk4)'],
   [/^\s*#\s*include\s*<Q\w+>/m, '-fPIC $(pkg-config --cflags --libs Qt6Widgets)'],
+];
+const STANDARD_LIBRARIES = [
   [/^\s*#\s*include\s*<(math\.h|cmath|complex\.h)>/m, '-lm'],
   [/^\s*#\s*include\s*<(pthread\.h|thread)>/m, '-pthread'],
 ];
-const librariesOf = (text) => LIBRARIES.filter(([included]) => included.test(text)).map(([, options]) => ` ${options}`).join('');
+const optionsFor = (libraries, text) => libraries.filter(([included]) => included.test(text)).map(([, options]) => ` ${options}`).join('');
 
-const compiled = (compiler) => async ({ file, base, name, directory, text, read }) => {
-  if (defines(await read(directory, 'Makefile'), name)) return from(directory, `make ${quoted(name)} && ${started(name)}`);
-  return `${compiler} ${quoted(file)} -o ${quoted(base)}${librariesOf(text)} && ${started(base)}`;
+const compiled = (compiler) => async ({ file, base, name, directory, text, read, toWebAssembly }) => {
+  const system = optionsFor(SYSTEM_LIBRARIES, text);
+  const prefix = toWebAssembly && !system ? 'wasm-' : '';
+  if (defines(await read(directory, 'Makefile'), name)) {
+    return from(directory, `make ${prefix && 'CC=wasm-cc CXX=wasm-c++ '}${quoted(name)} && ${started(name)}`);
+  }
+  return `${prefix}${compiler} ${quoted(file)} -o ${quoted(base)}${system}${optionsFor(STANDARD_LIBRARIES, text)} && ${started(base)}`;
 };
 const interpreted = (interpreter) => ({ file }) => `${interpreter} ${quoted(file)}`;
 const inProject = (marker, command, otherwise) => async (source) => {
@@ -131,7 +137,7 @@ const PROGRAMS = {
   raku: interpreted('raku'),
   rb: interpreted('ruby'),
   rkt: interpreted('racket'),
-  rs: inProject('Cargo.toml', 'cargo run', compiled('rustc')),
+  rs: inProject('Cargo.toml', 'cargo run', (source) => compiled('rustc')({ ...source, toWebAssembly: false })),
   scm: interpreted('guile'),
   sh: interpreted('sh'),
   sml: interpreted('poly --script'),
@@ -156,7 +162,7 @@ const languageOf = (path) => {
 
 export const RUNNABLE = [...Object.keys(PROGRAMS), ...Object.keys(SAME)].filter((extension) => languageOf(`a.${extension}`) in PROGRAMS);
 
-export async function commandFor(file, text, readFile) {
+export async function commandFor(file, text, readFile, { toWebAssembly = false } = {}) {
   const directory = dirname(file);
   const base = file.slice(0, -extname(file).length);
   const read = (parent, name) => readFile(parent === '.' ? name : `${parent}/${name}`).catch(() => undefined);
@@ -166,7 +172,7 @@ export async function commandFor(file, text, readFile) {
       if (parent === '.') return undefined;
     }
   };
-  return PROGRAMS[languageOf(file)]({ file, text, directory, base, name: base.slice(base.lastIndexOf('/') + 1), read, above });
+  return PROGRAMS[languageOf(file)]({ file, text, directory, base, name: base.slice(base.lastIndexOf('/') + 1), read, above, toWebAssembly });
 }
 
 const BUNDLED = /<script[^>]*\ssrc=["'](\/src\/|[^"']+\.(jsx|tsx?|mts)["'])/;

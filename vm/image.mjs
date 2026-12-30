@@ -40,7 +40,7 @@ await check(`
   install -D -m 755 /mnt/guest/native-programs /tmp/root/etc/apk/commit_hooks.d/native-programs
   install -D -m 755 /mnt/guest/apk /tmp/root/usr/local/bin/apk
   install -D -m 755 /mnt/guest/nix /tmp/root/usr/local/bin/nix
-  ln -s /opt/wasm/sdk/bin/compile-extensions /tmp/root/usr/local/bin/compile-extensions
+  for name in compile-extensions wasm-cc wasm-c++; do ln -s /opt/wasm/sdk/bin/$name /tmp/root/usr/local/bin/$name; done
   for name in nix-build nix-env nix-instantiate nix-shell; do ln -s nix /tmp/root/usr/local/bin/$name; done
   install -D -m 644 /mnt/guest/nix.conf /tmp/root/etc/nix/nix.conf
   rm -f /tmp/root/etc/profile.d/nix-*.sh

@@ -166,6 +166,25 @@ In seconds, on a project of 3900 files of 2 KB in 300 directories, in Chromium 1
 | `tar -c` | | 6.5 | 0.6 |
 | `tar -x` | | 12.6 | 2.9 |
 
+## C and C++
+
+`cc`, `clang`, `lld` and the tools for archives are native, and the programs they make are for the guest, which emulates them. `wasm-cc` and `wasm-c++` make programs for the browser itself, with the C library of WASI, what `posix/` adds to it (processes, signals, sockets, terminals) and libc++ with its exceptions. They are ordinary files of the guest that run like any other: `wasm-cc main.c -o main && ./main`, `make CC=wasm-cc CXX=wasm-c++`, `CC=wasm-cc cmake -B build`. The setting `run.toWebAssembly` makes Run File use them.
+
+In milliseconds, in Node 26 on the machine that builds this (2026-12-30), `-O2`:
+
+| | Emulated | WebAssembly |
+| --- | --- | --- |
+| N-body, 2 million steps | 1561 | 364 |
+| `fib(38)`, recursive | 1057 | 137 |
+| Multiplying matrices of 400 × 400 | 250 | 57 |
+| `qsort` of 2 million integers | 10102 | 1358 |
+| Sieve of 20 million numbers | 637 | 402 |
+| A hash of 300 million bytes, one after the other | 1330 | 1167 |
+
+These programs have 32 bits: a `long` and a pointer take 4 bytes, so that a computation on a `long` that fits on Linux may overflow. `fork`, shared libraries and those of Alpine are missing, and a debugger does not see them.
+
+A Rust project does the same with `apk add rust-wasm` and `cargo run --target wasm32-wasip1`. The programs of `go run` always run this way.
+
 ## OCaml
 
 Alpine ships its compilers for arm64 as portable bytecode too. [c_of_ocaml](https://github.com/rboudrouss/C_of_ocaml) turns that bytecode into C, and emscripten the C into WebAssembly with a 64-bit memory, as the compiler of a 64-bit machine needs 63-bit integers.

@@ -876,9 +876,12 @@ $(OUT)/guest/python-packages: deps/python/extensions/modules.txt deps/python/ext
 	mkdir -p $(@D)
 	{ cut -d' ' -f1 $<; cat deps/python/extensions/preferred.txt deps/python/libraries/packages.txt; } | tr _ - | sort -u > $@
 
-$(OUT)/sdk/.built: $(wildcard guest/sdk/*) $(wildcard posix/include/*.h posix/include/sys/*.h) $(PYTHON)/.configured $(SHARED_BUILD)/tools/.built $(OUT)/guest/python-packages
-	mkdir -p $(@D)/{bin,include,numpy,posix,python}
-	cp $(filter-out %.c,$(wildcard guest/sdk/*)) $(@D)/bin
+SDK_LIBRARIES := lib/wasm32-wasip1-threads
+SDK_LIBRARY_NAMES := program posix setjmp $(addprefix wasi-emulated-,getpid mman process-clocks signal) c-printscan-long-double c dl clang_rt.builtins c++ c++abi unwind
+
+$(OUT)/sdk/.built: $(wildcard guest/sdk/* guest/sdk/include/*) $(wildcard posix/include/*.h posix/include/sys/*.h) $(POSIX)/threads/.installed $(PYTHON)/.configured $(SHARED_BUILD)/tools/.built $(OUT)/guest/python-packages
+	mkdir -p $(@D)/{bin,include,$(SDK_LIBRARIES),numpy,posix,program,python}
+	cp $(filter-out %.c %.cpp %/include,$(wildcard guest/sdk/*)) $(@D)/bin
 	ln -sf wasm-cc $(@D)/bin/wasm-c++
 	ln -sf ../../bin/llvm $(@D)/bin/wasm-ld
 	cp -r $(SYSROOT)/include/. $(@D)/include
@@ -887,6 +890,18 @@ $(OUT)/sdk/.built: $(wildcard guest/sdk/*) $(wildcard posix/include/*.h posix/in
 	cp -r $(SHARED_BUILD)/tools/numpy/_core/include/. $(@D)/numpy
 	cp $(OUT)/guest/python-packages $(@D)
 	$(THREADS_CC) -fPIC -O2 -fwasm-exceptions -fvisibility=hidden -c guest/sdk/exceptions.c -o $(@D)/exceptions.o
+	cp -r guest/sdk/include/. $(@D)/program
+	for name in main.c files.c personality.c uncaught.cpp; do $(THREADS_CC) -O2 -Wall -fwasm-exceptions $(SJLJ) -isystem guest/sdk/include -c guest/sdk/$$name -o $(@D)/lib/$$name.o; done
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs $(@D)/$(SDK_LIBRARIES)/libprogram.a $(@D)/lib/*.o
+	rm $(@D)/lib/*.o
+	for name in $(SDK_LIBRARY_NAMES); do
+	  for directory in $(SYSROOT)/$(SDK_LIBRARIES){,/eh} $(POSIX)/threads $(SRC)/wasi-sdk/lib/clang/*/lib/wasm32-unknown-wasip1-threads; do
+	    [ ! -e $$directory/lib$$name.a ] || $(SRC)/wasi-sdk/bin/llvm-strip --strip-debug $$directory/lib$$name.a -o $(@D)/$(SDK_LIBRARIES)/lib$$name.a
+	  done
+	done
+	cp $(SYSROOT)/$(SDK_LIBRARIES)/crt1*.o $(@D)/$(SDK_LIBRARIES)
+	printf '%s\n' $(POSIX_WRAPPED:%=-Wl,--wrap=%) $(POSIX_REAL:%=-Wl,--undefined=%) $(filter-out -lc++%,$(SDK_LIBRARY_NAMES:%=-l%)) \
+	  -Wl,--import-memory,--export-memory,--max-memory=4294967296,--stack-first -Wl,-z,stack-size=8388608 > $(@D)/lib/program
 	touch $@
 
 APK := $(BUILD)/apk

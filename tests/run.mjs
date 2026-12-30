@@ -45,13 +45,20 @@ const EXPECTED = [
   ['hello.v', 'module hello;', 'iverilog -g2012 -o hello.vvp hello.v && vvp hello.vvp', 'iverilog'],
 ];
 
+const TO_WEBASSEMBLY = [
+  ['hello.c', '', 'make CC=wasm-cc CXX=wasm-c++ hello && ./hello', 'make'],
+  ['other.cpp', '#include <cmath>\n', 'wasm-c++ other.cpp -o other -lm && ./other', 'wasm-c++'],
+  ['game.c', '#include <raylib.h>\n', 'cc game.c -o game -lraylib -lm && ./game', 'cc'],
+  ['alone.rs', '', 'rustc alone.rs -o alone && ./alone', 'rustc'],
+].map((expected) => [...expected, { toWebAssembly: true }]);
+
 let failures = 0;
-for (const [file, text, command, program] of EXPECTED) {
-  const found = await commandFor(file, text, readFile);
+for (const [file, text, command, program, options] of [...EXPECTED, ...TO_WEBASSEMBLY]) {
+  const found = await commandFor(file, text, readFile, options);
   if (found === command && programOf(found) === program) continue;
   failures++;
   console.log(`FAIL ${file}: ${found}, ${programOf(found)}`);
 }
 if (await commandFor('alone.tsx', '', readFile) !== undefined) failures++;
-console.log(`${failures ? 'FAIL' : 'ok  '} commands that run files: ${failures} wrong of ${EXPECTED.length}`);
+console.log(`${failures ? 'FAIL' : 'ok  '} commands that run files: ${failures} wrong of ${EXPECTED.length + TO_WEBASSEMBLY.length}`);
 process.exit(failures ? 1 : 0);

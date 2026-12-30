@@ -3,6 +3,7 @@ compiler=clang
 case ${0##*/} in *++) compiler=clang++ ;; esac
 sdk=$(dirname "$(dirname "$(readlink -f "$0")")")
 library=
+links=yes
 count=$#
 while [ $count -gt 0 ]; do
   argument=$1
@@ -10,14 +11,21 @@ while [ $count -gt 0 ]; do
   count=$((count - 1))
   case $argument in
     -shared) library=yes ;;
-    -I/usr/include | -I/usr/include/python* | -L/usr/lib | -Wl,--start-group | -Wl,--end-group | -Wl,--as-needed | -Wl,--allow-shlib-undefined | -Wl,-O1 | -Wl,--version-script* | -Wl,-rpath* | -Wl,-z,* | -lm | -lpthread | -ldl | -lc | -lpython* | -pthread | -march=* | -mtune=* | -mcpu=* | -mbranch-protection=* | -fstack-clash-protection | -fstack-protector*) ;;
+    -static | -pie | -no-pie | -rdynamic | -I/usr/include | -I/usr/include/python* | -L/usr/lib | -Wl,--start-group | -Wl,--end-group | -Wl,--as-needed | -Wl,--allow-shlib-undefined | -Wl,-O1 | -Wl,--version-script* | -Wl,-rpath* | -Wl,-z,* | -lm | -lpthread | -ldl | -lrt | -lc | -lstdc++* | -lpython* | -pthread | -march=* | -mtune=* | -mcpu=* | -mbranch-protection=* | -fstack-clash-protection | -fstack-protector*) ;;
     -I*/numpy/_core/include | -I*/numpy/core/include) set -- "$@" "-I$sdk/numpy" ;;
+    -c | -S | -E | -M | -MM | -r | -fsyntax-only | --version | -print-* | --print-* | -dumpmachine | -dumpversion) links= && set -- "$@" "$argument" ;;
     *) set -- "$@" "$argument" ;;
   esac
 done
-[ -z "$library" ] || set -- "$@" -shared -nostdlib -Wl,-Bsymbolic -Wl,--experimental-pic -Wl,--unresolved-symbols=import-dynamic -Wl,--no-entry -Wl,--shared-memory -Wl,--import-memory -Wl,--strip-debug \
-  -Wl,--export-if-defined=__wasm_init_tls -Wl,--export-if-defined=__tls_size -Wl,--export-if-defined=__tls_align -Wl,--export-if-defined=__wasm_call_ctors
+if [ -n "$library" ]; then
+  set -- "$@" -shared -nostdlib -Wl,-Bsymbolic -Wl,--experimental-pic -Wl,--unresolved-symbols=import-dynamic -Wl,--no-entry -Wl,--shared-memory -Wl,--import-memory -Wl,--strip-debug \
+    -Wl,--export-if-defined=__wasm_init_tls -Wl,--export-if-defined=__tls_size -Wl,--export-if-defined=__tls_align -Wl,--export-if-defined=__wasm_call_ctors
+elif [ -n "$links" ]; then
+  libraries=
+  [ $compiler = clang ] || libraries='-Wl,--wrap=__main_void -lc++ -lc++abi -lunwind'
+  set -- "$@" -nodefaultlibs $libraries "@$sdk/lib/program"
+fi
 [ $compiler = clang ] || set -- "$@" -fwasm-exceptions
 [ $compiler = clang ] || [ -z "$library" ] || set -- "$@" "$sdk/exceptions.o"
-PATH=$sdk/bin:$PATH exec $compiler --no-default-config --target=wasm32-wasip1-threads --sysroot="$sdk" -pthread -fPIC -msimd128 -U__wasm_simd128__ -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false -Wno-unused-command-line-argument \
-  "$@" -isystem "$sdk/posix" -isystem "$sdk/python"
+PATH=$sdk/bin:$PATH exec $compiler --no-default-config --target=wasm32-wasip1-threads --sysroot="$sdk" -pthread -msimd128 -U__wasm_simd128__ -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false -Wno-unused-command-line-argument \
+  -D_WASI_EMULATED_MMAN "$@" -isystem "$sdk/program" -isystem "$sdk/posix" -isystem "$sdk/python"

@@ -43,7 +43,7 @@ async function runFile(guest) {
   if (document.isDirty) await document.save();
   const file = relative(PROJECT, document.uri.path);
   if (file.startsWith('..')) throw new Error(`${document.uri.path} is not in the project.`);
-  const command = isRunnable(file) && (!isPage(file) || isBundled(document.getText())) && await commandFor(file, document.getText(), readProjectFile);
+  const command = isRunnable(file) && (!isPage(file) || isBundled(document.getText())) && await commandFor(file, document.getText(), readProjectFile, { toWebAssembly: vscode.workspace.getConfiguration('run').get('toWebAssembly') });
   if (!command && isPage(file)) return void await openPage(guest, file);
   if (!command) throw new Error(`There is no known way to run ${file}.`);
   const vm = await guest;

@@ -37,5 +37,45 @@ cc main.c -L. -ltwice -o main && strip main && ! nm main 2> /dev/null | grep twi
 await test('make builds Lua', 'cp -r /mnt/sources/lua lua && make -s -C lua posix CC=cc AR="ar rcu" 2> make.txt || { cat make.txt; exit 1; }');
 await test('Lua runs', `lua/src/lua -e 'print(_VERSION, 6 * 7)'`, 'Lua 5.4\t42\n');
 
+const SYSTEM_C = `#include <pthread.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <unistd.h>
+static void *twice(void *number) { *(int *)number *= 2; return 0; }
+int main(int argc, char **argv, char **environment) {
+  static jmp_buf there;
+  char line[80], directory[80];
+  int number = 21, ends[2];
+  pthread_t thread;
+  pthread_create(&thread, 0, twice, &number);
+  pthread_join(thread, 0);
+  if (!setjmp(there)) longjmp(there, 1);
+  FILE *machine = popen("uname -m", "r"), *file = tmpfile();
+  printf("%s %d %d %s", argv[1], environment[0] != 0, number, fgets(line, sizeof line, machine));
+  printf("%d %d %s\\n", pclose(machine), socketpair(AF_UNIX, SOCK_STREAM, 0, ends), getcwd(directory, sizeof directory));
+  fputs("kept\\n", file);
+  rewind(file);
+  printf("%.2Lf %s", 1.5L, fgets(line, sizeof line, file));
+  fflush(stdout);
+  return system("exit 3") >> 8;
+}`;
+const THROWS_CPP = `#include <iostream>
+#include <map>
+#include <thread>
+int main() {
+  std::map<std::string, int> ages{{"a", 1}};
+  std::thread([&] { ages["b"] = 2; }).join();
+  try { throw std::string("caught"); } catch (const std::string &text) { std::cout << text << ages.size() << std::endl; }
+  return ages.at("c");
+}`;
+await test('a program for the browser itself', `export PATH=/opt/wasm/sdk/bin:$PATH; echo '${SYSTEM_C}' > system.c && wasm-cc -O2 system.c -o system -lm -lpthread && ./system argument; echo $?`,
+  'argument 1 42 aarch64\n0 0 /home/user\n1.50 kept\n3\n');
+await test('one in C++, and its exceptions', `export PATH=/opt/wasm/sdk/bin:$PATH; echo '${THROWS_CPP}' > throws.cpp && wasm-c++ -std=c++20 throws.cpp -o throws && ./throws 2>&1; echo $?`,
+  "caught2\nterminate called after throwing an instance of 'std::out_of_range'\n  what():  map::at:  key not found\nAborted\n134\n");
+await test('make builds Lua for the browser', 'export PATH=/opt/wasm/sdk/bin:$PATH; make -s -C lua clean && make -s -C lua generic CC=wasm-cc AR="ar rcu" 2> make.txt || { cat make.txt; exit 1; }; head -c 4 lua/src/lua | tail -c 3', 'asm');
+await test('that Lua runs', `lua/src/lua -e 'print(_VERSION, 6 * 7, pcall(error, "message"))'`, 'Lua 5.4\t42\tfalse\tmessage\n');
+
 await vm.stop();
 process.exit(failures ? 1 : 0);
