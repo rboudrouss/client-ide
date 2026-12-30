@@ -1,0 +1,25 @@
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -359,6 +359,10 @@
+ const utf8e = new TextEncoder(), utf8d = new TextDecoder();
+ 
+ type Maybe<T> = T | Promise<T>;
++type Import = (...a: any[]) => unknown;
++/** An i32 is signed for JavaScript: an address past 2 GiB would be negative. */
++const u32 = (v: unknown) => typeof v === "number" ? v >>> 0 : v;
++const unsigned = (f: Import): Import => (a, b, c, d, e, g, h, i, j) => f(u32(a), u32(b), u32(c), u32(d), u32(e), u32(g), u32(h), u32(i), u32(j));
+ /** (module (import "m" "m" (memory 0 65536 shared)) (func (export "p") (result i32) memory.size)) */
+ const MEMORY_SIZE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 2, 11, 1, 1, 109, 1, 109, 2, 3, 0, 128, 128, 4,
+ 	3, 2, 1, 0, 7, 5, 1, 1, 112, 0, 0, 10, 6, 1, 4, 0, 63, 0, 11]);
+@@ -1929,9 +1933,9 @@
+ 			const r = (imp.module === "wasi_unstable" ? remote0 : remote)[imp.name];
+ 			const l = local[imp.name];
+ 			if (r) {
+-				ns[imp.name] = this.#ch ? r : new WebAssembly.Suspending(r as (...a: any[]) => Promise<number>);
++				ns[imp.name] = this.#ch ? unsigned(r) : new WebAssembly.Suspending(unsigned(r) as (...a: any[]) => Promise<number>);
+ 			} else if (l) {
+-				ns[imp.name] = l;
++				ns[imp.name] = imp.name === "proc_exit" ? l : unsigned(l);
+ 			} else {
+ 				this.#port.post({ t: "log", msg: `[wasi] ${imp.module}.${imp.name} is not implemented (ENOSYS)` });
+ 				ns[imp.name] = () => E.NOSYS;
