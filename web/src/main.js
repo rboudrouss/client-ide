@@ -16,6 +16,7 @@ import { ORIGIN } from './ports/connection.js';
 import './ports/attributes.js';
 import { watchPages } from './ports/pages.js';
 import { startPorts } from './ports/ports.js';
+import { followTheme } from './page-colors.js';
 import { registerProjectCommands } from './projects/commands.js';
 import { addressOf, IS_EMBEDDED, NAME, PROJECT } from './projects/current.js';
 import { projectEnvironment } from './projects/environment.js';
@@ -125,6 +126,7 @@ await initialize(services(new GuestTerminals(guest)), document.querySelector('#w
 performance.mark('workbench');
 started();
 await setAsDefaultApi();
+followTheme();
 await openNotebooksAsSuch();
 (await getService(ITaskService)).registerSupportedExecutions(true, true, true);
 await startSearch(files);

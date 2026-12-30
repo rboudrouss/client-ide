@@ -1,7 +1,8 @@
+import { strictEqual } from 'node:assert';
 import { chromium } from 'playwright';
 import { openIde } from './browser.mjs';
 
-const { page, test, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
+const { page, test, guestReady, inGuest, until, finish } = await openIde({ screenshots: process.argv[2] });
 const elsewhere = async (prepare, check) => {
   const browser = await chromium.launch();
   const other = await browser.newPage({ viewport: { width: 1400, height: 900 } });
@@ -17,6 +18,18 @@ const elsewhere = async (prepare, check) => {
 await test('the screen of the start leaves', async () => {
   await guestReady();
   await page.locator('#loading').waitFor({ state: 'detached' });
+});
+await test('it has the colors of the theme', async () => {
+  const colorOf = (selector) => page.locator(selector).first().evaluate((element) => getComputedStyle(element).backgroundColor);
+  await inGuest('mkdir -p .vscode && cat > .vscode/settings.json', '{ "workbench.colorTheme": "Light Modern" }');
+  await until(async () => (await page.evaluate(() => localStorage.getItem('colors'))).includes('#f8f8f8'));
+  const title = await colorOf('.part.titlebar');
+  await page.route(/\/assets\/main-/, () => {});
+  await page.reload({ waitUntil: 'commit' });
+  await page.locator('#loading i').first().waitFor({ state: 'attached' });
+  strictEqual(await colorOf('#loading i'), title);
+  if (process.argv[2]) await page.screenshot({ path: `${process.argv[2]}/light.png` });
+  await page.unroute(/\/assets\/main-/);
 });
 await test('it is there before the editor', () => elsewhere(
   (other) => other.route(/\/assets\/main-/, () => {}),
