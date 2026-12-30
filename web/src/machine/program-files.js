@@ -13,7 +13,7 @@ const [READABLE, WRITABLE, EXECUTABLE] = [4, 2, 1];
 const FORMATS = { file: 0o100000, dir: 0o040000, symlink: 0o120000 };
 const WASI_TYPES = { dir: 3, file: 4, symlink: 7 };
 const [NOW, UNCHANGED] = [-1n, -2n];
-const [EIO, EBADF, EACCES, EEXIST, ENOTDIR, EISDIR, EINVAL, ENAMETOOLONG, ELOOP, ENOTSUP] = [5, 9, 13, 17, 20, 21, 22, 36, 40, 95];
+const [EIO, EBADF, EAGAIN, EACCES, EEXIST, ENOTDIR, EISDIR, EINVAL, ENAMETOOLONG, ELOOP, ENOTSUP] = [5, 9, 11, 13, 17, 20, 21, 22, 36, 40, 95];
 const LONGEST_NAME = 255;
 
 const ACCESS = 3, WRITE_ONLY = 1, CREATE = 0x40, EXCLUSIVE = 0x80, TRUNCATE = 0x200, APPEND = 0x400, NONBLOCKING = 0x800, SYNCHRONOUS = 0x101000, DIRECTORY = 0x10000, NOT_FOLLOWING = 0x20000;
@@ -149,6 +149,8 @@ class ProgramSession {
   #directory;
   #umask;
   #files = new Map();
+  #moving = new Set();
+  #given = new Set();
 
   constructor(projects, { cwd, umask }) {
     this.#projects = projects;
@@ -232,8 +234,9 @@ class ProgramSession {
     return found;
   }
 
-  #free(from = FIRST) {
-    for (let fd = Math.max(from, FIRST); fd < END; fd++) if (!this.#files.has(fd)) return fd;
+  #free(least = FIRST) {
+    const from = Math.max(least, FIRST);
+    for (let fd = END - 1; fd >= from; fd--) if (![this.#files, this.#moving, this.#given].some((used) => used.has(fd))) return fd;
     return undefined;
   }
 
@@ -616,9 +619,11 @@ class ProgramSession {
 
   [512](request) {
     const fd = request.uint32();
+    if (this.#moving.has(fd)) fail(EAGAIN);
     const { open, isCloseOnExec } = this.#files.get(fd) ?? {};
     if (!open?.isAtItsPath) return undefined;
     this.#files.delete(fd);
+    this.#moving.add(fd);
     const flags = (open.flags & PORTABLE) | (open.isDirectory ? ARM_DIRECTORY : 0);
     return [[flags, isCloseOnExec ? ARM_CLOSE_ON_EXEC : 0, BigInt(open.offset)], encoder.encode(`${open.project.root}${open.path}\0`)];
   }
@@ -636,6 +641,16 @@ class ProgramSession {
   [515](request, [base]) {
     const found = this.#find(this.#at(base, request.text().replace(/\0$/, '')), true);
     found?.project.seen.watch(found.path);
+    return [];
+  }
+
+  [516](request) {
+    const fd = request.uint32();
+    const isOpen = Boolean(request.uint32());
+    this.#files.delete(fd);
+    this.#moving.delete(fd);
+    if (isOpen) this.#given.add(fd);
+    else this.#given.delete(fd);
     return [];
   }
 }

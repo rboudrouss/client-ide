@@ -7,7 +7,7 @@ import { ProgramFiles } from '../web/src/machine/program-files.js';
 import { SeenByMachine } from '../web/src/machine/seen.js';
 
 const UNTIL_FORGOTTEN = 1600;
-const [out] = process.argv.slice(2);
+const [out, programs] = process.argv.slice(2);
 const { MemoryFs } = await import(join(out, '../src/unkernel/js/core/memfs.ts'));
 const projects = [];
 const files = new ProgramFiles(projects);
@@ -15,6 +15,7 @@ let isDirect = true;
 const { vm, run, check } = await startVm({
   out,
   packages: ['python3', 'git'],
+  mounts: { '/mnt/tests': programs },
   files: { roots: () => (isDirect ? files.roots() : []), open: files.open },
 });
 const { stdout: user } = await check('echo $HOME');
@@ -106,6 +107,13 @@ for entry in sorted(os.scandir('.'), key=lambda entry: entry.name): print(entry.
 const lines = numbers.trim().split('\n');
 report('files have the same numbers', lines.slice(0, 3).join() === lines.slice(3, 6).join() && lines.slice(6).every((line) => line === 'True'), numbers);
 report('the inodes are those of the memory', inodeInMemory(BigInt(lines[2].split(' ')[0])) === fs.stat('/words.txt').ino && inodeInMemory(BigInt(lines[0].split(' ')[0])) === fs.stat('/').ino);
+
+const { mayChange } = seen;
+for (const refused of [0, 0.3]) {
+  seen.mayChange = (path) => mayChange(path) && Math.random() >= refused;
+  const { stdout, stderr } = await run(`mkdir ${root}/threads; cd ${root}/threads; /mnt/tests/files-of-threads; ls`);
+  report(`threads and their files, ${refused * 100} % of the changes left to Linux`, stdout === '0 failures\n', `\n${stdout}${stderr}`);
+}
 
 await vm.exit?.();
 process.exit(failed ? 1 : 0);

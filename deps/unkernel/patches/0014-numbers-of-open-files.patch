@@ -1,0 +1,112 @@
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -198,12 +198,15 @@
+ export const F_RELEASE = 512;
+ /** @internal The program's new current directory (path), its umask (u32), a path that it watches. */
+ export const F_CHDIR = 513, F_UMASK = 514, F_WATCH = 515;
++/** @internal A descriptor (u32) that is kwwasi's from now on (u32 1), or free again (u32 0). F_RELEASE says EAGAIN in between. */
++export const F_GIVEN = 516;
++const EAGAIN = 11, F_DUPFD_CLOEXEC = 1030;
+ /** @internal The descriptors that the embedder's files get, and the path that stands for a current directory only the owner knows. */
+ export const FILES_FIRST = 256, FILES_END = 500, FILES_CWD = ".";
+ const AT_FDCWD = -100 >>> 0;
+ /** The system calls on a path whose first argument is its directory, and that on a path alone. */
+ const PATH_CALLS = new Set([34, 48, 53, 54, 56, 79]), SYS_statfs = 43;
+-const SYS_inotify_add_watch = 27, SYS_chdir = 49, SYS_fchdir = 50, SYS_openat = 56, SYS_lseek = 62, SYS_ppoll = 73, SYS_umask = 166;
++const SYS_inotify_add_watch = 27, SYS_fcntl = 25, SYS_chdir = 49, SYS_fchdir = 50, SYS_openat = 56, SYS_lseek = 62, SYS_ppoll = 73, SYS_umask = 166;
+ 
+ /** @internal A program's lane: a /dev/shm file in the kernel's shared memory, by runs of consecutive pages (kwwasi.c, struct lane). */
+ export interface WasiLane {
+@@ -802,7 +805,8 @@
+ 	 * once, into the channel or the frame.
+ 	 */
+ 	#call(op: number, req: Enc, tail?: Uint8Array[]): Maybe<Reply> {
+-		return (this.#files && this.#fromFiles(op, req.payload(), tail)) ?? this.#guest(op, req, tail);
++		if (!this.#files) return this.#guest(op, req, tail);
++		return this.#fromFiles(op, req.payload(), tail) ?? this.#numbered(op, req.payload(), this.#guest(op, req, tail) as Reply);
+ 	}
+ 	/** One request to the owner on the embedder's files; undefined: not one of them, kwwasi's. */
+ 	#askFiles(op: number, payload: Uint8Array, tail?: Uint8Array[], bases: string[] = []): Reply | undefined {
+@@ -817,6 +821,30 @@
+ 		const err = new DataView(ch, CH_DATA, 4).getInt32(0, true);
+ 		return err === FILES_NOT_HERE ? undefined : { err: err ? wasiErrno(err) : 0, linux: err, data: body.subarray(4) };
+ 	}
++	/** The embedder's files and kwwasi's never have the same number: what the reply of kwwasi changes there. */
++	#numbered(op: number, payload: Uint8Array, reply: Reply): Reply {
++		if (payload.length < 4) return reply;
++		const dv = new DataView(payload.buffer, payload.byteOffset, payload.length);
++		const nr = op === R_SYSCALL ? dv.getUint32(0, true) : 0;
++		const isFile = (fd: number) => fd >= FILES_FIRST && fd < FILES_END;
++		if (op === R_CLOSE || op === R_RENUMBER || nr === SYS_close) {
++			const fd = dv.getUint32(nr ? 16 : 0, true);
++			if (!isFile(fd)) return reply;
++			reply = { ...reply, data: reply.data.slice() };
++			this.#give(fd, false);
++		} else if ((op === R_OPENAT || nr === SYS_openat) && !reply.linux && isFile(this.#u32(reply))) {
++			const fd = this.#u32(reply), data = reply.data.slice();
++			const moved = this.#system(SYS_fcntl, [fd, F_DUPFD_CLOEXEC, FILES_END]);
++			this.#system(SYS_close, [fd]);
++			if (moved < 0) return { err: wasiErrno(-moved), linux: -moved, data: data.subarray(0, 0) };
++			new DataView(data.buffer).setUint32(0, moved, true);
++			reply = { ...reply, data };
++		}
++		return reply;
++	}
++	#give(fd: number, isOpen: boolean): void {
++		this.#askFiles(F_GIVEN, new Enc().u32(fd).u32(isOpen ? 1 : 0).payload());
++	}
+ 	/** The directory that `fd` stands for before `path`; undefined: `path` is not in the embedder's files. */
+ 	#base(fd: number, path: Uint8Array): string | undefined {
+ 		const text = utf8d.decode(path.slice(0, path.at(-1) ? undefined : -1));
+@@ -869,7 +897,7 @@
+ 				return undefined;
+ 			case R_RENUMBER:
+ 				this.#release(u32(0));
+-				if (isFile(u32(4)) && u32(0) !== u32(4)) this.#askFiles(R_CLOSE, new Enc().u32(u32(4)).payload());
++				if (isFile(u32(4)) && u32(0) !== u32(4)) this.#give(u32(4), true);
+ 				return undefined;
+ 			case R_SYSCALL: return this.#callOnFiles(payload, tail);
+ 		}
+@@ -898,27 +926,30 @@
+ 			const reply = this.#onFile(R_SYSCALL, fd, payload, tail);
+ 			if (reply) return reply;
+ 		}
+-		if (nr === SYS_dup3 && imm(1) >= FILES_FIRST && imm(1) < FILES_END) this.#askFiles(R_CLOSE, new Enc().u32(imm(1)).payload());
++		if (nr === SYS_dup3 && imm(1) >= FILES_FIRST && imm(1) < FILES_END) this.#give(imm(1), true);
+ 		return undefined;
+ 	}
+ 	/** Make a descriptor of the embedder's files one of kwwasi's, open on the same file at the same place. */
+ 	#release(fd: number): void {
+ 		if (!this.#files || fd < FILES_FIRST || fd >= FILES_END) return;
+-		const r = this.#askFiles(F_RELEASE, new Enc().u32(fd).payload());
++		let r: Reply | undefined;
++		while ((r = this.#askFiles(F_RELEASE, new Enc().u32(fd).payload()))?.linux === EAGAIN) pause?.();
+ 		if (!r || r.err) return;
+ 		const v = new DataView(r.data.slice().buffer);
+ 		const flags = v.getUint32(0, true), cloexec = v.getUint32(4, true), offset = v.getBigUint64(8, true), path = new Uint8Array(v.buffer, 16).slice();
+-		const call = (nr: number, args: Array<number | bigint>, data?: Uint8Array): number => {
+-			const req = new Enc(8 + args.length * 16).u32(nr).u32(args.length);
+-			args.forEach((value, i) => data && i === 1 ? req.u32(1).u32(data.length).u64(0n) : req.u32(0).u32(0).u64(BigInt(value)));
+-			const reply = this.#guest(R_SYSCALL, req, data && [data]) as Reply;
+-			return reply.linux ? -reply.linux : this.#u32(reply);
+-		};
+-		const opened = call(SYS_openat, [-100, 0, flags, 0], path);
+-		if (opened < 0) return;
++		const opened = this.#system(SYS_openat, [-100, 0, flags, 0], path);
++		if (opened < 0) return this.#give(fd, false);
+ 		if (offset) this.#guest(R_SEEK, new Enc().u32(opened).u32(0).u64(offset));
+-		call(SYS_dup3, [opened, fd, cloexec]);
+-		call(SYS_close, [opened]);
++		this.#system(SYS_dup3, [opened, fd, cloexec]);
++		this.#system(SYS_close, [opened]);
++		this.#give(fd, true);
++	}
++	/** A system call made by kwwasi, `data` its second argument: the result, or minus the errno. */
++	#system(nr: number, args: number[], data?: Uint8Array): number {
++		const req = new Enc(8 + args.length * 16).u32(nr).u32(args.length);
++		args.forEach((value, i) => data && i === 1 ? req.u32(1).u32(data.length).u64(0n) : req.u32(0).u32(0).u64(BigInt(value)));
++		const reply = this.#guest(R_SYSCALL, req, data && [data]) as Reply;
++		return reply.linux ? -reply.linux : this.#u32(reply);
+ 	}
+ 	/** What a system call that kwwasi made changes for the embedder's files. */
+ 	#filesAfter(nr: number, args: number[], path?: Uint8Array): void {

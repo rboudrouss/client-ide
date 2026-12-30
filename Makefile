@@ -367,6 +367,10 @@ TBLGEN := $(BUILD)/llvm-tblgen
 LLVM_OPTIONS := -Wno-dev -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD="AArch64;WebAssembly" \
   -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
   -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF
+$(BUILD)/tests/files-of-threads: tests/files-of-threads.c $(POSIX)/threads/.installed
+	mkdir -p $(@D)
+	$(WASI_CC) --target=wasm32-wasip1-threads -pthread -Wl,--import-memory,--export-memory,--max-memory=268435456 -O2 -Wall $< -o $@
+
 WASI_DEFINES := -D_WASI_EMULATED_MMAN
 WASI_LINK_FLAGS := -lwasi-emulated-mman \
   -Wl,--max-memory=4294967296 -Wl,-z,stack-size=8388608,--stack-first,--strip-all
@@ -1031,7 +1035,7 @@ dev: image $(SRC)/ocaml-platform/.fetched $(SRC)/nix-ide/.fetched $(VSCODE_EXTEN
 preview: image site
 	$(VITE) preview -c web/vite.config.mjs
 
-test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
+test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SRC)/lua/.fetched
 	node tests/command-check.mjs
 	node tests/inert.mjs
 	node tests/persistent-fetch.mjs
@@ -1042,7 +1046,7 @@ test: all $(BUILD)/tests/posix $(BUILD)/tests/posix-threads $(SRC)/lua/.fetched
 	node tests/run.mjs
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/apk.mjs $(OUT)
-	node tests/project-files.mjs $(OUT)
+	node tests/project-files.mjs $(OUT) $(BUILD)/tests
 	node tests/busybox.mjs $(OUT)
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/clangd.mjs $(OUT)
