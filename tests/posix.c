@@ -201,9 +201,39 @@ static void check_memory_of_threads(void) {
   for (int i = 0; i < 8; i++) pthread_join(threads[i], NULL);
   check(1, "threads use the memory that others obtained");
 }
+
+static _Atomic(char *) newest;
+static _Atomic int writes_nothing;
+
+static void *write_newest(void *argument) {
+  while (!newest) usleep(10);
+  if (write(*(int *)argument, newest, 1) != 1) writes_nothing = 1;
+  return NULL;
+}
+
+static long microseconds(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+
+static void check_memory_that_grows(void) {
+  int nowhere = open("/dev/null", O_WRONLY);
+  for (int round = 0; round < 400; round++) {
+    pthread_t thread;
+    newest = NULL;
+    pthread_create(&thread, NULL, write_newest, &nowhere);
+    for (long start = microseconds(); microseconds() - start < round * 5;);
+    newest = (char *)(__builtin_wasm_memory_grow(0, 1) * 65536);
+    pthread_join(thread, NULL);
+  }
+  close(nowhere);
+  check(!writes_nothing, "a thread that starts sees the memory that another obtains meanwhile");
+}
 #else
 static void check_masks_of_threads(void) {}
 static void check_memory_of_threads(void) {}
+static void check_memory_that_grows(void) {}
 #endif
 
 static void check_sockets(void) {
@@ -333,6 +363,7 @@ int main(int argc, char **argv) {
   check_signals();
   check_masks_of_threads();
   check_memory_of_threads();
+  check_memory_that_grows();
   check_sockets();
   check_system();
   return failures > 0;

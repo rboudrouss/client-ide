@@ -1,0 +1,159 @@
+--- a/guest/src/kwwasi.c
++++ b/guest/src/kwwasi.c
+@@ -319,7 +319,7 @@
+ 
+ enum {
+ 	OP_START = 1,
+-	OP_LANE = 10, /* host to guest, u32 index: LANE_NAME, requests and replies in shared memory (struct lane) */
++	OP_LANE = 10, /* host to guest, u32 index, u32 owner: LANE_NAME, requests and replies in shared memory (struct lane) */
+ 	OP_REPLY = 2,
+ 	OP_EXIT = 3,
+ 	OP_MODULE = 4,
+@@ -514,6 +514,8 @@
+  * the program turns that into REQUESTED, or, finding it ASLEEP, sends its
+  * request over the connection (LANE_REPLY). A program tired of polling `rep`
+  * puts its `seq` in `want` and gets the reply over the connection as well.
++ * The host may give the lane of a thread that returned to another one before
++ * this side has seen it: `owner` tells.
+  */
+ #define LANE_NAME "/dev/shm/kwwasi-lane-%u"
+ #define LANE_SIZE (128 << 10)
+@@ -525,16 +527,17 @@
+ #define LANE_REPLY (1u << 31)
+ 
+ struct lane {
+-	_Atomic uint32_t state, rep, want, len, seq;
+-	uint32_t reserved[11];
++	_Atomic uint32_t state, rep, want, len, seq, owner;
++	uint32_t reserved[10];
+ 	uint8_t data[LANE_SIZE - 64];
+ };
+ _Static_assert(sizeof(struct lane) == LANE_SIZE, "layout");
+ 
+ static __thread struct lane *lane;
++static __thread uint32_t lane_owner;
+ static _Atomic int sig_rang;
+ 
+-static void lane_open(uint32_t index)
++static void lane_open(uint32_t index, uint32_t owner)
+ {
+ 	char name[64];
+ 	void *p;
+@@ -546,13 +549,15 @@
+ 		return;
+ 	p = mmap(NULL, LANE_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+ 	close(fd);
+-	if (p != MAP_FAILED)
+-		lane = p;
++	if (p == MAP_FAILED)
++		return;
++	lane = p;
++	lane_owner = owner;
+ }
+ 
+ static void lane_listen(void)
+ {
+-	if (lane)
++	if (lane && lane->owner == lane_owner)
+ 		lane->state = sig_rang ? LANE_ASLEEP : LANE_LISTENING;
+ }
+ 
+@@ -562,12 +567,14 @@
+ 	uint32_t listening = LANE_LISTENING;
+ 	int64_t end = 0;
+ 
+-	if (!lane || lane->state == LANE_ASLEEP)
++	if (!lane)
+ 		return NULL;
+ 	while (lane->state != LANE_REQUESTED) {
+ 		struct timespec ts;
+ 		int64_t now;
+ 
++		if (lane->state == LANE_ASLEEP || lane->owner != lane_owner)
++			return NULL;
+ 		for (int i = 0; i < LANE_POLLS && lane->state != LANE_REQUESTED; i++)
+ 			__asm__ volatile("yield");
+ 		clock_gettime(CLOCK_MONOTONIC, &ts);
+@@ -579,6 +586,8 @@
+ 			return NULL;
+ 		listening = LANE_LISTENING;
+ 	}
++	if (lane->owner != lane_owner)
++		return NULL;
+ 	memcpy(h, lane->data, HDR);
+ 	return lane->data + HDR;
+ }
+@@ -2853,8 +2862,8 @@
+ 			continue;
+ 		}
+ 		if (h[0] == OP_LANE) {
+-			if (h[1] >= 4)
+-				lane_open(*(uint32_t *)payload);
++			if (h[1] >= 8)
++				lane_open(((uint32_t *)payload)[0], ((uint32_t *)payload)[1]);
+ 			continue;
+ 		}
+ 		r = (struct req){ payload, payload + h[1], 0 };
+--- a/js/core/wasi-exec.ts
++++ b/js/core/wasi-exec.ts
+@@ -63,7 +63,7 @@
+ import { KEPT_DESCRIPTORS, newPages } from "./wasi-pages.ts";
+ import type { Vsock, VsockConnection, VsockListener } from "./vsock.ts";
+ import {
+-	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, CH_SIGNAL, CH_SPAWNED, channelRoom, CH_AT_SIGNAL, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, EV_SIGNAL, FILES, FILES_NOT_HERE, H_CPU, H_REPLY, hostClockNs, LANE_BYTES, LANE_REPLY, laneControl,
++	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, CH_SIGNAL, CH_SPAWNED, channelRoom, CH_AT_SIGNAL, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, EV_SIGNAL, FILES, FILES_NOT_HERE, H_CPU, H_REPLY, hostClockNs, LANE_BYTES, LANE_REPLY, ownLane,
+ 	LINUX_FUNCTIONS, LINUX_MODULE, OP_DATA, OP_END, OP_EXIT, OP_LANE, OP_LINUX, OP_MODULE, OP_REPLY, OP_START, OP_THREAD, type ProgramClock, WASI_MEMORY, WASI_MODULES, WASI_PROTOCOL_VERSION, WASI_THREAD_SPAWN, WASI_TOKEN_BYTES,
+ 	type WasiFromProgram, type WasiLane, type WasiProgramEndpoint, type WasiToProgram,
+ } from "./wasi-program.ts";
+@@ -346,7 +346,6 @@
+ 	take(): PooledLane | undefined {
+ 		const lane = this.#free.pop();
+ 		if (!lane) do this.#make(); while (this.#made < LANES_AT_FIRST);
+-		else laneControl(lane).fill(0);
+ 		return lane;
+ 	}
+ 
+@@ -1232,7 +1231,7 @@
+ 		}
+ 		const lane = channel && ctx.lanes?.take();
+ 		if (lane) {
+-			link.send(new Enc().u32(lane.index).frame(OP_LANE));
++			link.send(new Enc().u32(lane.index).u32(ownLane(lane)).frame(OP_LANE));
+ 			void link.conn.closed.then(() => ctx.lanes!.release(lane, part.returned === true));
+ 		}
+ 		if (channel && this.#cpu) {
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -236,21 +236,30 @@
+ }
+ export const LANE_BYTES = 128 << 10;
+ const LANE_DATA = 64, LANE_ROOM = LANE_BYTES - LANE_DATA;
+-const LANE_STATE = 0, LANE_REP = 1, LANE_WANT = 2, LANE_LEN = 3, LANE_SEQ = 4;
++const LANE_STATE = 0, LANE_REP = 1, LANE_WANT = 2, LANE_LEN = 3, LANE_SEQ = 4, LANE_OWNER = 5;
+ const LANE_LISTENING = 1, LANE_REQUESTED = 2;
+ const LANE_BY_FRAME = -1;
+ 
+ /** @internal The lane's control words. */
+ export const laneControl = ({ memory, runs }: WasiLane): Int32Array => new Int32Array(memory, runs[0]!.offset, LANE_DATA / 4);
+ 
++/** @internal Make the lane another program's, whose number this gives: what the last one's side of kwwasi still does there is void. */
++export function ownLane(lane: WasiLane): number {
++	const ctl = laneControl(lane);
++	const owner = Atomics.add(ctl, LANE_OWNER, 1) + 1;
++	for (const word of [LANE_STATE, LANE_WANT, LANE_LEN]) Atomics.store(ctl, word, 0);
++	return owner >>> 0;
++}
++
+ class Lane {
+ 	#ctl: Int32Array;
+ 	#runs: Uint8Array[];
+ 	#gathered: Uint8Array | undefined;
+-	#seq = 0;
++	#seq: number;
+ 
+ 	constructor(lane: WasiLane) {
+ 		this.#ctl = laneControl(lane);
++		this.#seq = Atomics.load(this.#ctl, LANE_SEQ);
+ 		this.#runs = lane.runs.map(({ offset, length }, i) => new Uint8Array(lane.memory, i ? offset : offset + LANE_DATA, i ? length : length - LANE_DATA));
+ 	}
+ 
