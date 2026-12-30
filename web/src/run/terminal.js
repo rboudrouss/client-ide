@@ -66,7 +66,8 @@ onDidStartProcess(async (process) => {
 });
 
 export async function proposeInTerminal(command) {
-  const terminal = vscode.window.activeTerminal ?? vscode.window.createTerminal();
+  if (!vscode.window.activeTerminal) await openFirstTerminal();
+  const terminal = vscode.window.activeTerminal;
   terminal.show(true);
   const current = { terminal, command };
   proposal = current;
