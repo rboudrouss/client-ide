@@ -1,0 +1,60 @@
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -359,6 +359,10 @@
+ const utf8e = new TextEncoder(), utf8d = new TextDecoder();
+ 
+ type Maybe<T> = T | Promise<T>;
++/** (module (import "m" "m" (memory 0 65536 shared)) (func (export "p") (result i32) memory.size)) */
++const MEMORY_SIZE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 2, 11, 1, 1, 109, 1, 109, 2, 3, 0, 128, 128, 4,
++	3, 2, 1, 0, 7, 5, 1, 1, 112, 0, 0, 10, 6, 1, 4, 0, 63, 0, 11]);
++
+ /** f(x), after x settles if it is a promise: one body for the shared (sync) and the message (JSPI) path. */
+ function then<T, U>(x: Maybe<T>, f: (v: T) => Maybe<U>): Maybe<U> {
+ 	return x instanceof Promise ? x.then(f) : f(x);
+@@ -714,6 +718,8 @@
+ 	#cpuOthers = 0n;
+ 	#cpuAsked = -Infinity;
+ 	#cpuLast = 0n;
++	/** The size of a shared memory, as its program sees it. */
++	#memoryPages: (() => number) | undefined;
+ 	/** An import of the embedder's is JSPI Suspending. */
+ 	#suspends = false;
+ 	/** START's identity, when the program imports LINUX_MODULE. */
+@@ -807,6 +813,8 @@
+ 		}
+ 		// V8 reads the size of a shared memory before it listens to its growth: one in between is seen by the next, even of nothing.
+ 		if (thread) this.memory.grow(0);
++		if (typeof SharedArrayBuffer !== "undefined" && (this.memory.buffer as unknown) instanceof SharedArrayBuffer)
++			this.#memoryPages = new WebAssembly.Instance(new WebAssembly.Module(MEMORY_SIZE), { m: { m: this.memory } }).exports.p as () => number;
+ 		try {
+ 			if (thread) {
+ 				// Threads run only on the shared path (the owner checked), so this blocks as `_start` does.
+@@ -831,11 +839,17 @@
+ 		p?.(body);
+ 	}
+ 
++	/** V8 shows a thread what another added to their memory only when it handles its interrupts, or if it grows it itself. */
++	get #buffer(): ArrayBuffer {
++		const memory = this.memory!;
++		if (this.#memoryPages && memory.buffer.byteLength !== this.#memoryPages() * 65536) memory.grow(0);
++		return memory.buffer as ArrayBuffer;
++	}
+ 	get #u8(): Uint8Array<ArrayBuffer> {
+-		return new Uint8Array(this.memory!.buffer as ArrayBuffer);
++		return new Uint8Array(this.#buffer);
+ 	}
+ 	get #dv(): DataView {
+-		return new DataView(this.memory!.buffer);
++		return new DataView(this.#buffer);
+ 	}
+ 
+ 	/**
+@@ -1443,7 +1457,7 @@
+ 
+ 	/** Is [ptr, ptr + len) in the program's memory? Address 0 is, for wasm, but it is C's NULL: only nothing is there. */
+ 	#inside(ptr: number, len: number): boolean {
+-		return (ptr !== 0 || len === 0) && ptr + len <= this.memory!.buffer.byteLength;
++		return (ptr !== 0 || len === 0) && ptr + len <= this.#buffer.byteLength;
+ 	}
+ 	/** The C string at `ptr` with its NUL, at most `max` bytes of it (undefined: NULL, none, or longer). */
+ 	#cstr(ptr: number, max: number): Uint8Array | undefined {
