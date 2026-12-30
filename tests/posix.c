@@ -96,6 +96,7 @@ static void check_files(void) {
   int directory = open("/usr/bin", O_RDONLY | O_DIRECTORY), back = open(".", O_RDONLY | O_DIRECTORY);
   char path[200];
   check(!fchdir(directory) && getcwd(path, sizeof path) && !strcmp(path, "/usr/bin") && !fchdir(back), "fchdir");
+  check(!chdir("/usr/bin") && !chdir("..") && !chdir("./lib/..") && getcwd(path, sizeof path) && !strcmp(path, "/usr") && !fchdir(back), "chdir to a parent");
   close(directory);
   close(back);
   pipe(fds);

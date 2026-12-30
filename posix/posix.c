@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdarg.h>
@@ -17,9 +18,20 @@ extern char **environ;
 
 int __real_chdir(const char *path);
 
-int __wrap_chdir(const char *path) {
-  if (checked(ul_call(SYS_chdir, ul_str(path))) < 0) return -1;
+static int remember_directory(void) {
+  char path[PATH_MAX];
+  ssize_t length = readlink("/proc/self/cwd", path, sizeof path - 1);
+  if (length < 0) return -1;
+  path[length] = 0;
   return __real_chdir(path);
+}
+
+int __wrap_chdir(const char *path) {
+  return checked(ul_call(SYS_chdir, ul_str(path))) < 0 ? -1 : remember_directory();
+}
+
+int fchdir(int fd) {
+  return checked(ul_call(SYS_fchdir, ul_imm(fd))) < 0 ? -1 : remember_directory();
 }
 
 __attribute__((constructor(101))) static void start_in_working_directory(void) {

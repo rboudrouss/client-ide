@@ -59,18 +59,6 @@ int flock(int fd, int operation) {
   return checked(ul_call(SYS_flock, ul_imm(fd), ul_imm(operation)));
 }
 
-int __real_chdir(const char *path);
-
-int fchdir(int fd) {
-  if (checked(ul_call(SYS_fchdir, ul_imm(fd))) < 0) return -1;
-  char link[32], path[4096];
-  snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-  ssize_t length = readlink(link, path, sizeof path - 1);
-  if (length < 0) return -1;
-  path[length] = 0;
-  return __real_chdir(path);
-}
-
 int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flags) {
   return checked(ul_call(SYS_fchownat, ul_imm(linux_directory(directory)), ul_str(path), ul_imm(owner), ul_imm(group),
                          ul_imm(flags & AT_SYMLINK_NOFOLLOW ? LINUX_AT_SYMLINK_NOFOLLOW : 0)));
