@@ -1,0 +1,349 @@
+--- a/compiler/rustc/Cargo.toml
++++ b/compiler/rustc/Cargo.toml
+@@ -23,6 +23,9 @@
+ # Pin these to avoid pulling in a package with a binary blob
+ # <https://github.com/rust-lang/rust/pull/136395#issuecomment-2692769062>
+ [target.'cfg(target_os = "wasi")'.dependencies]
++clippy = { path = "../../src/tools/clippy" }
++rustdoc = { path = "../../src/librustdoc" }
++rustfmt-nightly = { path = "../../src/tools/rustfmt" }
+ getrandom = "=0.3.3"
+ wasi = "=0.14.2"
+ 
+--- a/compiler/rustc/src/main.rs
++++ b/compiler/rustc/src/main.rs
+@@ -40,6 +40,29 @@
+ #[cfg(feature = "jemalloc")]
+ use tikv_jemalloc_sys as _;
+ 
++#[cfg(target_os = "wasi")]
++fn main() -> ExitCode {
++    let program = std::env::args_os().next().map(std::path::PathBuf::from);
++    match program.as_ref().and_then(|program| program.file_name()?.to_str()) {
++        Some("clippy-driver") => clippy::main(),
++        Some("cargo-clippy") => {
++            clippy::cargo::main();
++            ExitCode::SUCCESS
++        }
++        Some("cargo-fmt") => {
++            rustfmt_nightly::cargo::main();
++            ExitCode::SUCCESS
++        }
++        Some("rustdoc") => rustdoc::main(),
++        Some("rustfmt") => {
++            rustfmt_nightly::program::main();
++            ExitCode::SUCCESS
++        }
++        _ => rustc_driver::main(),
++    }
++}
++
++#[cfg(not(target_os = "wasi"))]
+ fn main() -> ExitCode {
+     rustc_driver::main()
+ }
+--- a/src/librustdoc/Cargo.toml
++++ b/src/librustdoc/Cargo.toml
+@@ -8,6 +8,35 @@
+ path = "lib.rs"
+ 
+ [dependencies]
++rustc_abi = { path = "../../compiler/rustc_abi" }
++rustc_ast = { path = "../../compiler/rustc_ast" }
++rustc_ast_pretty = { path = "../../compiler/rustc_ast_pretty" }
++rustc_attr_parsing = { path = "../../compiler/rustc_attr_parsing" }
++rustc_data_structures = { path = "../../compiler/rustc_data_structures" }
++rustc_driver = { path = "../../compiler/rustc_driver" }
++rustc_errors = { path = "../../compiler/rustc_errors" }
++rustc_feature = { path = "../../compiler/rustc_feature" }
++rustc_hir = { path = "../../compiler/rustc_hir" }
++rustc_hir_analysis = { path = "../../compiler/rustc_hir_analysis" }
++rustc_hir_pretty = { path = "../../compiler/rustc_hir_pretty" }
++rustc_index = { path = "../../compiler/rustc_index" }
++rustc_infer = { path = "../../compiler/rustc_infer" }
++rustc_interface = { path = "../../compiler/rustc_interface" }
++rustc_lexer = { path = "../../compiler/rustc_lexer" }
++rustc_lint = { path = "../../compiler/rustc_lint" }
++rustc_lint_defs = { path = "../../compiler/rustc_lint_defs" }
++rustc_log = { path = "../../compiler/rustc_log" }
++rustc_macros = { path = "../../compiler/rustc_macros" }
++rustc_metadata = { path = "../../compiler/rustc_metadata" }
++rustc_middle = { path = "../../compiler/rustc_middle" }
++rustc_parse = { path = "../../compiler/rustc_parse" }
++rustc_passes = { path = "../../compiler/rustc_passes" }
++rustc_resolve = { path = "../../compiler/rustc_resolve" }
++rustc_serialize = { path = "../../compiler/rustc_serialize" }
++rustc_session = { path = "../../compiler/rustc_session" }
++rustc_span = { path = "../../compiler/rustc_span" }
++rustc_target = { path = "../../compiler/rustc_target" }
++rustc_trait_selection = { path = "../../compiler/rustc_trait_selection" }
+ # tidy-alphabetical-start
+ arrayvec = { version = "0.7", default-features = false }
+ askama = { version = "0.15.4", default-features = false, features = ["alloc", "config", "derive"] }
+--- a/src/tools/clippy/Cargo.toml
++++ b/src/tools/clippy/Cargo.toml
+@@ -20,7 +20,16 @@
+ name = "clippy-driver"
+ path = "src/driver.rs"
+ 
++[lib]
++path = "src/driver.rs"
++test = false
++doctest = false
++
+ [dependencies]
++rustc_driver = { path = "../../../compiler/rustc_driver" }
++rustc_interface = { path = "../../../compiler/rustc_interface" }
++rustc_session = { path = "../../../compiler/rustc_session" }
++rustc_span = { path = "../../../compiler/rustc_span" }
+ clippy_config = { path = "clippy_config" }
+ clippy_lints = { path = "clippy_lints" }
+ clippy_utils = { path = "clippy_utils" }
+--- a/src/tools/clippy/clippy_config/Cargo.toml
++++ b/src/tools/clippy/clippy_config/Cargo.toml
+@@ -7,6 +7,12 @@
+ # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+ 
+ [dependencies]
++rustc_data_structures = { path = "../../../../compiler/rustc_data_structures" }
++rustc_errors = { path = "../../../../compiler/rustc_errors" }
++rustc_hir = { path = "../../../../compiler/rustc_hir" }
++rustc_middle = { path = "../../../../compiler/rustc_middle" }
++rustc_session = { path = "../../../../compiler/rustc_session" }
++rustc_span = { path = "../../../../compiler/rustc_span" }
+ clippy_utils = { path = "../clippy_utils" }
+ itertools = "0.12"
+ serde = { version = "1.0", features = ["derive"] }
+--- a/src/tools/clippy/clippy_lints/Cargo.toml
++++ b/src/tools/clippy/clippy_lints/Cargo.toml
+@@ -9,6 +9,27 @@
+ edition = "2024"
+ 
+ [dependencies]
++rustc_abi = { path = "../../../../compiler/rustc_abi" }
++rustc_arena = { path = "../../../../compiler/rustc_arena" }
++rustc_ast = { path = "../../../../compiler/rustc_ast" }
++rustc_ast_pretty = { path = "../../../../compiler/rustc_ast_pretty" }
++rustc_data_structures = { path = "../../../../compiler/rustc_data_structures" }
++rustc_errors = { path = "../../../../compiler/rustc_errors" }
++rustc_hir = { path = "../../../../compiler/rustc_hir" }
++rustc_hir_analysis = { path = "../../../../compiler/rustc_hir_analysis" }
++rustc_hir_pretty = { path = "../../../../compiler/rustc_hir_pretty" }
++rustc_hir_typeck = { path = "../../../../compiler/rustc_hir_typeck" }
++rustc_index = { path = "../../../../compiler/rustc_index" }
++rustc_infer = { path = "../../../../compiler/rustc_infer" }
++rustc_lexer = { path = "../../../../compiler/rustc_lexer" }
++rustc_lint = { path = "../../../../compiler/rustc_lint" }
++rustc_middle = { path = "../../../../compiler/rustc_middle" }
++rustc_parse_format = { path = "../../../../compiler/rustc_parse_format" }
++rustc_resolve = { path = "../../../../compiler/rustc_resolve" }
++rustc_session = { path = "../../../../compiler/rustc_session" }
++rustc_span = { path = "../../../../compiler/rustc_span" }
++rustc_target = { path = "../../../../compiler/rustc_target" }
++rustc_trait_selection = { path = "../../../../compiler/rustc_trait_selection" }
+ arrayvec = { version = "0.7", default-features = false }
+ cargo_metadata = "0.18"
+ clippy_config = { path = "../clippy_config" }
+--- a/src/tools/clippy/clippy_utils/Cargo.toml
++++ b/src/tools/clippy/clippy_utils/Cargo.toml
+@@ -10,6 +10,25 @@
+ categories = ["development-tools"]
+ 
+ [dependencies]
++rustc_abi = { path = "../../../../compiler/rustc_abi" }
++rustc_ast = { path = "../../../../compiler/rustc_ast" }
++rustc_attr_parsing = { path = "../../../../compiler/rustc_attr_parsing" }
++rustc_const_eval = { path = "../../../../compiler/rustc_const_eval" }
++rustc_data_structures = { path = "../../../../compiler/rustc_data_structures" }
++rustc_driver = { path = "../../../../compiler/rustc_driver" }
++rustc_errors = { path = "../../../../compiler/rustc_errors" }
++rustc_hir = { path = "../../../../compiler/rustc_hir" }
++rustc_hir_analysis = { path = "../../../../compiler/rustc_hir_analysis" }
++rustc_hir_typeck = { path = "../../../../compiler/rustc_hir_typeck" }
++rustc_index = { path = "../../../../compiler/rustc_index" }
++rustc_infer = { path = "../../../../compiler/rustc_infer" }
++rustc_lexer = { path = "../../../../compiler/rustc_lexer" }
++rustc_lint = { path = "../../../../compiler/rustc_lint" }
++rustc_middle = { path = "../../../../compiler/rustc_middle" }
++rustc_mir_dataflow = { path = "../../../../compiler/rustc_mir_dataflow" }
++rustc_session = { path = "../../../../compiler/rustc_session" }
++rustc_span = { path = "../../../../compiler/rustc_span" }
++rustc_trait_selection = { path = "../../../../compiler/rustc_trait_selection" }
+ arrayvec = { version = "0.7", default-features = false }
+ itertools = "0.12"
+ # FIXME(f16_f128): remove when no longer needed for parsing
+--- a/src/tools/clippy/declare_clippy_lint/Cargo.toml
++++ b/src/tools/clippy/declare_clippy_lint/Cargo.toml
+@@ -5,6 +5,10 @@
+ repository = "https://github.com/rust-lang/rust-clippy"
+ license = "MIT OR Apache-2.0"
+ 
++[dependencies]
++rustc_lint = { path = "../../../../compiler/rustc_lint" }
++rustc_session = { path = "../../../../compiler/rustc_session" }
++
+ [package.metadata.rust-analyzer]
+ # This crate uses #[feature(rustc_private)]
+ rustc_private = true
+--- a/src/tools/clippy/src/driver.rs
++++ b/src/tools/clippy/src/driver.rs
+@@ -191,7 +191,10 @@
+ 
+ const BUG_REPORT_URL: &str = "https://github.com/rust-lang/rust-clippy/issues/new?template=ice.yml";
+ 
+-fn main() -> ExitCode {
++#[path = "main.rs"]
++pub mod cargo;
++
++pub fn main() -> ExitCode {
+     let early_dcx = EarlyDiagCtxt::new(ErrorOutputType::default());
+ 
+     rustc_driver::init_rustc_env_logger(&early_dcx);
+--- a/src/tools/rustfmt/Cargo.toml
++++ b/src/tools/rustfmt/Cargo.toml
+@@ -36,6 +36,16 @@
+ generic-simd = []
+ 
+ [dependencies]
++rustc_ast = { path = "../../../compiler/rustc_ast" }
++rustc_ast_pretty = { path = "../../../compiler/rustc_ast_pretty" }
++rustc_data_structures = { path = "../../../compiler/rustc_data_structures" }
++rustc_driver = { path = "../../../compiler/rustc_driver" }
++rustc_errors = { path = "../../../compiler/rustc_errors" }
++rustc_expand = { path = "../../../compiler/rustc_expand" }
++rustc_parse = { path = "../../../compiler/rustc_parse" }
++rustc_session = { path = "../../../compiler/rustc_session" }
++rustc_span = { path = "../../../compiler/rustc_span" }
++thin-vec = "0.2.14"
+ annotate-snippets = { version = "0.11" }
+ anyhow = "1.0"
+ bytecount = "0.6.9"
+--- a/src/tools/rustfmt/src/bin/main.rs
++++ b/src/tools/rustfmt/src/bin/main.rs
+@@ -17,7 +17,7 @@
+ 
+ use getopts::{Matches, Options};
+ 
+-use crate::rustfmt::{
++use rustfmt_nightly::{
+     CliOptions, Color, Config, Edition, EmitMode, FileLines, FileName,
+     FormatReportFormatterBuilder, Input, Session, StyleEdition, Verbosity, Version, load_config,
+ };
+@@ -27,7 +27,7 @@
+ // N.B. these crates are loaded from the sysroot, so they need extern crate.
+ extern crate rustc_driver;
+ 
+-fn main() {
++pub fn main() {
+     rustc_driver::install_ice_hook(BUG_REPORT_URL, |_| ());
+ 
+     tracing_subscriber::fmt()
+--- a/src/tools/rustfmt/src/cargo-fmt/main.rs
++++ b/src/tools/rustfmt/src/cargo-fmt/main.rs
+@@ -1,6 +1,5 @@
+ // Inspired by Paul Woolcock's cargo-fmt (https://github.com/pwoolcoc/cargo-fmt/).
+ 
+-#![deny(warnings)]
+ #![allow(clippy::match_like_matches_macro)]
+ 
+ use std::cmp::Ordering;
+@@ -72,7 +71,7 @@
+     check: bool,
+ }
+ 
+-fn main() {
++pub fn main() {
+     let exit_status = execute();
+     std::io::stdout().flush().unwrap();
+     std::process::exit(exit_status);
+--- a/src/tools/rustfmt/src/formatting.rs
++++ b/src/tools/rustfmt/src/formatting.rs
+@@ -416,7 +416,7 @@
+ 
+ impl Timer {
+     fn start() -> Timer {
+-        if cfg!(target_arch = "wasm32") {
++        if cfg!(all(target_arch = "wasm32", not(target_os = "wasi"))) {
+             Timer::Disabled
+         } else {
+             Timer::Initialized(Instant::now())
+--- a/src/tools/rustfmt/src/lib.rs
++++ b/src/tools/rustfmt/src/lib.rs
+@@ -15,6 +15,7 @@
+ extern crate rustc_session;
+ extern crate rustc_span;
+ extern crate thin_vec;
++extern crate self as rustfmt_nightly;
+ 
+ // Necessary to pull in object code as the rest of the rustc crates are shipped only as rmeta
+ // files.
+@@ -52,6 +53,10 @@
+ 
+ pub use crate::rustfmt_diff::{ModifiedChunk, ModifiedLines};
+ 
++#[path = "bin/main.rs"]
++pub mod program;
++#[path = "cargo-fmt/main.rs"]
++pub mod cargo;
+ #[macro_use]
+ mod utils;
+ 
+--- a/vendor/termize-0.2.1/Cargo.toml
++++ b/vendor/termize-0.2.1/Cargo.toml
+@@ -48,7 +48,7 @@
+ 
+ [dependencies]
+ 
+-[target."cfg(unix)".dependencies.libc]
++[target.'cfg(any(unix, target_os = "wasi"))'.dependencies.libc]
+ version = "0.2.174"
+ 
+ [target."cfg(windows)".dependencies.windows-sys]
+--- a/vendor/termize-0.2.1/src/platform/mod.rs
++++ b/vendor/termize-0.2.1/src/platform/mod.rs
+@@ -1,6 +1,6 @@
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ mod unix;
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ pub use self::unix::{dimensions, dimensions_stderr, dimensions_stdin, dimensions_stdout};
+ 
+ #[cfg(windows)]
+@@ -9,7 +9,7 @@
+ pub use self::windows::{dimensions, dimensions_stderr, dimensions_stdin, dimensions_stdout};
+ 
+ // makes project compilable on unsupported platforms
+-#[cfg(not(any(unix, windows)))]
++#[cfg(not(any(unix, target_os = "wasi", windows)))]
+ mod unsupported;
+-#[cfg(not(any(unix, windows)))]
++#[cfg(not(any(unix, target_os = "wasi", windows)))]
+ pub use self::unsupported::{dimensions, dimensions_stderr, dimensions_stdin, dimensions_stdout};
+--- a/vendor/termize-0.2.1/src/platform/unix.rs
++++ b/vendor/termize-0.2.1/src/platform/unix.rs
+@@ -1,9 +1,23 @@
+ // Suppress warnings for `TIOCGWINSZ.into()` since freebsd requires it.
+ #![allow(clippy::useless_conversion)]
+ 
+-use libc::{STDERR_FILENO, STDIN_FILENO, STDOUT_FILENO, TIOCGWINSZ, ioctl, winsize};
++use libc::{STDERR_FILENO, STDIN_FILENO, STDOUT_FILENO, ioctl};
++#[cfg(not(target_os = "wasi"))]
++use libc::{TIOCGWINSZ, winsize};
+ use std::{fs::File, mem::zeroed, os::fd::AsRawFd};
+ 
++#[cfg(target_os = "wasi")]
++const TIOCGWINSZ: libc::c_int = 0x5413;
++#[cfg(target_os = "wasi")]
++#[repr(C)]
++#[allow(non_camel_case_types)]
++struct winsize {
++    ws_row: u16,
++    ws_col: u16,
++    ws_xpixel: u16,
++    ws_ypixel: u16,
++}
++
+ /// Runs the ioctl command. Returns (0, 0) if all of the streams are not to a terminal, or
+ /// there is an error. (0, 0) is an invalid size to have anyway, which is why
+ /// it can be used as a nil value.

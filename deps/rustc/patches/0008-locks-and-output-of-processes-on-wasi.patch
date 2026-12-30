@@ -1,0 +1,165 @@
+--- a/library/std/src/os/wasi/io/mod.rs
++++ b/library/std/src/os/wasi/io/mod.rs
+@@ -4,6 +4,21 @@
+ 
+ #[stable(feature = "io_safety_wasi", since = "1.65.0")]
+ pub use crate::os::fd::*;
++use crate::sys::AsInner;
++
++#[stable(feature = "io_safety_wasi", since = "1.65.0")]
++impl AsRawFd for crate::process::ChildStdout {
++    fn as_raw_fd(&self) -> RawFd {
++        self.as_inner().as_raw_fd()
++    }
++}
++
++#[stable(feature = "io_safety_wasi", since = "1.65.0")]
++impl AsRawFd for crate::process::ChildStderr {
++    fn as_raw_fd(&self) -> RawFd {
++        self.as_inner().as_raw_fd()
++    }
++}
+ 
+ // Tests for this module
+ #[cfg(test)]
+--- a/library/std/src/sys/env_consts.rs
++++ b/library/std/src/sys/env_consts.rs
+@@ -374,8 +374,8 @@
+     pub const DLL_PREFIX: &str = "";
+     pub const DLL_SUFFIX: &str = ".wasm";
+     pub const DLL_EXTENSION: &str = "wasm";
+-    pub const EXE_SUFFIX: &str = ".wasm";
+-    pub const EXE_EXTENSION: &str = "wasm";
++    pub const EXE_SUFFIX: &str = if cfg!(target_os = "wasi") { "" } else { ".wasm" };
++    pub const EXE_EXTENSION: &str = if cfg!(target_os = "wasi") { "" } else { "wasm" };
+ }
+ 
+ #[cfg(target_os = "watchos")]
+--- a/library/std/src/sys/fs/unix.rs
++++ b/library/std/src/sys/fs/unix.rs
+@@ -1351,6 +1351,50 @@
+     }
+ }
+ 
++#[cfg(target_os = "wasi")]
++impl File {
++    fn flock(&self, operation: c_int) -> io::Result<()> {
++        unsafe extern "C" {
++            fn flock(fd: c_int, operation: c_int) -> c_int;
++        }
++        cvt(unsafe { flock(self.as_raw_fd(), operation) }).map(drop)
++    }
++
++    fn try_flock(&self, operation: c_int) -> Result<(), TryLockError> {
++        const LOCK_NB: c_int = 4;
++        self.flock(operation | LOCK_NB).map_err(|err| match err.kind() {
++            io::ErrorKind::WouldBlock => TryLockError::WouldBlock,
++            _ => TryLockError::Error(err),
++        })
++    }
++
++    pub fn lock(&self) -> io::Result<()> {
++        self.flock(LOCK_EX)
++    }
++
++    pub fn lock_shared(&self) -> io::Result<()> {
++        self.flock(LOCK_SH)
++    }
++
++    pub fn try_lock(&self) -> Result<(), TryLockError> {
++        self.try_flock(LOCK_EX)
++    }
++
++    pub fn try_lock_shared(&self) -> Result<(), TryLockError> {
++        self.try_flock(LOCK_SH)
++    }
++
++    pub fn unlock(&self) -> io::Result<()> {
++        const LOCK_UN: c_int = 8;
++        self.flock(LOCK_UN)
++    }
++}
++
++#[cfg(target_os = "wasi")]
++const LOCK_SH: c_int = 1;
++#[cfg(target_os = "wasi")]
++const LOCK_EX: c_int = 2;
++
+ impl File {
+     pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
+         run_path_with_cstr(path, &|path| File::open_c(path, opts))
+@@ -1468,6 +1512,7 @@
+     }
+ 
+     #[cfg(not(any(
++        target_os = "wasi",
+         target_os = "freebsd",
+         target_os = "fuchsia",
+         target_os = "hurd",
+@@ -1511,6 +1556,7 @@
+     }
+ 
+     #[cfg(not(any(
++        target_os = "wasi",
+         target_os = "freebsd",
+         target_os = "fuchsia",
+         target_os = "hurd",
+@@ -1570,6 +1616,7 @@
+     }
+ 
+     #[cfg(not(any(
++        target_os = "wasi",
+         target_os = "freebsd",
+         target_os = "fuchsia",
+         target_os = "hurd",
+@@ -1632,6 +1679,7 @@
+     }
+ 
+     #[cfg(not(any(
++        target_os = "wasi",
+         target_os = "freebsd",
+         target_os = "fuchsia",
+         target_os = "hurd",
+@@ -1678,6 +1726,7 @@
+     }
+ 
+     #[cfg(not(any(
++        target_os = "wasi",
+         target_os = "freebsd",
+         target_os = "fuchsia",
+         target_os = "hurd",
+--- a/library/std/src/sys/paths/mod.rs
++++ b/library/std/src/sys/paths/mod.rs
+@@ -36,12 +36,7 @@
+     }
+     target_os = "wasi" => {
+         mod wasi;
+-        #[expect(dead_code)]
+-        mod unsupported;
+-        mod imp {
+-            pub use super::wasi::{getcwd, chdir, temp_dir, home_dir, SplitPaths, split_paths, JoinPathsError, join_paths};
+-            pub use super::unsupported::current_exe;
+-        }
++        use wasi as imp;
+     }
+     target_os = "windows" => {
+         mod windows;
+--- a/library/std/src/sys/paths/wasi.rs
++++ b/library/std/src/sys/paths/wasi.rs
+@@ -42,6 +42,16 @@
+     }
+ }
+ 
++pub fn current_exe() -> io::Result<PathBuf> {
++    let name = crate::env::args_os().next().map(PathBuf::from).unwrap_or_default();
++    if name.components().count() > 1 {
++        return path::absolute(name);
++    }
++    crate::env::var_os("PATH")
++        .and_then(|path| split_paths(&path).map(|dir| dir.join(&name)).find(|path| path.is_file()))
++        .ok_or_else(|| io::const_error!(io::ErrorKind::NotFound, "the program is not in PATH"))
++}
++
+ pub fn temp_dir() -> PathBuf {
+     crate::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"))
+ }

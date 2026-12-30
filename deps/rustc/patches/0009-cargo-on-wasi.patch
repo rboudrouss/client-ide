@@ -1,0 +1,1373 @@
+--- a/src/tools/cargo/build.rs
++++ b/src/tools/cargo/build.rs
+@@ -12,7 +12,8 @@
+         clippy::disallowed_methods,
+         reason = "not `cargo`, not needing to load from config"
+     )]
+-    let target = std::env::var("TARGET").unwrap();
++    let target = std::env::var("CFG_COMPILER_HOST_TRIPLE")
++        .unwrap_or_else(|_| std::env::var("TARGET").unwrap());
+     println!("cargo:rustc-env=RUST_HOST_TARGET={target}");
+ }
+ 
+--- a/src/tools/cargo/Cargo.toml
++++ b/src/tools/cargo/Cargo.toml
+@@ -51,7 +51,7 @@
+ flate2 = { version = "1.1.9", default-features = false, features = ["zlib-rs"] }
+ futures = { version = "0.3.32", default-features = false, features = ["std", "executor"]}
+ futures-timer = "3.0.3"
+-git2 = "0.20.4"
++git2 = { version = "0.20.4", default-features = false }
+ git2-curl = "0.21.0"
+ # When updating this, also see if `gix-transport` further down needs updating or some auth-related tests will fail.
+ gix = { version = "0.81.0", default-features = false, features = ["sha1", "progress-tree", "parallel", "dirwalk", "status"] }
+@@ -178,7 +178,7 @@
+ clap_complete.workspace = true
+ color-print.workspace = true
+ crates-io.workspace = true
+-curl = { workspace = true, features = ["http2"] }
++curl.workspace = true
+ curl-sys.workspace = true
+ filetime.workspace = true
+ flate2.workspace = true
+@@ -237,7 +237,7 @@
+ walkdir.workspace = true
+ winnow.workspace = true
+ 
+-[target.'cfg(unix)'.dependencies]
++[target.'cfg(any(unix, target_os = "wasi"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(target_os = "linux")'.dependencies]
+--- a/src/tools/cargo/crates/cargo-util/Cargo.toml
++++ b/src/tools/cargo/crates/cargo-util/Cargo.toml
+@@ -24,7 +24,7 @@
+ [target.'cfg(target_os = "macos")'.dependencies]
+ core-foundation.workspace = true
+ 
+-[target.'cfg(unix)'.dependencies]
++[target.'cfg(any(unix, target_os = "wasi"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies]
+--- a/src/tools/cargo/crates/cargo-util/src/lib.rs
++++ b/src/tools/cargo/crates/cargo-util/src/lib.rs
+@@ -4,8 +4,11 @@
+ //! > and not intended for external use (except as a transitive dependency). This
+ //! > crate may make major changes to its APIs or be deprecated without warning.
+ 
++#![cfg_attr(target_os = "wasi", feature(wasi_ext))]
+ #![allow(clippy::disallowed_methods)]
+ 
++#[cfg(target_os = "wasi")]
++pub use modes::{mode, set_mode};
+ pub use self::read2::read2;
+ pub use du::du;
+ pub use process_builder::ProcessBuilder;
+@@ -16,6 +19,8 @@
+ pub mod paths;
+ mod process_builder;
+ mod process_error;
++#[cfg(target_os = "wasi")]
++mod modes;
+ mod read2;
+ pub mod registry;
+ mod sha256;
+--- a/src/tools/cargo/crates/cargo-util/src/modes.rs
++++ b/src/tools/cargo/crates/cargo-util/src/modes.rs
+@@ -0,0 +1,30 @@
++use std::ffi::CString;
++use std::io;
++use std::os::wasi::prelude::*;
++use std::path::Path;
++
++unsafe extern "C" {
++    fn chmod(path: *const libc::c_char, mode: libc::mode_t) -> libc::c_int;
++}
++
++fn path_string(path: &Path) -> io::Result<CString> {
++    Ok(CString::new(path.as_os_str().as_bytes())?)
++}
++
++/// The permissions of a file, which the standard library does not know on WASI.
++pub fn mode(path: &Path) -> io::Result<u32> {
++    let path = path_string(path)?;
++    let mut stat = unsafe { std::mem::zeroed::<libc::stat>() };
++    match unsafe { libc::stat(path.as_ptr(), &mut stat) } {
++        0 => Ok(stat.st_mode & 0o777),
++        _ => Err(io::Error::last_os_error()),
++    }
++}
++
++pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
++    let path = path_string(path)?;
++    match unsafe { chmod(path.as_ptr(), mode) } {
++        0 => Ok(()),
++        _ => Err(io::Error::last_os_error()),
++    }
++}
+--- a/src/tools/cargo/crates/cargo-util/src/paths.rs
++++ b/src/tools/cargo/crates/cargo-util/src/paths.rs
+@@ -218,6 +218,9 @@
+         std::fs::Permissions::from_mode(mode)
+     });
+ 
++    #[cfg(target_os = "wasi")]
++    let mode = crate::mode(path).ok();
++
+     let mut tmp = TempFileBuilder::new()
+         .prefix(path.file_name().unwrap())
+         .tempfile_in(path.parent().unwrap())?;
+@@ -230,6 +233,10 @@
+     if let Some(perms) = perms {
+         tmp.as_file().set_permissions(perms)?;
+     }
++    #[cfg(target_os = "wasi")]
++    if let Some(mode) = mode {
++        crate::set_mode(tmp.path(), mode)?;
++    }
+ 
+     tmp.persist(path)?;
+     Ok(())
+@@ -391,9 +398,12 @@
+ 
+ /// Converts a path to UTF-8 bytes.
+ pub fn path2bytes(path: &Path) -> Result<&[u8]> {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "wasi"))]
+     {
++        #[cfg(unix)]
+         use std::os::unix::prelude::*;
++        #[cfg(target_os = "wasi")]
++        use std::os::wasi::prelude::*;
+         Ok(path.as_os_str().as_bytes())
+     }
+     #[cfg(windows)]
+@@ -410,9 +420,12 @@
+ 
+ /// Converts UTF-8 bytes to a path.
+ pub fn bytes2path(bytes: &[u8]) -> Result<PathBuf> {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "wasi"))]
+     {
++        #[cfg(unix)]
+         use std::os::unix::prelude::*;
++        #[cfg(target_os = "wasi")]
++        use std::os::wasi::prelude::*;
+         Ok(PathBuf::from(OsStr::from_bytes(bytes)))
+     }
+     #[cfg(windows)]
+@@ -624,6 +637,8 @@
+     let link_result = if src.is_dir() {
+         #[cfg(unix)]
+         use std::os::unix::fs::symlink;
++        #[cfg(target_os = "wasi")]
++        use std::os::wasi::fs::symlink_path as symlink;
+         #[cfg(windows)]
+         // FIXME: This should probably panic or have a copy fallback. Symlinks
+         // are not supported in all windows environments. Currently symlinking
+--- a/src/tools/cargo/crates/cargo-util/src/process_builder.rs
++++ b/src/tools/cargo/crates/cargo-util/src/process_builder.rs
+@@ -620,6 +620,54 @@
+     }
+ }
+ 
++#[cfg(target_os = "wasi")]
++mod imp {
++    use super::{ProcessBuilder, ProcessError};
++    use anyhow::Result;
++    use std::ffi::{CString, OsStr};
++    use std::io;
++    use std::os::wasi::prelude::*;
++    use std::ptr;
++
++    unsafe extern "C" {
++        fn execvp(file: *const libc::c_char, args: *const *const libc::c_char) -> libc::c_int;
++    }
++
++    pub fn exec_replace(process_builder: &ProcessBuilder) -> Result<()> {
++        let command = process_builder.build_command();
++        if let Some(cwd) = command.get_current_dir() {
++            std::env::set_current_dir(cwd)?;
++        }
++        for (name, value) in command.get_envs() {
++            // SAFETY: the program is about to be replaced, no other thread is using its environment.
++            unsafe {
++                match value {
++                    Some(value) => std::env::set_var(name, value),
++                    None => std::env::remove_var(name),
++                }
++            }
++        }
++        let string = |string: &OsStr| CString::new(string.as_bytes());
++        let program = string(command.get_program())?;
++        let args = std::iter::once(process_builder.get_arg0().unwrap_or(command.get_program()))
++            .chain(command.get_args())
++            .map(string)
++            .collect::<Result<Vec<_>, _>>()?;
++        let args: Vec<_> = args.iter().map(|arg| arg.as_ptr()).chain([ptr::null()]).collect();
++        unsafe { execvp(program.as_ptr(), args.as_ptr()) };
++        let error = io::Error::last_os_error();
++        Err(anyhow::Error::from(error).context(ProcessError::new(
++            &format!("could not execute process {process_builder}"),
++            None,
++            None,
++        )))
++    }
++
++    pub fn command_line_too_big(err: &io::Error) -> bool {
++        err.raw_os_error() == Some(libc::E2BIG)
++    }
++}
++
+ #[cfg(windows)]
+ mod imp {
+     use super::{ProcessBuilder, ProcessError};
+--- a/src/tools/cargo/crates/cargo-util/src/process_error.rs
++++ b/src/tools/cargo/crates/cargo-util/src/process_error.rs
+@@ -109,6 +109,24 @@
+ pub fn exit_status_to_string(status: ExitStatus) -> String {
+     return status_to_string(status);
+ 
++    #[cfg(target_os = "wasi")]
++    fn status_to_string(status: ExitStatus) -> String {
++        let string = status.to_string();
++        let name = match string.strip_prefix("signal: ") {
++            Some("6") => ", SIGABRT: process abort signal",
++            Some("8") => ", SIGFPE: erroneous arithmetic operation",
++            Some("4") => ", SIGILL: illegal instruction",
++            Some("2") => ", SIGINT: terminal interrupt signal",
++            Some("9") => ", SIGKILL: kill",
++            Some("11") => ", SIGSEGV: invalid memory reference",
++            Some("15") => ", SIGTERM: termination signal",
++            Some("7") => ", SIGBUS: access to undefined memory",
++            Some("5") => ", SIGTRAP: trace/breakpoint trap",
++            _ => "",
++        };
++        string + name
++    }
++
+     #[cfg(unix)]
+     fn status_to_string(status: ExitStatus) -> String {
+         use std::os::unix::process::*;
+--- a/src/tools/cargo/crates/cargo-util/src/read2.rs
++++ b/src/tools/cargo/crates/cargo-util/src/read2.rs
+@@ -1,12 +1,12 @@
+ pub use self::imp::read2;
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ mod imp {
+     use libc::{F_GETFL, F_SETFL, O_NONBLOCK, c_int, fcntl};
+     use std::io;
+     use std::io::prelude::*;
+     use std::mem;
+-    use std::os::unix::prelude::*;
++    use std::os::fd::AsRawFd;
+     use std::process::{ChildStderr, ChildStdout};
+ 
+     fn set_nonblock(fd: c_int) -> io::Result<()> {
+--- a/src/tools/cargo/crates/cargo-util-terminal/Cargo.toml
++++ b/src/tools/cargo/crates/cargo-util-terminal/Cargo.toml
+@@ -19,7 +19,7 @@
+ supports-hyperlinks.workspace = true
+ supports-unicode.workspace = true
+ 
+-[target.'cfg(unix)'.dependencies]
++[target.'cfg(any(unix, target_os = "wasi"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies.windows-sys]
+--- a/src/tools/cargo/crates/cargo-util-terminal/src/shell.rs
++++ b/src/tools/cargo/crates/cargo-util-terminal/src/shell.rs
+@@ -616,17 +616,31 @@
+     anstyle_progress::supports_term_progress(stream.is_terminal())
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ mod imp {
+     use super::{Shell, TtyWidth};
+     use std::mem;
+ 
++    #[cfg(unix)]
++    use libc::{TIOCGWINSZ, winsize};
++
++    #[cfg(target_os = "wasi")]
++    const TIOCGWINSZ: libc::c_int = 0x5413;
++    #[cfg(target_os = "wasi")]
++    #[repr(C)]
++    struct winsize {
++        ws_row: libc::c_ushort,
++        ws_col: libc::c_ushort,
++        ws_xpixel: libc::c_ushort,
++        ws_ypixel: libc::c_ushort,
++    }
++
+     pub fn stderr_width() -> TtyWidth {
+         unsafe {
+-            let mut winsize: libc::winsize = mem::zeroed();
++            let mut winsize: winsize = mem::zeroed();
+             // The .into() here is needed for FreeBSD which defines TIOCGWINSZ
+             // as c_uint but ioctl wants c_ulong.
+-            if libc::ioctl(libc::STDERR_FILENO, libc::TIOCGWINSZ.into(), &mut winsize) < 0 {
++            if libc::ioctl(libc::STDERR_FILENO, TIOCGWINSZ.into(), &mut winsize) < 0 {
+                 return TtyWidth::NoTty;
+             }
+             if winsize.ws_col > 0 {
+--- a/src/tools/cargo/crates/home/src/lib.rs
++++ b/src/tools/cargo/crates/home/src/lib.rs
+@@ -69,7 +69,7 @@
+ #[cfg(windows)]
+ use windows::home_dir_inner;
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ fn home_dir_inner() -> Option<PathBuf> {
+     #[allow(deprecated)]
+     std::env::home_dir()
+--- a/src/tools/cargo/credential/cargo-credential/Cargo.toml
++++ b/src/tools/cargo/credential/cargo-credential/Cargo.toml
+@@ -14,7 +14,7 @@
+ thiserror.workspace = true
+ time.workspace = true
+ 
+-[target.'cfg(unix)'.dependencies]
++[target.'cfg(any(unix, target_os = "wasi"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies]
+--- a/src/tools/cargo/credential/cargo-credential/src/stdio.rs
++++ b/src/tools/cargo/credential/cargo-credential/src/stdio.rs
+@@ -79,10 +79,17 @@
+     }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ mod imp {
+     use super::Stdio;
+-    use libc::{STDIN_FILENO, STDOUT_FILENO, close, dup, dup2};
++    use libc::{STDIN_FILENO, STDOUT_FILENO, close};
++    #[cfg(unix)]
++    use libc::{dup, dup2};
++    #[cfg(target_os = "wasi")]
++    unsafe extern "C" {
++        fn dup(fd: i32) -> i32;
++        fn dup2(fd: i32, target: i32) -> i32;
++    }
+     use std::{fs::File, io::Error, os::fd::AsRawFd};
+     pub const IN_DEVICE: &str = "/dev/tty";
+     pub const OUT_DEVICE: &str = "/dev/tty";
+--- a/src/tools/cargo/src/bin/cargo/main.rs
++++ b/src/tools/cargo/src/bin/cargo/main.rs
+@@ -334,6 +334,11 @@
+         .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+         .unwrap_or(false)
+ }
++#[cfg(target_os = "wasi")]
++fn is_executable<P: AsRef<Path>>(path: P) -> bool {
++    path.as_ref().is_file()
++        && cargo_util::mode(path.as_ref()).is_ok_and(|mode| mode & 0o111 != 0)
++}
+ #[cfg(windows)]
+ fn is_executable<P: AsRef<Path>>(path: P) -> bool {
+     path.as_ref().is_file()
+--- a/src/tools/cargo/src/cargo/core/package.rs
++++ b/src/tools/cargo/src/cargo/core/package.rs
+@@ -403,7 +403,7 @@
+             .context("failed to enable multiplexing/pipelining in curl")?;
+ 
+         // let's not flood crates.io with connections
+-        multi.set_max_host_connections(2)?;
++        multi.set_max_host_connections(if cfg!(target_os = "wasi") { 8 } else { 2 })?;
+ 
+         Ok(PackageSet {
+             packages: package_ids
+--- a/src/tools/cargo/src/cargo/ops/cargo_package/mod.rs
++++ b/src/tools/cargo/src/cargo/ops/cargo_package/mod.rs
+@@ -902,6 +902,10 @@
+                     format!("could not learn metadata for: `{}`", disk_path.display())
+                 })?;
+                 header.set_metadata_in_mode(&metadata, HeaderMode::Deterministic);
++                #[cfg(target_os = "wasi")]
++                if cargo_util::mode(&disk_path)? & 0o100 != 0 {
++                    header.set_mode(0o755);
++                }
+                 header.set_cksum();
+                 ar.append_data(&mut header, &ar_path, &mut file)
+                     .with_context(|| {
+--- a/src/tools/cargo/src/cargo/sources/registry/mod.rs
++++ b/src/tools/cargo/src/cargo/sources/registry/mod.rs
+@@ -1020,7 +1020,7 @@
+ /// [`umask`]: https://man7.org/linux/man-pages/man2/umask.2.html
+ #[allow(unused_variables)]
+ fn set_mask<R: Read>(tar: &mut Archive<R>) {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "wasi"))]
+     tar.set_mask(crate::util::get_umask());
+ }
+ 
+--- a/src/tools/cargo/src/cargo/util/cache_lock.rs
++++ b/src/tools/cargo/src/cargo/util/cache_lock.rs
+@@ -547,7 +547,7 @@
+                 return true;
+             }
+ 
+-            #[cfg(unix)]
++            #[cfg(any(unix, target_os = "wasi"))]
+             return io.raw_os_error() == Some(libc::EROFS);
+         }
+ 
+--- a/src/tools/cargo/src/cargo/util/context/mod.rs
++++ b/src/tools/cargo/src/cargo/util/context/mod.rs
+@@ -1932,6 +1932,9 @@
+             let mut http = self.get::<CargoHttpConfig>("http")?;
+             let curl_v = curl::Version::get();
+             disables_multiplexing_for_bad_curl(curl_v.version(), &mut http, self);
++            if !curl_v.feature_http2() {
++                http.multiplexing.get_or_insert(false);
++            }
+             Ok(http)
+         })
+     }
+@@ -2289,6 +2292,8 @@
+     file.write_all(contents.as_bytes())
+         .with_context(|| format!("failed to write to `{}`", file.path().display()))?;
+     file.file().set_len(contents.len() as u64)?;
++    #[cfg(target_os = "wasi")]
++    cargo_util::set_mode(file.path(), 0o600)?;
+     set_permissions(file.file(), 0o600)
+         .with_context(|| format!("failed to set permissions of `{}`", file.path().display()))?;
+ 
+--- a/src/tools/cargo/src/cargo/util/diagnostic_server.rs
++++ b/src/tools/cargo/src/cargo/util/diagnostic_server.rs
+@@ -3,7 +3,7 @@
+ 
+ use std::collections::HashSet;
+ use std::io::{BufReader, Read, Write};
+-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
++use std::net::{Shutdown, SocketAddr};
+ use std::path::PathBuf;
+ use std::sync::Arc;
+ use std::sync::atomic::{AtomicBool, Ordering};
+@@ -21,6 +21,7 @@
+ use crate::util::GlobalContext;
+ use crate::util::errors::CargoResult;
+ use crate::util::network::LOCALHOST;
++use crate::util::network::sockets::{TcpListener, TcpStream};
+ 
+ const DIAGNOSTICS_SERVER_VAR: &str = "__CARGO_FIX_DIAGNOSTICS_SERVER";
+ 
+--- a/src/tools/cargo/src/cargo/util/flock.rs
++++ b/src/tools/cargo/src/cargo/util/flock.rs
+@@ -455,7 +455,7 @@
+     false
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ fn error_unsupported(err: &std::io::Error) -> bool {
+     match err.raw_os_error() {
+         // Unfortunately, depending on the target, these may or may not be the same.
+--- a/src/tools/cargo/src/cargo/util/job.rs
++++ b/src/tools/cargo/src/cargo/util/job.rs
+@@ -21,6 +21,15 @@
+     unsafe { imp::setup() }
+ }
+ 
++#[cfg(target_os = "wasi")]
++mod imp {
++    pub type Setup = ();
++
++    pub unsafe fn setup() -> Option<()> {
++        Some(())
++    }
++}
++
+ #[cfg(unix)]
+ mod imp {
+     use std::env;
+--- a/src/tools/cargo/src/cargo/util/lockserver.rs
++++ b/src/tools/cargo/src/cargo/util/lockserver.rs
+@@ -13,7 +13,7 @@
+ 
+ use std::collections::HashMap;
+ use std::io::{BufRead, BufReader, Read, Write};
+-use std::net::{SocketAddr, TcpListener, TcpStream};
++use std::net::SocketAddr;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Arc, Mutex};
+ use std::thread::{self, JoinHandle};
+@@ -21,6 +21,7 @@
+ use anyhow::{Context, Error};
+ 
+ use crate::util::network::LOCALHOST;
++use crate::util::network::sockets::{TcpListener, TcpStream};
+ 
+ pub struct LockServer {
+     listener: TcpListener,
+--- a/src/tools/cargo/src/cargo/util/mod.rs
++++ b/src/tools/cargo/src/cargo/util/mod.rs
+@@ -166,6 +166,23 @@
+ /// Get the current [`umask`] value.
+ ///
+ /// [`umask`]: https://man7.org/linux/man-pages/man2/umask.2.html
++#[cfg(target_os = "wasi")]
++pub fn get_umask() -> u32 {
++    use std::sync::OnceLock;
++    unsafe extern "C" {
++        fn umask(mask: u32) -> u32;
++    }
++    static UMASK: OnceLock<u32> = OnceLock::new();
++    *UMASK.get_or_init(|| unsafe {
++        let mask = umask(0o022);
++        umask(mask);
++        mask
++    })
++}
++
++/// Get the current [`umask`] value.
++///
++/// [`umask`]: https://man7.org/linux/man-pages/man2/umask.2.html
+ #[cfg(unix)]
+ pub fn get_umask() -> u32 {
+     use std::sync::OnceLock;
+--- a/src/tools/cargo/src/cargo/util/network/http_async.rs
++++ b/src/tools/cargo/src/cargo/util/network/http_async.rs
+@@ -212,7 +212,7 @@
+     ) {
+         let mut multi = Multi::new();
+         // let's not flood the server with connections
+-        if let Err(e) = multi.set_max_host_connections(2) {
++        if let Err(e) = multi.set_max_host_connections(if cfg!(target_os = "wasi") { 8 } else { 2 }) {
+             error!("failed to set max host connections in curl: {e}");
+         }
+         if let Err(e) = multi.pipelining(false, multiplex) {
+--- a/src/tools/cargo/src/cargo/util/network/mod.rs
++++ b/src/tools/cargo/src/cargo/util/network/mod.rs
+@@ -12,6 +12,12 @@
+ pub mod proxy;
+ pub mod retry;
+ pub mod sleep;
++#[cfg(target_os = "wasi")]
++pub mod sockets;
++#[cfg(not(target_os = "wasi"))]
++pub mod sockets {
++    pub use std::net::{TcpListener, TcpStream};
++}
+ 
+ /// LOCALHOST constants for both IPv4 and IPv6.
+ pub const LOCALHOST: [SocketAddr; 2] = [
+--- a/src/tools/cargo/src/cargo/util/network/sockets.rs
++++ b/src/tools/cargo/src/cargo/util/network/sockets.rs
+@@ -0,0 +1,124 @@
++//! The sockets that processes of one build talk through, which the standard
++//! library cannot open on WASI.
++
++use std::ffi::c_int;
++use std::fs::File;
++use std::io::{self, Read, Write};
++use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, ToSocketAddrs};
++use std::os::fd::{AsRawFd, FromRawFd};
++
++const AF_INET: u16 = 2;
++const SOCK_STREAM: c_int = 1;
++const SOCK_CLOEXEC: c_int = 0o2000000;
++const BACKLOG: c_int = 128;
++
++#[repr(C)]
++#[derive(Default)]
++struct Address {
++    family: u16,
++    port: [u8; 2],
++    ip: [u8; 4],
++    zero: [u8; 8],
++}
++const ADDRESS_SIZE: u32 = size_of::<Address>() as u32;
++
++unsafe extern "C" {
++    fn socket(family: c_int, kind: c_int, protocol: c_int) -> c_int;
++    fn bind(fd: c_int, address: *const Address, size: u32) -> c_int;
++    fn listen(fd: c_int, backlog: c_int) -> c_int;
++    fn accept4(fd: c_int, address: *mut Address, size: *mut u32, flags: c_int) -> c_int;
++    fn connect(fd: c_int, address: *const Address, size: u32) -> c_int;
++    fn getsockname(fd: c_int, address: *mut Address, size: *mut u32) -> c_int;
++    fn shutdown(fd: c_int, how: c_int) -> c_int;
++}
++
++impl From<Address> for SocketAddr {
++    fn from(address: Address) -> SocketAddr {
++        let port = u16::from_be_bytes(address.port);
++        SocketAddrV4::new(Ipv4Addr::from(address.ip), port).into()
++    }
++}
++
++fn checked(result: c_int) -> io::Result<c_int> {
++    if result < 0 {
++        return Err(io::Error::last_os_error());
++    }
++    Ok(result)
++}
++
++fn open(addresses: impl ToSocketAddrs) -> io::Result<(File, Address)> {
++    let address = addresses.to_socket_addrs()?.find_map(|address| match address {
++        SocketAddr::V4(address) => Some(Address {
++            family: AF_INET,
++            port: address.port().to_be_bytes(),
++            ip: address.ip().octets(),
++            ..Address::default()
++        }),
++        SocketAddr::V6(_) => None,
++    });
++    let address = address.ok_or(io::ErrorKind::AddrNotAvailable)?;
++    let fd = checked(unsafe { socket(AF_INET.into(), SOCK_STREAM | SOCK_CLOEXEC, 0) })?;
++    Ok((unsafe { File::from_raw_fd(fd) }, address))
++}
++
++#[derive(Debug)]
++pub struct TcpListener(File);
++
++impl TcpListener {
++    pub fn bind(addresses: impl ToSocketAddrs) -> io::Result<TcpListener> {
++        let (socket, address) = open(addresses)?;
++        checked(unsafe { bind(socket.as_raw_fd(), &address, ADDRESS_SIZE) })?;
++        checked(unsafe { listen(socket.as_raw_fd(), BACKLOG) })?;
++        Ok(TcpListener(socket))
++    }
++
++    pub fn local_addr(&self) -> io::Result<SocketAddr> {
++        let (mut address, mut size) = (Address::default(), ADDRESS_SIZE);
++        checked(unsafe { getsockname(self.0.as_raw_fd(), &mut address, &mut size) })?;
++        Ok(address.into())
++    }
++
++    pub fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
++        let (mut address, mut size) = (Address::default(), ADDRESS_SIZE);
++        let fd = checked(unsafe {
++            accept4(self.0.as_raw_fd(), &mut address, &mut size, SOCK_CLOEXEC)
++        })?;
++        Ok((TcpStream(unsafe { File::from_raw_fd(fd) }), address.into()))
++    }
++}
++
++#[derive(Debug)]
++pub struct TcpStream(File);
++
++impl TcpStream {
++    pub fn connect(addresses: impl ToSocketAddrs) -> io::Result<TcpStream> {
++        let (socket, address) = open(addresses)?;
++        checked(unsafe { connect(socket.as_raw_fd(), &address, ADDRESS_SIZE) })?;
++        Ok(TcpStream(socket))
++    }
++
++    pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
++        let how = match how {
++            Shutdown::Read => 0,
++            Shutdown::Write => 1,
++            Shutdown::Both => 2,
++        };
++        checked(unsafe { shutdown(self.0.as_raw_fd(), how) }).map(drop)
++    }
++}
++
++impl Read for TcpStream {
++    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
++        self.0.read(buffer)
++    }
++}
++
++impl Write for TcpStream {
++    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
++        self.0.write(bytes)
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++}
+--- a/vendor/curl-0.4.49/Cargo.toml
++++ b/vendor/curl-0.4.49/Cargo.toml
+@@ -126,7 +126,7 @@
+ [dependencies.libc]
+ version = "0.2.42"
+ 
+-[dependencies.socket2]
++[target.'cfg(not(target_os = "wasi"))'.dependencies.socket2]
+ version = "0.6.0"
+ 
+ [dev-dependencies.anyhow]
+--- a/vendor/curl-0.4.49/src/easy/form.rs
++++ b/vendor/curl-0.4.49/src/easy/form.rs
+@@ -332,9 +332,12 @@
+         }
+     }
+ 
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "wasi"))]
+     fn path2cstr(&mut self, p: &Path) -> Option<CString> {
++        #[cfg(unix)]
+         use std::os::unix::prelude::*;
++        #[cfg(target_os = "wasi")]
++        use std::os::wasi::prelude::*;
+         self.bytes2cstr(p.as_os_str().as_bytes())
+     }
+ 
+--- a/vendor/curl-0.4.49/src/easy/handler.rs
++++ b/vendor/curl-0.4.49/src/easy/handler.rs
+@@ -10,6 +10,7 @@
+ use std::time::Duration;
+ 
+ use libc::{c_char, c_double, c_int, c_long, c_ulong, c_void, size_t};
++#[cfg(not(target_os = "wasi"))]
+ use socket2::Socket;
+ 
+ use crate::easy::form;
+@@ -278,9 +279,20 @@
+         socktype: c_int,
+         protocol: c_int,
+     ) -> Option<curl_sys::curl_socket_t> {
++        #[cfg(target_os = "wasi")]
++        return {
++            extern "C" {
++                fn socket(family: c_int, socktype: c_int, protocol: c_int) -> c_int;
++            }
++            const SOCK_CLOEXEC: c_int = 0o2000000;
++            let socket = unsafe { socket(family, socktype | SOCK_CLOEXEC, protocol) };
++            (socket >= 0).then_some(socket)
++        };
++
+         // Note that we override this to calling a function in `socket2` to
+         // ensure that we open all sockets with CLOEXEC. Otherwise if we rely on
+         // libcurl to open sockets it won't use CLOEXEC.
++        #[cfg(not(target_os = "wasi"))]
+         return Socket::new(family.into(), socktype.into(), Some(protocol.into()))
+             .ok()
+             .map(cvt);
+@@ -3371,9 +3383,12 @@
+         self.inner.handle
+     }
+ 
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "wasi"))]
+     fn setopt_path(&mut self, opt: curl_sys::CURLoption, val: &Path) -> Result<(), Error> {
++        #[cfg(unix)]
+         use std::os::unix::prelude::*;
++        #[cfg(target_os = "wasi")]
++        use std::os::wasi::prelude::*;
+         let s = CString::new(val.as_os_str().as_bytes())?;
+         self.setopt_str(opt, &s)
+     }
+--- a/vendor/curl-sys-0.4.87+curl-8.19.0/lib.rs
++++ b/vendor/curl-sys-0.4.87+curl-8.19.0/lib.rs
+@@ -14,7 +14,7 @@
+ use libc::c_ulong;
+ use libc::{c_char, c_double, c_int, c_long, c_short, c_uint, c_void, size_t, time_t};
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ pub use libc::fd_set;
+ #[cfg(windows)]
+ pub use windows_sys::Win32::Networking::WinSock::FD_SET as fd_set;
+@@ -36,9 +36,9 @@
+ 
+ pub enum CURL {}
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ pub type curl_socket_t = libc::c_int;
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ pub const CURL_SOCKET_BAD: curl_socket_t = -1;
+ #[cfg(all(windows, target_pointer_width = "32"))]
+ pub type curl_socket_t = libc::c_uint;
+@@ -1020,14 +1020,23 @@
+ pub const CURLSOCKTYPE_ACCEPT: curlsocktype = 1;
+ pub const CURLSOCKTYPE_LAST: curlsocktype = 2;
+ 
++#[cfg(unix)]
++pub use libc::sockaddr;
++#[cfg(target_os = "wasi")]
++#[repr(C)]
++pub struct sockaddr {
++    pub sa_family: u16,
++    pub sa_data: [c_char; 14],
++}
++
+ #[repr(C)]
+ pub struct curl_sockaddr {
+     pub family: c_int,
+     pub socktype: c_int,
+     pub protocol: c_int,
+     pub addrlen: c_uint,
+-    #[cfg(unix)]
+-    pub addr: libc::sockaddr,
++    #[cfg(any(unix, target_os = "wasi"))]
++    pub addr: sockaddr,
+     #[cfg(windows)]
+     pub addr: SOCKADDR,
+ }
+--- a/vendor/filetime-0.2.27/src/wasm.rs
++++ b/vendor/filetime-0.2.27/src/wasm.rs
+@@ -1,40 +1,58 @@
+ use crate::FileTime;
+-use std::fs::{self, File};
++use std::fs::{self, File, FileTimes};
+ use std::io;
+ use std::path::Path;
++use std::time::{Duration, SystemTime, UNIX_EPOCH};
+ 
+-pub fn set_file_times(_p: &Path, _atime: FileTime, _mtime: FileTime) -> io::Result<()> {
+-    Err(io::Error::new(io::ErrorKind::Other, "Wasm not implemented"))
++fn system(time: FileTime) -> SystemTime {
++    let since = Duration::from_secs(time.seconds.unsigned_abs());
++    let seconds = if time.seconds < 0 { UNIX_EPOCH - since } else { UNIX_EPOCH + since };
++    seconds + Duration::from_nanos(time.nanos.into())
++}
++
++fn set(path: &Path, atime: Option<FileTime>, mtime: Option<FileTime>) -> io::Result<()> {
++    set_file_handle_times(&File::open(path)?, atime, mtime)
++}
++
++pub fn set_file_times(p: &Path, atime: FileTime, mtime: FileTime) -> io::Result<()> {
++    set(p, Some(atime), Some(mtime))
+ }
+ 
+ pub fn set_symlink_file_times(_p: &Path, _atime: FileTime, _mtime: FileTime) -> io::Result<()> {
+-    Err(io::Error::new(io::ErrorKind::Other, "Wasm not implemented"))
++    Err(io::ErrorKind::Unsupported.into())
+ }
+ 
+-pub fn set_file_mtime(_p: &Path, _mtime: FileTime) -> io::Result<()> {
+-    Err(io::Error::new(io::ErrorKind::Other, "Wasm not implemented"))
++pub fn set_file_mtime(p: &Path, mtime: FileTime) -> io::Result<()> {
++    set(p, None, Some(mtime))
+ }
+ 
+-pub fn set_file_atime(_p: &Path, _atime: FileTime) -> io::Result<()> {
+-    Err(io::Error::new(io::ErrorKind::Other, "Wasm not implemented"))
++pub fn set_file_atime(p: &Path, atime: FileTime) -> io::Result<()> {
++    set(p, Some(atime), None)
+ }
+ 
+-pub fn from_last_modification_time(_meta: &fs::Metadata) -> FileTime {
+-    unimplemented!()
++pub fn from_last_modification_time(meta: &fs::Metadata) -> FileTime {
++    meta.modified().unwrap().into()
+ }
+ 
+-pub fn from_last_access_time(_meta: &fs::Metadata) -> FileTime {
+-    unimplemented!()
++pub fn from_last_access_time(meta: &fs::Metadata) -> FileTime {
++    meta.accessed().unwrap().into()
+ }
+ 
+-pub fn from_creation_time(_meta: &fs::Metadata) -> Option<FileTime> {
+-    unimplemented!()
++pub fn from_creation_time(meta: &fs::Metadata) -> Option<FileTime> {
++    meta.created().map(Into::into).ok()
+ }
+ 
+ pub fn set_file_handle_times(
+-    _f: &File,
+-    _atime: Option<FileTime>,
+-    _mtime: Option<FileTime>,
++    f: &File,
++    atime: Option<FileTime>,
++    mtime: Option<FileTime>,
+ ) -> io::Result<()> {
+-    Err(io::Error::new(io::ErrorKind::Other, "Wasm not implemented"))
++    let mut times = FileTimes::new();
++    if let Some(time) = atime {
++        times = times.set_accessed(system(time));
++    }
++    if let Some(time) = mtime {
++        times = times.set_modified(system(time));
++    }
++    f.set_times(times)
+ }
+--- a/vendor/git2-0.20.4/src/util.rs
++++ b/vendor/git2-0.20.4/src/util.rs
+@@ -82,9 +82,12 @@
+     Ok((cstrs, ptrs, raw))
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ pub fn bytes2path(b: &[u8]) -> &Path {
+-    use std::os::unix::prelude::*;
++    #[cfg(unix)]
++        use std::os::unix::prelude::*;
++        #[cfg(target_os = "wasi")]
++        use std::os::wasi::prelude::*;
+     Path::new(OsStr::from_bytes(b))
+ }
+ #[cfg(windows)]
+@@ -147,9 +150,12 @@
+ }
+ 
+ impl IntoCString for OsString {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "wasi"))]
+     fn into_c_string(self) -> Result<CString, Error> {
++        #[cfg(unix)]
+         use std::os::unix::prelude::*;
++        #[cfg(target_os = "wasi")]
++        use std::os::wasi::prelude::*;
+         let s: &OsStr = self.as_ref();
+         Ok(CString::new(s.as_bytes())?)
+     }
+--- a/vendor/gix-fs-0.19.2/src/capabilities.rs
++++ b/vendor/gix-fs-0.19.2/src/capabilities.rs
+@@ -27,7 +27,7 @@
+     }
+ }
+ 
+-#[cfg(all(unix, not(target_os = "macos")))]
++#[cfg(any(target_os = "wasi", all(unix, not(target_os = "macos"))))]
+ impl Default for Capabilities {
+     fn default() -> Self {
+         Capabilities {
+--- a/vendor/gix-fs-0.19.2/src/lib.rs
++++ b/vendor/gix-fs-0.19.2/src/lib.rs
+@@ -1,4 +1,5 @@
+ //! A crate with file-system specific utilities.
++#![cfg_attr(target_os = "wasi", feature(wasi_ext))]
+ #![deny(rust_2018_idioms, missing_docs)]
+ #![forbid(unsafe_code)]
+ 
+--- a/vendor/gix-fs-0.19.2/src/symlink.rs
++++ b/vendor/gix-fs-0.19.2/src/symlink.rs
+@@ -5,6 +5,9 @@
+ /// Note that `original` doesn't have to exist.
+ #[cfg(not(windows))]
+ pub fn create(original: &Path, link: &Path) -> io::Result<()> {
++    #[cfg(target_os = "wasi")]
++    return std::os::wasi::fs::symlink_path(original, link);
++    #[cfg(unix)]
+     std::os::unix::fs::symlink(original, link)
+ }
+ 
+--- a/vendor/gix-index-0.49.0/src/fs.rs
++++ b/vendor/gix-index-0.49.0/src/fs.rs
+@@ -54,14 +54,14 @@
+     pub fn modified(&self) -> Option<SystemTime> {
+         #[cfg(not(windows))]
+         {
+-            #[cfg(not(any(target_os = "aix", target_os = "hurd")))]
++            #[cfg(not(any(target_os = "aix", target_os = "hurd", target_os = "wasi")))]
+             let seconds = self.0.st_mtime;
+-            #[cfg(any(target_os = "aix", target_os = "hurd"))]
++            #[cfg(any(target_os = "aix", target_os = "hurd", target_os = "wasi"))]
+             let seconds = self.0.st_mtim.tv_sec;
+ 
+-            #[cfg(not(any(target_os = "aix", target_os = "hurd")))]
++            #[cfg(not(any(target_os = "aix", target_os = "hurd", target_os = "wasi")))]
+             let nanoseconds = self.0.st_mtime_nsec;
+-            #[cfg(any(target_os = "aix", target_os = "hurd"))]
++            #[cfg(any(target_os = "aix", target_os = "hurd", target_os = "wasi"))]
+             let nanoseconds = self.0.st_mtim.tv_nsec;
+ 
+             // All operating systems treat the seconds as offset from unix epoch, hence it must
+@@ -81,14 +81,14 @@
+     pub fn created(&self) -> Option<SystemTime> {
+         #[cfg(not(windows))]
+         {
+-            #[cfg(not(any(target_os = "aix", target_os = "hurd")))]
++            #[cfg(not(any(target_os = "aix", target_os = "hurd", target_os = "wasi")))]
+             let seconds = self.0.st_ctime;
+-            #[cfg(any(target_os = "aix", target_os = "hurd"))]
++            #[cfg(any(target_os = "aix", target_os = "hurd", target_os = "wasi"))]
+             let seconds = self.0.st_ctim.tv_sec;
+ 
+-            #[cfg(not(any(target_os = "aix", target_os = "hurd")))]
++            #[cfg(not(any(target_os = "aix", target_os = "hurd", target_os = "wasi")))]
+             let nanoseconds = self.0.st_ctime_nsec;
+-            #[cfg(any(target_os = "aix", target_os = "hurd"))]
++            #[cfg(any(target_os = "aix", target_os = "hurd", target_os = "wasi"))]
+             let nanoseconds = self.0.st_ctim.tv_nsec;
+ 
+             // All operating systems treat the seconds as offset from unix epoch, hence it must
+--- a/vendor/gix-pack-0.68.0/Cargo.toml
++++ b/vendor/gix-pack-0.68.0/Cargo.toml
+@@ -145,7 +145,7 @@
+ version = "^0.23.0"
+ features = ["sha256"]
+ 
+-[target.'cfg(not(target_arch = "wasm32"))'.dependencies.gix-tempfile]
++[dependencies.gix-tempfile]
+ version = "^21.0.0"
+ optional = true
+ default-features = false
+--- a/vendor/home-0.5.12/src/lib.rs
++++ b/vendor/home-0.5.12/src/lib.rs
+@@ -69,7 +69,7 @@
+ #[cfg(windows)]
+ use windows::home_dir_inner;
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ fn home_dir_inner() -> Option<PathBuf> {
+     #[allow(deprecated)]
+     std::env::home_dir()
+--- a/vendor/jobserver-0.1.34/src/lib.rs
++++ b/vendor/jobserver-0.1.34/src/lib.rs
+@@ -381,6 +381,9 @@
+     ///
+     /// On platforms other than Unix and Windows this panics.
+     pub fn configure(&self, cmd: &mut Command) {
++        if cfg!(target_family = "wasm") {
++            return;
++        }
+         cmd.env("CARGO_MAKEFLAGS", &self.mflags_env());
+         self.inner.configure(cmd);
+     }
+@@ -404,6 +407,9 @@
+     ///
+     /// On platforms other than Unix and Windows this panics.
+     pub fn configure_make(&self, cmd: &mut Command) {
++        if cfg!(target_family = "wasm") {
++            return;
++        }
+         let value = self.mflags_env();
+         cmd.env("CARGO_MAKEFLAGS", &value);
+         cmd.env("MAKEFLAGS", &value);
+--- a/vendor/jobserver-0.1.34/src/wasm.rs
++++ b/vendor/jobserver-0.1.34/src/wasm.rs
+@@ -75,9 +75,7 @@
+         Ok(*lock)
+     }
+ 
+-    pub fn configure(&self, _cmd: &mut Command) {
+-        unreachable!();
+-    }
++    pub fn configure(&self, _cmd: &mut Command) {}
+ }
+ 
+ #[derive(Debug)]
+@@ -99,8 +97,7 @@
+ 
+ impl Helper {
+     pub fn join(self) {
+-        // TODO: this is not correct if the thread is blocked in
+-        // `client.acquire()`.
+-        drop(self.thread.join());
++        // The thread may be blocked in `client.acquire()`.
++        drop(self.thread);
+     }
+ }
+--- a/vendor/libgit2-sys-0.18.3+1.9.2/libgit2/src/libgit2/sysdir.c
++++ b/vendor/libgit2-sys-0.18.3+1.9.2/libgit2/src/libgit2/sysdir.c
+@@ -283,7 +283,18 @@
+ #endif
+ }
+ 
+-#ifndef GIT_WIN32
++#ifdef __wasi__
++static int get_passwd_home(git_str *out, uid_t uid)
++{
++	struct passwd *entry = getpwuid(uid);
++
++	if (!entry) {
++		git_error_set(GIT_ERROR_OS, "no passwd entry found for user");
++		return -1;
++	}
++	return git_str_puts(out, entry->pw_dir);
++}
++#elif !defined(GIT_WIN32)
+ static int get_passwd_home(git_str *out, uid_t uid)
+ {
+ 	struct passwd pwd, *pwdptr;
+--- a/vendor/libgit2-sys-0.18.3+1.9.2/libgit2/src/util/unix/process.c
++++ b/vendor/libgit2-sys-0.18.3+1.9.2/libgit2/src/util/unix/process.c
+@@ -371,7 +371,13 @@
+ 		goto on_error;
+ 	}
+ 
+-	switch (pid = fork()) {
++#ifdef __wasi__
++	pid = -1;
++	errno = ENOSYS;
++#else
++	pid = fork();
++#endif
++	switch (pid) {
+ 	case -1:
+ 		git_error_set(GIT_ERROR_OS, "could not fork");
+ 		goto on_error;
+--- a/vendor/libsqlite3-sys-0.37.0/build.rs
++++ b/vendor/libsqlite3-sys-0.37.0/build.rs
+@@ -250,8 +250,7 @@
+             cfg.flag("-DHAVE_LOCALTIME_R");
+         }
+         if env::var("TARGET").is_ok_and(|v| v.starts_with("wasm32-wasi")) {
+-            cfg.flag("-USQLITE_THREADSAFE")
+-                .flag("-DSQLITE_THREADSAFE=0")
++            cfg.flag("-DSQLITE_OMIT_LOAD_EXTENSION")
+                 // https://github.com/rust-lang/rust/issues/74393
+                 .flag("-DLONGDOUBLE_TYPE=double")
+                 .flag("-D_WASI_EMULATED_MMAN")
+--- a/vendor/memmap2-0.9.10/src/lib.rs
++++ b/vendor/memmap2-0.9.10/src/lib.rs
+@@ -53,11 +53,13 @@
+ //! you can use [`MmapOptions`] in order to further configure a mapping
+ //! before you create it.
+ 
++#![cfg_attr(target_os = "wasi", feature(wasi_ext))]
+ #![allow(clippy::len_without_is_empty, clippy::missing_safety_doc)]
+ 
+ #[cfg_attr(unix, path = "unix.rs")]
+ #[cfg_attr(windows, path = "windows.rs")]
+-#[cfg_attr(not(any(unix, windows)), path = "stub.rs")]
++#[cfg_attr(target_os = "wasi", path = "wasi.rs")]
++#[cfg_attr(not(any(unix, windows, target_os = "wasi")), path = "stub.rs")]
+ mod os;
+ use crate::os::{file_len, MmapInner};
+ 
+--- a/vendor/memmap2-0.9.10/src/wasi.rs
++++ b/vendor/memmap2-0.9.10/src/wasi.rs
+@@ -0,0 +1,88 @@
++//! There is nothing to map files with: a private map is a copy of the file.
++
++use std::fs::File;
++use std::io;
++use std::os::wasi::fs::FileExt;
++
++pub struct MmapInner {
++    bytes: Vec<u8>,
++}
++
++impl MmapInner {
++    pub fn map(len: usize, file: &File, offset: u64, _: bool, _: bool) -> io::Result<MmapInner> {
++        let mut bytes = vec![0; len];
++        file.read_exact_at(&mut bytes, offset)?;
++        Ok(MmapInner { bytes })
++    }
++
++    pub fn map_exec(_: usize, _: &File, _: u64, _: bool, _: bool) -> io::Result<MmapInner> {
++        Err(io::ErrorKind::Unsupported.into())
++    }
++
++    pub fn map_mut(_: usize, _: &File, _: u64, _: bool, _: bool) -> io::Result<MmapInner> {
++        Err(io::ErrorKind::Unsupported.into())
++    }
++
++    pub fn map_copy(
++        len: usize,
++        file: &File,
++        offset: u64,
++        populate: bool,
++        no_reserve: bool,
++    ) -> io::Result<MmapInner> {
++        MmapInner::map(len, file, offset, populate, no_reserve)
++    }
++
++    pub fn map_copy_read_only(
++        len: usize,
++        file: &File,
++        offset: u64,
++        populate: bool,
++        no_reserve: bool,
++    ) -> io::Result<MmapInner> {
++        MmapInner::map(len, file, offset, populate, no_reserve)
++    }
++
++    pub fn map_anon(len: usize, _: bool, _: bool, _: Option<u8>, _: bool) -> io::Result<MmapInner> {
++        Ok(MmapInner { bytes: vec![0; len] })
++    }
++
++    pub fn flush(&self, _: usize, _: usize) -> io::Result<()> {
++        Ok(())
++    }
++
++    pub fn flush_async(&self, _: usize, _: usize) -> io::Result<()> {
++        Ok(())
++    }
++
++    pub fn make_read_only(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++
++    pub fn make_exec(&mut self) -> io::Result<()> {
++        Err(io::ErrorKind::Unsupported.into())
++    }
++
++    pub fn make_mut(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++
++    #[inline]
++    pub fn ptr(&self) -> *const u8 {
++        self.bytes.as_ptr()
++    }
++
++    #[inline]
++    pub fn mut_ptr(&mut self) -> *mut u8 {
++        self.bytes.as_mut_ptr()
++    }
++
++    #[inline]
++    pub fn len(&self) -> usize {
++        self.bytes.len()
++    }
++}
++
++pub fn file_len(file: &File) -> io::Result<u64> {
++    Ok(file.metadata()?.len())
++}
+--- a/vendor/same-file-1.0.6/src/lib.rs
++++ b/vendor/same-file-1.0.6/src/lib.rs
+@@ -68,6 +68,8 @@
+ #![allow(bare_trait_objects, unknown_lints)]
+ #![deny(missing_docs)]
+ 
++#![cfg_attr(target_os = "wasi", feature(wasi_ext))]
++
+ #[cfg(test)]
+ doc_comment::doctest!("../README.md");
+ 
+@@ -75,16 +77,16 @@
+ use std::io;
+ use std::path::Path;
+ 
+-#[cfg(any(target_os = "redox", unix))]
++#[cfg(any(target_os = "redox", target_os = "wasi", unix))]
+ use crate::unix as imp;
+-#[cfg(not(any(target_os = "redox", unix, windows)))]
++#[cfg(not(any(target_os = "redox", target_os = "wasi", unix, windows)))]
+ use unknown as imp;
+ #[cfg(windows)]
+ use win as imp;
+ 
+-#[cfg(any(target_os = "redox", unix))]
++#[cfg(any(target_os = "redox", target_os = "wasi", unix))]
+ mod unix;
+-#[cfg(not(any(target_os = "redox", unix, windows)))]
++#[cfg(not(any(target_os = "redox", target_os = "wasi", unix, windows)))]
+ mod unknown;
+ #[cfg(windows)]
+ mod win;
+@@ -334,7 +336,7 @@
+     /// Return the underlying device number of this handle.
+     ///
+     /// Note that this only works on unix platforms.
+-    #[cfg(any(target_os = "redox", unix))]
++    #[cfg(any(target_os = "redox", target_os = "wasi", unix))]
+     pub fn dev(&self) -> u64 {
+         self.0.dev()
+     }
+@@ -342,7 +344,7 @@
+     /// Return the underlying inode number of this handle.
+     ///
+     /// Note that this only works on unix platforms.
+-    #[cfg(any(target_os = "redox", unix))]
++    #[cfg(any(target_os = "redox", target_os = "wasi", unix))]
+     pub fn ino(&self) -> u64 {
+         self.0.ino()
+     }
+--- a/vendor/same-file-1.0.6/src/unix.rs
++++ b/vendor/same-file-1.0.6/src/unix.rs
+@@ -1,8 +1,11 @@
+ use std::fs::{File, OpenOptions};
+ use std::hash::{Hash, Hasher};
+ use std::io;
++#[cfg(not(target_os = "wasi"))]
+ use std::os::unix::fs::MetadataExt;
+-use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
++#[cfg(target_os = "wasi")]
++use std::os::wasi::fs::MetadataExt;
++use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
+ use std::path::Path;
+ 
+ #[derive(Debug)]
+--- a/vendor/tar-0.4.45/src/entry.rs
++++ b/vendor/tar-0.4.45/src/entry.rs
+@@ -596,7 +596,7 @@
+             #[cfg(target_arch = "wasm32")]
+             #[allow(unused_variables)]
+             fn symlink(src: &Path, dst: &Path) -> io::Result<()> {
+-                Err(io::Error::new(io::ErrorKind::Other, "Not implemented"))
++                ::std::os::wasi::fs::symlink_path(src, dst)
+             }
+ 
+             #[cfg(windows)]
+@@ -852,9 +852,18 @@
+             f: Option<&mut std::fs::File>,
+             mode: u32,
+             mask: u32,
+-            _preserve: bool,
++            preserve: bool,
+         ) -> io::Result<()> {
+-            Err(io::Error::new(io::ErrorKind::Other, "Not implemented"))
++            extern "C" {
++                fn chmod(path: *const std::ffi::c_char, mode: u32) -> i32;
++            }
++            use std::os::wasi::ffi::OsStrExt;
++            let path = std::ffi::CString::new(dst.as_os_str().as_bytes())?;
++            let mode = if preserve { mode } else { mode & 0o777 } & !mask;
++            match unsafe { chmod(path.as_ptr(), mode) } {
++                0 => Ok(()),
++                _ => Err(io::Error::last_os_error()),
++            }
+         }
+ 
+         #[cfg(all(unix, not(target_arch = "wasm32"), feature = "xattr"))]
+--- a/vendor/tar-0.4.45/src/header.rs
++++ b/vendor/tar-0.4.45/src/header.rs
+@@ -20,7 +20,7 @@
+ ///
+ /// This value, chosen after careful deliberation, corresponds to _Jul 23, 2006_,
+ /// which is the date of the first commit for what would become Rust.
+-#[cfg(all(any(unix, windows), not(target_arch = "wasm32")))]
++#[cfg(any(all(any(unix, windows), not(target_arch = "wasm32")), target_os = "wasi"))]
+ pub const DETERMINISTIC_TIMESTAMP: u64 = 1153704088;
+ 
+ pub(crate) const BLOCK_SIZE: u64 = 512;
+@@ -762,7 +762,27 @@
+         }
+     }
+ 
+-    #[cfg(target_arch = "wasm32")]
++    #[cfg(target_os = "wasi")]
++    fn fill_platform_from(&mut self, meta: &fs::Metadata, mode: HeaderMode) {
++        self.set_mtime(match mode {
++            HeaderMode::Complete => meta
++                .modified()
++                .ok()
++                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
++                .map_or(0, |time| time.as_secs()),
++            HeaderMode::Deterministic => DETERMINISTIC_TIMESTAMP,
++        });
++        self.set_uid(0);
++        self.set_gid(0);
++        self.set_mode(if meta.is_dir() { 0o755 } else { 0o644 });
++        self.set_entry_type(match meta.file_type() {
++            kind if kind.is_dir() => EntryType::dir(),
++            kind if kind.is_symlink() => EntryType::symlink(),
++            _ => EntryType::file(),
++        });
++    }
++
++    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+     #[allow(unused_variables)]
+     fn fill_platform_from(&mut self, meta: &fs::Metadata, mode: HeaderMode) {
+         unimplemented!();
+--- a/vendor/tar-0.4.45/src/lib.rs
++++ b/vendor/tar-0.4.45/src/lib.rs
+@@ -17,6 +17,7 @@
+ //     implementations are all found in this crate and the generic functions are
+ //     all just super thin wrappers (e.g. easy to codegen).
+ 
++#![cfg_attr(target_os = "wasi", feature(wasi_ext))]
+ #![doc(html_root_url = "https://docs.rs/tar/0.4")]
+ #![deny(missing_docs)]
+ #![cfg_attr(test, deny(warnings))]
+@@ -28,7 +29,7 @@
+ pub use crate::entry::{Entry, Unpacked};
+ pub use crate::entry_type::EntryType;
+ pub use crate::header::GnuExtSparseHeader;
+-#[cfg(all(any(unix, windows), not(target_arch = "wasm32")))]
++#[cfg(any(all(any(unix, windows), not(target_arch = "wasm32")), target_os = "wasi"))]
+ pub use crate::header::DETERMINISTIC_TIMESTAMP;
+ pub use crate::header::{GnuHeader, GnuSparseHeader, Header, HeaderMode, OldHeader, UstarHeader};
+ pub use crate::pax::{PaxExtension, PaxExtensions};

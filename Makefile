@@ -423,7 +423,7 @@ $(OUT)/bin/clangd: $(TBLGEN)/bin/clang-tblgen $(POSIX)/threads/.installed
 THREADS := wasm32-wasip1-threads
 
 comma := ,
-rust: $(OUT)/rust/rustc $(OUT)/rust/rust-analyzer
+rust: $(OUT)/rust/rustc $(OUT)/rust/rust-analyzer $(OUT)/rust/cargo
 RUSTC_LIBRARIES := $(BUILD)/clangd/.rustc
 $(RUSTC_LIBRARIES): $(OUT)/bin/clangd
 	$(NICE) ninja -C $(BUILD)/clangd -j $(JOBS) $(addprefix LLVM,AArch64AsmParser AArch64CodeGen BitWriter Coverage Instrumentation LTO Linker Passes \
@@ -435,7 +435,7 @@ RUSTC_TOOLCHAIN := $(BUILD)/rust/rustup/toolchains/$(rustc_VERSION)-x86_64-unkno
 RUST_LINK_FLAGS := $(addprefix -Clink-arg=,--target=wasm32-wasip1-threads -lwasi-emulated-mman $(SYSROOT)/lib/wasm32-wasip1-threads/eh/libunwind.a \
   -Wl,--import-memory$(comma)--export-memory$(comma)--max-memory=4294967296$(comma)--stack-first$(comma)--strip-all)
 RUST_BUILD := --offline --release --target wasm32-wasip1-threads -Zbuild-std=std,panic_unwind -j $(JOBS)
-NATIVE_RUST := $(OUT)/rust/rustc $(OUT)/rust/rust-analyzer
+NATIVE_RUST := $(OUT)/rust/rustc $(OUT)/rust/rust-analyzer $(OUT)/rust/cargo
 $(NATIVE_RUST): export RUSTUP_HOME := $(BUILD)/rust/rustup
 $(NATIVE_RUST): export CARGO_HOME := $(BUILD)/rust/cargo
 $(OUT)/rust/rustc: export CARGO_TARGET_DIR := $(BUILD)/rustc
@@ -453,7 +453,7 @@ $(OUT)/rust/rustc: export CFG_VIRTUAL_RUST_SOURCE_BASE_DIR := /rustc/$(RUSTC_HAS
 $(OUT)/rust/rustc: export CFG_DEFAULT_CODEGEN_BACKEND := llvm
 $(OUT)/rust/rustc: export CFG_LIBDIR_RELATIVE := lib
 $(OUT)/rust/rustc: export CFG_DISABLE_UNSTABLE_FEATURES := 1
-$(OUT)/rust/rustc: export CFG_COMPILER_HOST_TRIPLE := aarch64-alpine-linux-musl
+$(NATIVE_RUST): export CFG_COMPILER_HOST_TRIPLE := aarch64-alpine-linux-musl
 $(OUT)/rust/rustc: export RUSTC_INSTALL_BINDIR := bin
 $(OUT)/rust/rustc: export REAL_LIBRARY_PATH_VAR := LD_LIBRARY_PATH
 $(OUT)/rust/rustc: export DOC_RUST_LANG_ORG_CHANNEL := https://doc.rust-lang.org/$(rustc_VERSION)
@@ -461,15 +461,18 @@ $(OUT)/rust/rustc: export LLVM_CONFIG := $(CURDIR)/deps/rustc/llvm-config
 $(OUT)/rust/rustc: export LLVM_SOURCE := $(SRC)/llvm/llvm
 $(OUT)/rust/rustc: export LLVM_BUILD := $(BUILD)/clangd
 $(OUT)/rust/rustc: export LLVM_USE_LIBCXX := 1
-$(OUT)/rust/rustc: export CC_wasm32_wasip1_threads := $(SRC)/wasi-sdk/bin/clang
+$(NATIVE_RUST): export CC_wasm32_wasip1_threads := $(SRC)/wasi-sdk/bin/clang
 $(OUT)/rust/rustc: export CXX_wasm32_wasip1_threads := $(SRC)/wasi-sdk/bin/clang++
-$(OUT)/rust/rustc: export AR_wasm32_wasip1_threads := $(SRC)/wasi-sdk/bin/llvm-ar
+$(NATIVE_RUST): export AR_wasm32_wasip1_threads := $(SRC)/wasi-sdk/bin/llvm-ar
 $(OUT)/rust/rustc: export CFLAGS_wasm32_wasip1_threads := --target=wasm32-wasip1-threads
 $(OUT)/rust/rustc: export CXXFLAGS_wasm32_wasip1_threads := --target=wasm32-wasip1-threads
 $(BUILD)/rust/.installed: $(SRC)/rustc/.fetched
 	rustup toolchain install $(rustc_VERSION) --profile minimal --target wasm32-wasip1-threads --no-self-update
 	mkdir -p $(RUSTC_TOOLCHAIN)/lib/rustlib/src
 	ln -sfn $(SRC)/rustc $(RUSTC_TOOLCHAIN)/lib/rustlib/src/rust
+	for crate in $$(sed -nE 's,^\+\+\+ b/(vendor/[^/]*)/.*,\1,p' $(CURDIR)/deps/rustc/patches/*.patch | sort -u); do
+	  sed -i 's/"files":{[^}]*}/"files":{}/' $(SRC)/rustc/$$crate/.cargo-checksum.json
+	done
 	touch $@
 $(BUILD)/rust/.installed: export RUSTUP_HOME := $(BUILD)/rust/rustup
 $(BUILD)/rust/.installed: export CARGO_HOME := $(BUILD)/rust/cargo
@@ -482,9 +485,10 @@ $(OUT)/rust/rustc: $(BUILD)/rust/.installed $(BUILD)/rustc/stack.o $(RUSTC_LIBRA
 	mkdir -p $(@D)
 	cd $(SRC)/rustc
 	touch compiler/rustc/src/main.rs
-	$(NICE) cargo +$(rustc_VERSION) rustc -p rustc-main --bin rustc-main --features llvm,max_level_info $(RUST_BUILD) -- $(RUST_LINK_FLAGS) \
+	$(NICE) cargo +$(rustc_VERSION) rustc -p rustc-main --bin rustc-main --features llvm,max_level_info $(RUST_BUILD:%panic_unwind=%panic_unwind$(comma)test) -- $(RUST_LINK_FLAGS) \
 	  $(addprefix -Clink-arg=,$(BUILD)/rustc/stack.o -lc++ -lc++abi -ldl -Wl$(comma)-z$(comma)stack-size=67108864)
 	cp $(CARGO_TARGET_DIR)/wasm32-wasip1-threads/release/rustc-main.wasm $@
+	$(foreach program,rustdoc clippy-driver cargo-clippy rustfmt cargo-fmt,ln -sfn rustc $(@D)/$(program);)
 
 $(OUT)/rust/rust-analyzer: export CARGO_TARGET_DIR := $(BUILD)/rust-analyzer
 $(OUT)/rust/rust-analyzer: $(BUILD)/rust/.installed $(POSIX)/threads/.installed $(wildcard deps/rust-analyzer/home/Cargo.toml deps/rust-analyzer/home/src/*)
@@ -913,6 +917,18 @@ $(OUT)/bin/git: $(SRC)/git/.fetched $(shell find deps/git -type f) $(GIT_LIBS)/l
 	mkdir -p $(@D)
 	cp $(GIT)/git-remote-http $(OUT)/bin/git-remote-https
 	cp $(GIT)/git $@
+
+prebuilt = --config 'target.wasm32-wasip1-threads.$(1).rustc-link-search=["$(2)"]' --config 'target.wasm32-wasip1-threads.$(1).rustc-link-lib=["static=$(1)"]' \
+  --config 'target.wasm32-wasip1-threads.$(1).include="$(3)"'
+$(OUT)/rust/cargo: export CARGO_TARGET_DIR := $(BUILD)/cargo
+$(OUT)/rust/cargo: export CFLAGS_wasm32_wasip1_threads := --target=wasm32-wasip1-threads -pthread -DNO_MMAP -Wno-incompatible-pointer-types
+$(OUT)/rust/cargo: export CFG_VER_DESCRIPTION := Alpine Linux Rust $(rustc_VERSION)-r0
+$(OUT)/rust/cargo: $(BUILD)/rust/.installed $(GIT_LIBS)/libcurl.a $(PYTHON_LIBS)/zlib.built
+	mkdir -p $(@D)
+	cd $(SRC)/rustc/src/tools/cargo
+	$(NICE) cargo +$(rustc_VERSION) $(call prebuilt,curl,$(GIT_LIBS),$(SRC)/curl/include) $(call prebuilt,z,$(PYTHON_LIBS)/zlib,$(SRC)/zlib) \
+	  rustc --bin cargo $(RUST_BUILD) -- $(RUST_LINK_FLAGS) -Clink-arg=-Wl,-z,stack-size=8388608
+	cp $(CARGO_TARGET_DIR)/wasm32-wasip1-threads/release/cargo.wasm $@
 
 BUSYBOX := $(SRC)/busybox
 BUSYBOX_FLAGS = -O2 -fno-strict-aliasing -I$(CURDIR)/deps/busybox/include -I$(CURDIR)/posix -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS -Wno-everything

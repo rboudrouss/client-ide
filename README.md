@@ -219,7 +219,7 @@ The image comes with the standard library compiled, and with gopls's analysis of
 
 ## Rust
 
-`rustc` and rust-analyzer are those of the version that Alpine has, with its LLVM 22: `/usr/bin/rustc` becomes the native one when `apk` installs that version, and stays Alpine's for another. `cargo`, rustfmt and clippy are emulated. `deps/rustc` started from [bjorn3's work](https://github.com/bjorn3/rust/tree/compile_rustc_for_wasm20) on running rustc on WASI.
+`rustc`, `cargo`, rustdoc, clippy, rustfmt and rust-analyzer are those of the version that Alpine has, with its LLVM 22: the programs of `/usr/bin` become the native ones when `apk` installs that version, and stay Alpine's for another. rustdoc, clippy and rustfmt are the same program as `rustc` under other names, since all contain the compiler. `tests/rust.mjs` checks that they print the same as Alpine's. `deps/rustc` started from [bjorn3's work](https://github.com/bjorn3/rust/tree/compile_rustc_for_wasm20) on running rustc on WASI.
 
 - A procedural macro is an ordinary Linux library, that a WebAssembly program cannot load: `proc-macro-host`, a small emulated process, runs them for rustc, and rust-analyzer uses the server that comes with Rust.
 - WASI has no `mmap`: the metadata of the libraries are read by parts when they are looked at, 12 MB of the 91 of the standard library. It makes each start of rustc 0.4 s shorter. The linker leaves them out too (`deps/llvm/patches/0013-lld-without-rust-metadata.patch`): it reads 27 MB instead of 117 for a small program.
@@ -230,9 +230,9 @@ In seconds, in Chromium 156, for a project that uses serde with its macros, serd
 
 | | Emulated | Native |
 | --- | --- | --- |
-| `cargo build` | 656 | 27, 36 the first time |
-| The same after a change of `main.rs` | 107 | 2.2 |
-| `cargo check` | 318 | 9.5 |
+| `cargo build` | 656 | 26, 37 the first time |
+| The same after a change of `main.rs` | 107 | 1.5 |
+| `cargo check` | 318 | 9 |
 | `rust-analyzer analysis-stats` (in Node) | 174 | 13.4 |
 
 ## Git
