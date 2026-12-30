@@ -1,0 +1,65 @@
+--- /dev/null
++++ b/kernel/patches/linux/wasm-follow-the-wall-clock-of-the-host.patch
+@@ -0,0 +1,55 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: client-ide <client-ide@localhost>
++Date: Wed, 30 Dec 2026 04:44:49 +0100
++Subject: [PATCH] wasm: follow the wall clock of the host
++
++The clock of the guest was late by what the early boot had lasted, and by the
++time that the computer had slept.
++---
++ arch/wasm/kernel/time.c | 29 +++++++++++++++++++++++++++++
++ 1 file changed, 29 insertions(+)
++
++diff --git a/arch/wasm/kernel/time.c b/arch/wasm/kernel/time.c
++index efb9ad60f..aeb18899b 100644
++--- a/arch/wasm/kernel/time.c
+++++ b/arch/wasm/kernel/time.c
++@@ -5,6 +5,7 @@
++ #include <linux/interrupt.h>
++ #include <linux/timekeeping.h>
++ #include <linux/sched_clock.h>
+++#include <linux/workqueue.h>
++ 
++ #include <asm/irq.h>
++ #include <asm/smp.h>
++@@ -125,3 +126,31 @@ void __init time_init(void)
++ 					ULONG_MAX);
++ }
++ #endif
+++
+++/*
+++ * The guest's wall clock follows the host's, whose monotonic clock may stop
+++ * while the computer sleeps, and which the jiffies clocksource did not follow
+++ * during the early boot. Deferrable: an idle machine is not woken for it.
+++ */
+++#define WASM_CLOCK_LAG_NS (3 * NSEC_PER_MSEC)
+++
+++static void wasm_follow_host_clock(struct work_struct *work)
+++{
+++	s64 lag = wasm_clock_get_realtime() - ktime_get_real_ns();
+++
+++	if (abs(lag) > WASM_CLOCK_LAG_NS) {
+++		struct timespec64 ts = ns_to_timespec64(ktime_get_real_ns() + lag);
+++
+++		do_settimeofday64(&ts);
+++	}
+++	schedule_delayed_work(to_delayed_work(work), HZ);
+++}
+++
+++static DECLARE_DEFERRABLE_WORK(wasm_clock_work, wasm_follow_host_clock);
+++
+++static int __init wasm_clock_work_init(void)
+++{
+++	schedule_delayed_work(&wasm_clock_work, 0);
+++	return 0;
+++}
+++late_initcall(wasm_clock_work_init);
+--- a/kernel/patches/linux/series
++++ b/kernel/patches/linux/series
+@@ -64,3 +64,4 @@
+ wasm-kwusb-a-USB-host-controller-served-by-the-JavaS.patch
+ wasm-add-kw_defconfig.patch
+ 9p-keep-the-nanoseconds-of-the-times-that-are-set.patch
++wasm-follow-the-wall-clock-of-the-host.patch
