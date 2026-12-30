@@ -6,6 +6,7 @@ const APPLICATIONS = {
   FastAPI: ['main.py', (frame) => frame.getByText('Open /docs to try')],
   Flask: ['app.py', heading('Messages')],
   React: ['App.jsx', heading('Hello from React')],
+  Slim: ['index.php', heading('Messages')],
   Svelte: ['App.svelte', heading('Hello from Svelte')],
   'Three.js': ['main.js', (frame) => frame.locator('canvas[data-engine^="three"]')],
   Vue: ['App.vue', heading('Hello from Vue')],

@@ -124,7 +124,7 @@ export const LANGUAGES = [
     content: 'use strict;\nuse warnings;\n\nprint "Hello from Perl\\n";\n',
   },
   {
-    name: 'PHP', ids: ['php'], packages: ['php85'], extensions: ['bmewburn.vscode-intelephense-client'], file: 'hello.php',
+    name: 'PHP', ids: ['php'], packages: ['php85', 'composer'], extensions: ['bmewburn.vscode-intelephense-client'], file: 'hello.php',
     content: '<?php\n\necho "Hello from PHP\\n";\n',
   },
   ready('Python', 'python', 'hello.py'),

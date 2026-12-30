@@ -14,6 +14,7 @@ export const FRAMEWORKS = [
   framework('FastAPI', 'fastapi', 'main.py', { modules: ['fastapi[standard]'] }),
   framework('Flask', 'flask', 'app.py', { modules: ['flask'] }),
   framework('React', 'react', 'src/App.jsx'),
+  framework('Slim', 'slim', 'public/index.php'),
   framework('Svelte', 'svelte', 'src/App.svelte', { extensions: ['svelte.svelte-vscode'] }),
   framework('Three.js', 'three', 'src/main.js'),
   framework('Vue', 'vue', 'src/App.vue', { extensions: ['Vue.volar'] }),

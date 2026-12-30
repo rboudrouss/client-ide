@@ -61,6 +61,22 @@ async function ocaml({ file, directory, name, above, read }) {
   return from(root, `dune exec ${started(join(relative(root, directory), `${name}.exe`))}`);
 }
 
+const PHP_PAGE = /<!doctype html|<html\b|\$_(COOKIE|FILES|GET|POST|REQUEST|SESSION)\b/i;
+
+function phpArguments({ path, name, text, isLaravel }) {
+  if (/Test$/.test(name) && /\bTestCase\b/.test(text)) return `${isLaravel ? 'artisan test' : 'vendor/bin/phpunit'} ${quoted(path)}`;
+  if (isLaravel) return 'artisan serve';
+  if (name === 'index') return `-S localhost:8000 -t ${quoted(dirname(path))}`;
+  return `${PHP_PAGE.test(text) ? '-S localhost:8000 ' : ''}${quoted(path)}`;
+}
+
+async function php(source) {
+  const root = await source.above('composer.json') ?? '.';
+  const [composer, loader, artisan] = await Promise.all(['composer.json', 'vendor/autoload.php', 'artisan'].map((name) => source.read(root, name)));
+  const command = `php85 ${phpArguments({ ...source, path: relative(root, source.file), isLaravel: artisan !== undefined })}`;
+  return from(root, composer !== undefined && loader === undefined ? `composer install && ${command}` : command);
+}
+
 const IN_BROWSER = /\b(document|window)\.|\bfrom\s+['"][^'"]+\.(vue|svelte|jsx|tsx|css)['"]/;
 const INSTALLED = ['.package-lock.json', '.modules.yaml', '.yarn-state.yml', '.yarn-integrity'];
 
@@ -130,7 +146,7 @@ const PROGRAMS = {
   ml: ocaml,
   nim: interpreted('nim r'),
   nix: ({ directory }) => from(directory, 'nix run'),
-  php: interpreted('php85'),
+  php,
   pl: interpreted('perl'),
   py: python,
   r: interpreted('Rscript'),

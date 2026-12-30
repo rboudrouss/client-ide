@@ -7,6 +7,7 @@ const FILES = {
   'react/package.json': '{ "scripts": { "dev": "vite" }, "dependencies": { "react": "19" } }',
   'installed/package.json': '{ "scripts": { "start": "vite" }, "dependencies": { "vue": "3" } }', 'installed/node_modules/.modules.yaml': '',
   'bare/package.json': '{ "type": "module" }',
+  'blog/composer.json': '', 'blog/artisan': '', 'blog/vendor/autoload.php': '', 'slim/composer.json': '',
   'module/go.mod': '', 'environment/.venv/pyvenv.cfg': '',
 };
 const readFile = async (path) => FILES[path] ?? Promise.reject(new Error(path));
@@ -40,6 +41,13 @@ const EXPECTED = [
   ['hello.js', '', 'node hello.js', 'node'],
   ['game/main.lua', 'function love.draw() end', 'love game', 'love'],
   ['hello.lua', '', 'lua5.4 hello.lua', 'lua5.4'],
+  ['hello.php', '<?php echo 1;', 'php85 hello.php', 'php85'],
+  ['form.php', '<?php echo $_POST["a"];', 'php85 -S localhost:8000 form.php', 'php85'],
+  ['site/index.php', '', 'php85 -S localhost:8000 -t site', 'php85'],
+  ['slim/public/index.php', '', '(cd slim && composer install && php85 -S localhost:8000 -t public)', 'composer'],
+  ['slim/tests/ATest.php', 'class ATest extends TestCase {}', '(cd slim && composer install && php85 vendor/bin/phpunit tests/ATest.php)', 'composer'],
+  ['blog/routes/web.php', '', '(cd blog && php85 artisan serve)', 'php85'],
+  ['blog/tests/ATest.php', 'class ATest extends TestCase {}', '(cd blog && php85 artisan test tests/ATest.php)', 'php85'],
   ['hello.ha', '', 'LD=/usr/bin/ld hare run hello.ha', 'hare'],
   ['hello.v', 'Theorem a : True.', 'rocq compile hello.v', 'rocq'],
   ['hello.v', 'module hello;', 'iverilog -g2012 -o hello.vvp hello.v && vvp hello.vvp', 'iverilog'],
