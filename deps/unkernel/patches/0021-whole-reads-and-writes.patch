@@ -1,0 +1,87 @@
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -1189,9 +1189,12 @@
+ 	}
+ 	/** Spread `data` over the iovecs at `iovs`; the bytes placed. */
+ 	#scatter(iovs: number, n: number, data: Uint8Array): number {
++		return this.#spread(this.#iovs(iovs, n), data);
++	}
++	#spread(parts: Array<[number, number]>, data: Uint8Array): number {
+ 		const u8 = this.#u8;
+ 		let at = 0;
+-		for (const [p, l] of this.#iovs(iovs, n)) {
++		for (const [p, l] of parts) {
+ 			if (at >= data.length) break;
+ 			const take = Math.min(l, data.length - at);
+ 			u8.set(data.subarray(at, at + take), p);
+@@ -1199,13 +1202,33 @@
+ 		}
+ 		return at;
+ 	}
+-	#read(fd: number, iovs: number, n: number, nread: number, offset?: bigint): Maybe<number> {
+-		const req = new Enc().u32(fd).u32(this.#room(iovs, n));
+-		if (offset !== undefined) req.u64(offset);
++	/** What the iovecs at `iovs` have after `done` bytes, at most MAX_IO: a request carries no more. */
++	#part(iovs: number, n: number, done: number): { parts: Array<[number, number]>; size: number; more: boolean } {
++		const parts: Array<[number, number]> = [];
++		let skip = done, size = 0, more = false;
++		for (const [p, l] of this.#iovs(iovs, n)) {
++			const skipped = Math.min(skip, l), take = Math.min(l - skipped, MAX_IO - size);
++			skip -= skipped;
++			if (take) parts.push([p + skipped, take]);
++			size += take;
++			more ||= skipped + take < l;
++		}
++		return { parts, size, more };
++	}
++	/** Linux transfers all it can of a file at once, when a program asks more than MAX_IO; the other descriptors give what is ready. */
++	#continues(fd: number, count: number, more: boolean, next: () => Maybe<number>): Maybe<number> {
++		if (!more || count < MAX_IO) return E.SUCCESS;
++		return then(this.#call(R_SEEK, new Enc().u32(fd).u32(1).u64(0n)), (r) => r.err ? E.SUCCESS : next());
++	}
++	#read(fd: number, iovs: number, n: number, nread: number, offset?: bigint, done = 0): Maybe<number> {
++		const { parts, size, more } = this.#part(iovs, n, done);
++		const req = new Enc().u32(fd).u32(size);
++		if (offset !== undefined) req.u64(offset + BigInt(done));
+ 		return then(this.#call(offset === undefined ? R_READ : R_PREAD, req), (r) => {
+-			if (r.err) return r.err;
+-			this.#dv.setUint32(nread, this.#scatter(iovs, n, r.data), true);
+-			return E.SUCCESS;
++			if (r.err) return done ? E.SUCCESS : r.err;
++			const count = this.#spread(parts, r.data);
++			this.#dv.setUint32(nread, done + count, true);
++			return this.#continues(fd, count, more, () => this.#read(fd, iovs, n, nread, offset, done + count));
+ 		});
+ 	}
+ 	/** sock_recv: riflags 1 RECV_PEEK, 2 RECV_WAITALL; roflags 1 RECV_DATA_TRUNCATED. */
+@@ -1219,22 +1242,17 @@
+ 		});
+ 	}
+ 	/** fd_write, fd_pwrite (`offset`) and sock_send (`op` R_SEND, siflags 0). */
+-	#write(fd: number, iovs: number, n: number, nwritten: number, offset?: bigint, op?: number): Maybe<number> {
++	#write(fd: number, iovs: number, n: number, nwritten: number, offset?: bigint, op?: number, done = 0): Maybe<number> {
++		const { parts, more } = this.#part(iovs, n, done);
+ 		const req = new Enc().u32(fd);
+-		if (offset !== undefined) req.u64(offset);
++		if (offset !== undefined) req.u64(offset + BigInt(done));
+ 		if (op === R_SEND) req.u32(0);
+-		let total = 0;
+-		const u8 = this.#u8, data: Uint8Array[] = [];
+-		for (const [p, l] of this.#iovs(iovs, n)) {
+-			const take = Math.min(l, MAX_IO - total);
+-			data.push(u8.subarray(p, p + take));
+-			total += take;
+-			if (total >= MAX_IO) break;
+-		}
++		const u8 = this.#u8, data = parts.map(([p, l]) => u8.subarray(p, p + l));
+ 		return then(this.#call(op ?? (offset === undefined ? R_WRITE : R_PWRITE), req, data), (r) => {
+-			if (r.err) return r.err;
+-			this.#dv.setUint32(nwritten, this.#u32(r), true);
+-			return E.SUCCESS;
++			if (r.err) return done ? E.SUCCESS : r.err;
++			const count = this.#u32(r);
++			this.#dv.setUint32(nwritten, done + count, true);
++			return this.#continues(fd, count, more, () => this.#write(fd, iovs, n, nwritten, offset, op, done + count));
+ 		});
+ 	}
+ 	#stat(op: number, req: Enc, out: number, p0: boolean): Maybe<number> {
