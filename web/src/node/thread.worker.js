@@ -15,8 +15,7 @@ const describe = (error) => {
   return stack.includes(error.message) ? stack : `${error}\n${stack}`;
 };
 
-self.onmessage = async ({ data: settings }) => {
-  self.onmessage = null;
+function start(settings) {
   const { script, args, execArgv, env, cwd, pid, isProcess, serialization, evaluated, readsScript, isPrinted, isModule, required = [], imported = [], conditions, tests, workerData, threadId, program, databaseLocks, host, port, stdin } = settings;
   const isMain = !stdin;
   const post = isMain ? (message) => host.postMessage({ message }) : (message, transfer) => port.postMessage(message, transfer);
@@ -99,4 +98,9 @@ self.onmessage = async ({ data: settings }) => {
       activity.hold()();
     }
   });
+}
+
+self.onmessage = ({ data }) => {
+  self.onmessage = null;
+  start(data);
 };

@@ -192,7 +192,7 @@ class Program extends NodeHost {
     this.#port = port1;
     this.#worker = new Worker(new URL(THREAD_WORKER, import.meta.url), { type: 'module', name: options.script ?? 'node' });
     this.#worker.onerror = (event) => {
-      this.#send(ERRORS, new TextEncoder().encode(`${event.message}\n`));
+      this.#send(ERRORS, new TextEncoder().encode(`${event.message ?? 'node could not be loaded'}\n`));
       this.#exit(1);
     };
     const host = this.openPort();
