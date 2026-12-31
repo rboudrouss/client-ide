@@ -42,9 +42,17 @@ await test('a browser which cannot run the machine is told so', () => elsewhere(
 await test('a download that fails is reported', () => elsewhere(
   (other) => other.route(/\/assets\/main-/, (route) => route.abort()),
   async (loading, other) => {
-    await loading.getByText('client-ide did not start').waitFor({ timeout: 10_000 });
+    await loading.getByText('client-ide did not start').waitFor({ timeout: 30_000 });
     if (process.argv[2]) await other.screenshot({ path: `${process.argv[2]}/failed.png` });
     await loading.getByRole('button', { name: 'Reload' }).click();
+  },
+));
+await test('and tried again first', () => elsewhere(
+  (other) => other.route(/\/assets\/main-/, (route) => route.fulfill({ status: 502 }), { times: 1 }),
+  async (loading, other) => {
+    await loading.getByText('Trying again').waitFor({ timeout: 10_000 });
+    await loading.waitFor({ state: 'detached', timeout: 60_000 });
+    strictEqual(await other.locator('.monaco-workbench').count(), 1);
   },
 ));
 await finish();
