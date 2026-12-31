@@ -38,6 +38,8 @@ await check(`
   install -D /opt/wasm/guest/proc-macro-host /tmp/root/usr/lib/client-ide/proc-macro-host
   cp -a /opt/wasm/guest/java /tmp/root/usr/lib/client-ide/java
   install -D -m 755 /mnt/guest/native-programs /tmp/root/etc/apk/commit_hooks.d/native-programs
+  /etc/apk/commit_hooks.d/native-programs post-commit
+  rm $(find /usr/bin /usr/libexec/gcc /usr/aarch64-alpine-linux-musl -name '*.emulated')
   install -D -m 755 /mnt/guest/apk /tmp/root/usr/local/bin/apk
   install -D -m 755 /mnt/guest/nix /tmp/root/usr/local/bin/nix
   for name in compile-extensions wasm-cc wasm-c++; do ln -s /opt/wasm/sdk/bin/$name /tmp/root/usr/local/bin/$name; done

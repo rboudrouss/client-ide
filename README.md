@@ -8,7 +8,8 @@ Early prototype, at [ide.rboud.com](https://ide.rboud.com): VS Code's workbench 
 
 | Language | Programs |
 | --- | --- |
-| C, C++ | clang, lld, clangd (LLVM 22) |
+| C, C++ | clang, lld, clangd (LLVM 22), GCC 15 with binutils |
+| Fortran | gfortran 15 |
 | OCaml | the 4.14 compilers, dune, ocamlformat, ocamllsp |
 | Python | CPython 3.14 with its standard library |
 | Go | the whole toolchain 1.26, gopls, and the programs it compiles |
@@ -87,7 +88,7 @@ The server sends static files, passes the requests to the proxied hosts on (`dep
 | `deploy/` | the container that serves the IDE |
 | `vm/` | starts the guest in Node, and makes the image of the browser's with its packages and programs installed, which the page fetches by parts as they are read |
 | `posix/` | what WASI lacks (processes, file modes, working directory…), on the guest's own system calls: `posix.c` for wasi-sdk, `emscripten.c` for 64-bit programs built with emscripten |
-| `deps/` | patches to unkernel and to the projects built for WASI. `deps/llvm/patches/0001-wasi.patch` is by Catherine, from [YoWASP](https://github.com/YoWASP/llvm-project), `*-alpine-*` are those of Alpine's own clang |
+| `deps/` | patches to unkernel and to the projects built for WASI. `deps/llvm/patches/0001-wasi.patch` is by Catherine, from [YoWASP](https://github.com/YoWASP/llvm-project), `*-alpine-*` are those of Alpine's own clang, as are all those of binutils and all but the last of GCC |
 | `tests/` | the tests |
 | `bench/` | the benchmark |
 
@@ -172,7 +173,7 @@ In seconds, on a project of 3900 files of 2 KB in 300 directories, in Chromium 1
 
 ## C and C++
 
-`cc`, `clang`, `lld` and the tools for archives are native, and the programs they make are for the guest, which emulates them. `wasm-cc` and `wasm-c++` make programs for the browser itself, with the C library of WASI, what `posix/` adds to it (processes, signals, sockets, terminals) and libc++ with its exceptions. They are ordinary files of the guest that run like any other: `wasm-cc main.c -o main && ./main`, `make CC=wasm-cc CXX=wasm-c++`, `CC=wasm-cc cmake -B build`. The setting `run.toWebAssembly` makes Run File use them.
+`cc`, `clang`, `lld`, `gcc`, `ld` and the tools for archives are native, and the programs they make are for the guest, which emulates them. `wasm-cc` and `wasm-c++` make programs for the browser itself, with the C library of WASI, what `posix/` adds to it (processes, signals, sockets, terminals) and libc++ with its exceptions. They are ordinary files of the guest that run like any other: `wasm-cc main.c -o main && ./main`, `make CC=wasm-cc CXX=wasm-c++`, `CC=wasm-cc cmake -B build`. The setting `run.toWebAssembly` makes Run File use them.
 
 In milliseconds, in Node 26 on the machine that builds this (2026-12-30), `-O2`:
 

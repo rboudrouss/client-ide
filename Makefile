@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go rust zig php ruby curl git apk busybox make sqlite image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go rust zig php ruby curl git apk busybox make gcc sqlite image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go rust zig php ruby curl git apk busybox make sqlite image site
+all: unkernel llvm ocaml python go rust zig php ruby curl git apk busybox make gcc sqlite image site
 
 -include config.mk
 
@@ -267,6 +267,25 @@ libzip_SHA := 8a247f57d1e3e6f6d11413b12a6f28a9d388de110adc0ec608d893180ed7097b
 
 libpng_URL := https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.59.tar.gz
 libpng_SHA := 2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5
+
+gcc_VERSION := 15.2.0
+gcc_URL := https://ftp.gnu.org/gnu/gcc/gcc-$(gcc_VERSION)/gcc-$(gcc_VERSION).tar.xz
+gcc_SHA := 438fd996826b0c82485a29da03a72d71d6e3541a83ec702df4271f6fe025d24e
+
+binutils_URL := https://ftp.gnu.org/gnu/binutils/binutils-2.45.1.tar.xz
+binutils_SHA := 5fe101e6fe9d18fdec95962d81ed670fdee5f37e3f48f0bef87bddf862513aa5
+
+gmp_URL := https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz
+gmp_SHA := a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898
+
+mpfr_URL := https://ftp.gnu.org/gnu/mpfr/mpfr-4.2.2.tar.xz
+mpfr_SHA := b67ba0383ef7e8a8563734e2e889ef5ec3c3b898a01d00fa0a6869ad81c6ce01
+
+mpc_URL := https://ftp.gnu.org/gnu/mpc/mpc-1.3.1.tar.gz
+mpc_SHA := ab642492f5cf882b74aa0cb730cd410a81edcdbec895183ce930e706c1c759b8
+
+musl_URL := https://musl.libc.org/releases/musl-1.2.6.tar.gz
+musl_SHA := d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
 
 .PRECIOUS: $(SRC)/%/.fetched
 $(SRC)/%/.fetched:
@@ -1285,6 +1304,96 @@ $(OUT)/bin/make: $(SRC)/make/.fetched $(POSIX)/.installed $(shell find deps/make
 	$(NICE) $(MAKE) -j $(JOBS) make
 	cp make $@
 
+GNU := $(BUILD)/gnu
+GNU_TARGET := --target=aarch64-alpine-linux-musl
+GNU_FLAGS = $(BUSYBOX_FLAGS) -I$(SRC)/zlib -ffile-prefix-map=$(SRC)/=
+GNU_CC = CC=$(WASI_CC) CXX=$(SRC)/wasi-sdk/bin/clang++ AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib NM=$(SRC)/wasi-sdk/bin/llvm-nm STRIP=true CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++ CFLAGS="$(GNU_FLAGS)" CXXFLAGS="$(GNU_FLAGS)"
+GNU_LINK = -Wl,--strip-all,--stack-first,--undefined=__main_argc_argv,--wrap=__main_argc_argv,-z,stack-size=$(1) -L$(GNU)/lib -llinux -lwasi-emulated-mman -lwasi-emulated-process-clocks
+GCC_WITHOUT := -o all-lto-plugin -o all-fixincludes
+GCC_PROGRAMS := cc1 cc1plus f951 lto1 collect2 lto-wrapper gfortran cpp gcov
+gcc: $(OUT)/gcc/gcc
+
+$(GNU)/tools/bin/aarch64-alpine-linux-musl-ld: $(SRC)/binutils/.fetched
+	mkdir -p $(GNU)/cross
+	cd $(GNU)/cross
+	$(SRC)/binutils/configure $(GNU_TARGET) --prefix=$(GNU)/tools --disable-gdb --disable-gprofng --disable-nls --disable-werror --enable-64-bit-bfd --enable-default-hash-style=gnu
+	$(NICE) $(MAKE) -j $(JOBS) MAKEINFO=true
+	$(MAKE) MAKEINFO=true install
+
+$(GNU)/lib/libz.a: $(SRC)/zlib/.fetched $(POSIX)/.installed
+	mkdir -p $(@D) $(GNU)/zlib
+	cd $(GNU)/zlib
+	$(WASI_CC) $(GNU_FLAGS) -DHAVE_UNISTD_H -c $(SRC)/zlib/*.c
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ *.o
+
+$(GNU)/%.built: $(SRC)/%/.fetched $(POSIX)/.installed
+	mkdir -p $(GNU)/$*
+	cd $(GNU)/$*
+	$(SRC)/$*/configure --host=none-none-none --prefix=$(GNU) --disable-assembly --disable-shared --with-gmp=$(GNU) $(GNU_CC)
+	$(NICE) $(MAKE) -j $(JOBS) MAKEINFO=true
+	$(MAKE) MAKEINFO=true install
+	touch $@
+
+$(GNU)/mpfr.built: $(GNU)/gmp.built
+$(GNU)/mpc.built: $(GNU)/mpfr.built
+
+$(GNU)/lib/liblinux.a: deps/gcc/wasi.c deps/busybox/linux.c $(SRC)/gcc/.fetched $(POSIX)/.installed
+	mkdir -p $(@D) $(GNU)/linux
+	cd $(GNU)/linux
+	touch config.h
+	$(WASI_CC) $(GNU_FLAGS) -I$(SRC)/gcc/include -c $(CURDIR)/deps/gcc/wasi.c $(CURDIR)/deps/busybox/linux.c
+	$(WASI_CC) $(GNU_FLAGS) -I$(SRC)/gcc/include -I. -D_GNU_SOURCE -DBASE_VERSION='"$(gcc_VERSION)"' $(addprefix -DHAVE_,$(addsuffix _H,STDINT STDLIB STRING UNISTD SYS_WAIT SYS_STAT INTTYPES)) \
+	  -c $(SRC)/gcc/lto-plugin/lto-plugin.c
+	$(SRC)/wasi-sdk/bin/llvm-ar rcs $@ *.o
+
+$(GNU)/binutils/.built: $(SRC)/binutils/.fetched $(GNU)/lib/libz.a $(GNU)/lib/liblinux.a
+	mkdir -p $(@D)
+	cd $(@D)
+	$(SRC)/binutils/configure $(LINUX_HOST) $(GNU_TARGET) $(GNU_CC) LDFLAGS="$(call GNU_LINK,8388608)" --with-sysroot=/ --prefix=/usr --sysconfdir=/etc \
+	  $(addprefix --disable-,shared gold gdb gprofng multilib nls werror) $(addprefix --enable-,64-bit-bfd colored-disassembly default-execstack=no default-hash-style=gnu deterministic-archives ld=default new-dtags plugins relro threads) \
+	  --without-zstd --with-system-zlib --with-bugurl=https://gitlab.alpinelinux.org/alpine/aports/-/issues
+	$(NICE) $(MAKE) -j $(JOBS) MAKEINFO=true all-gas all-ld all-binutils all-gprof
+	touch $@
+
+ALPINE_GCC_OPTIONS := --prefix=/usr --mandir=/usr/share/man --infodir=/usr/share/info --build=aarch64-alpine-linux-musl --host=aarch64-alpine-linux-musl --target=aarch64-alpine-linux-musl \
+  --enable-checking=release --disable-cet --disable-fixed-point --disable-libstdcxx-pch --disable-multilib --disable-nls --disable-werror --disable-symvers --enable-__cxa_atexit --enable-default-pie --enable-default-ssp \
+  --enable-languages=c,c++,d,objc,go,fortran,ada --enable-link-serialization=2 --enable-linker-build-id --with-arch=armv8-a --with-abi=lp64 --disable-libquadmath --disable-libssp --disable-libsanitizer \
+  --enable-shared --enable-threads --enable-tls --with-bugurl=https://gitlab.alpinelinux.org/alpine/aports/-/issues --with-system-zlib --with-linker-hash-style=gnu --with-pkgversion='Alpine $(gcc_VERSION)'
+$(GNU)/gcc/.configured: export PATH := $(GNU)/tools/bin:$(PATH)
+$(GNU)/sysroot/.installed: $(SRC)/musl/.fetched
+	$(MAKE) -C $(SRC)/musl ARCH=aarch64 prefix=/usr DESTDIR=$(@D) install-headers
+	touch $@
+
+$(GNU)/gcc/.configured: $(SRC)/gcc/.fetched $(GNU)/sysroot/.installed $(GNU)/tools/bin/aarch64-alpine-linux-musl-ld $(GNU)/mpc.built $(GNU)/lib/libz.a $(GNU)/lib/liblinux.a
+	mkdir -p $(@D)
+	cd $(@D)
+	GNATBIND=true GNATMAKE=true GDC=true ac_cv_func_popen=no acx_cv_cc_gcc_supports_ada=yes acx_cv_d_compiler_works=yes gcc_cv_as_compress_debug=2 \
+	$(SRC)/gcc/configure $(filter-out --build=% --host=% --with-pkgversion=% $(gcc_VERSION)',$(ALPINE_GCC_OPTIONS)) $(LINUX_HOST) --with-pkgversion='Alpine $(gcc_VERSION)' $(GNU_CC) LDFLAGS="$(call GNU_LINK,33554432)" \
+	  --with-sysroot=/ --with-build-sysroot=$(GNU)/sysroot --with-gmp=$(GNU) --without-isl --disable-bootstrap
+	$(NICE) $(MAKE) -j $(JOBS) $(GCC_WITHOUT) configure-gcc MAKEINFO=true TOPLEVEL_CONFIGURE_ARGUMENTS="/home/buildozer/aports/main/gcc/src/gcc-$(gcc_VERSION)/configure $(ALPINE_GCC_OPTIONS)"
+	sed -i 's/HAVE_LTO_PLUGIN 0/HAVE_LTO_PLUGIN 2/' gcc/auto-host.h
+	mkdir -p fixincludes
+	touch fixincludes/full-stamp $@
+
+$(OUT)/gcc/gcc: export PATH := $(GNU)/tools/bin:$(PATH)
+$(OUT)/gcc/gcc: $(GNU)/gcc/.configured $(GNU)/binutils/.built
+	cd $(GNU)/gcc
+	$(NICE) $(MAKE) -j $(JOBS) all-gcc TARGET-gcc="$(GCC_PROGRAMS) xgcc xg++" $(GCC_WITHOUT) MAKEINFO=true
+	mkdir -p $(@D)
+	cd $(GNU)/binutils
+	cp $(addprefix binutils/,addr2line ar objcopy objdump ranlib readelf size strings) gprof/gprof $(@D)
+	cp gas/as-new $(@D)/as
+	cp ld/ld-new $(@D)/ld
+	cp binutils/nm-new $(@D)/nm
+	cp binutils/strip-new $(@D)/strip
+	cp binutils/cxxfilt $(@D)/c++filt
+	ln -sf ld $(@D)/ld.bfd
+	cd $(GNU)/gcc/gcc
+	cp $(GCC_PROGRAMS) $(@D)
+	cp xg++ $(@D)/g++
+	ln -sf g++ $(@D)/c++
+	cp xgcc $@
+
 SHELL_OPTIONS := THREADSAFE=0 DQS=0 OMIT_WAL OMIT_LOAD_EXTENSION MAX_MMAP_SIZE=0 ENABLE_FTS3 ENABLE_FTS3_PARENTHESIS ENABLE_FTS4 ENABLE_FTS5 ENABLE_RTREE ENABLE_GEOPOLY \
   ENABLE_COLUMN_METADATA ENABLE_DBSTAT_VTAB ENABLE_DBPAGE_VTAB ENABLE_STMTVTAB ENABLE_BYTECODE_VTAB ENABLE_EXPLAIN_COMMENTS ENABLE_MATH_FUNCTIONS ENABLE_PERCENTILE \
   ENABLE_PREUPDATE_HOOK ENABLE_SESSION ENABLE_STAT4
@@ -1430,7 +1539,7 @@ $(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
 	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
 	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/make $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85 $(OUT)/ruby/ruby $(OUT)/bin/curl
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/make $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85 $(OUT)/ruby/ruby $(OUT)/bin/curl $(OUT)/gcc/gcc
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
@@ -1492,6 +1601,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	node tests/system-files.mjs $(OUT)
 	node tests/busybox.mjs $(OUT)
 	node tests/make.mjs $(OUT)
+	node tests/gcc.mjs $(OUT)
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/clangd.mjs $(OUT)
 	node tests/build.mjs $(OUT) $(SRC)
@@ -1535,6 +1645,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	OUT=$(OUT) SRC=$(SRC) node tests/rust-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/java-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/zig-ide.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/fortran-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/php-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ruby-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs

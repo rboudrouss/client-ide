@@ -12,15 +12,3 @@ FILE *tmpfile(void) {
   unlink(path);
   return fdopen(file, "w+");
 }
-
-char *name_from_path(char *program) {
-  char *name = strrchr(program, '/');
-  if (!name || name == program) return program;
-  size_t length = name - program;
-  for (const char *directory = getenv("PATH"); directory; directory = strchr(directory, ':')) {
-    directory += *directory == ':';
-    if (strcspn(directory, ":") == length && !strncmp(directory, program, length)) return name + 1;
-    if (!*directory) break;
-  }
-  return program;
-}

@@ -3,27 +3,45 @@ RUST=1.96.1-r0
 ZIG=0.16.0-r1
 PHP=8.5.13-r0
 RUBY=3.4.13-r0
+GCC=15.2.0-r5
+BINUTILS=2.45.1-r1
 [ "$1" = post-commit ] || exit 0
 
-native() {
-  if [ -f /usr/bin/$4 ] && [ ! -L /usr/bin/$4 ] && grep -A 1 -x P:$3 /lib/apk/db/installed | grep -qx "V:$2"; then
-    mv /usr/bin/$4 /usr/bin/$4.emulated
-    ln -s /opt/wasm/$1/$4 /usr/bin/$4
-  elif [ ! -e /usr/bin/$4 ]; then
-    rm -f /usr/bin/$4.emulated
-  fi
+installed() {
+  grep -A 1 -x P:$1 /lib/apk/db/installed | grep -qx "V:$2"
 }
 
-native rust $RUST rust rustc
-native rust $RUST rust rustdoc
-native rust $RUST cargo cargo
-native rust $RUST rust-clippy clippy-driver
-native rust $RUST rust-clippy cargo-clippy
-native rust $RUST rustfmt rustfmt
-native rust $RUST rustfmt cargo-fmt
-native zig $ZIG zig zig
-native php $PHP php85 php85
-native ruby $RUBY ruby ruby
+native() {
+  directory=$1 package=$2 version=$3
+  shift 3
+  for path; do
+    if [ -f $path ] && [ ! -L $path ] && installed $package $version; then
+      mv $path $path.emulated
+      ln -s /opt/wasm/$directory/${path##*/} $path
+    elif [ ! -e $path ] && [ -e $path.emulated ]; then
+      rm $path.emulated
+    fi
+  done
+}
+
+cd /usr/bin
+native rust rust $RUST rustc rustdoc
+native rust cargo $RUST cargo
+native rust rust-clippy $RUST clippy-driver cargo-clippy
+native rust rustfmt $RUST rustfmt cargo-fmt
+native zig zig $ZIG zig
+native php php85 $PHP php85
+native ruby ruby $RUBY ruby
+native gcc gcc $GCC gcc cpp gcov
+native gcc g++ $GCC g++ c++
+native gcc gfortran $GCC gfortran
+native gcc binutils $BINUTILS addr2line ar as c++filt gprof ld ld.bfd nm objcopy objdump ranlib readelf size strings strip
+cd /usr/aarch64-alpine-linux-musl/bin 2>/dev/null && native gcc binutils $BINUTILS ar as ld ld.bfd nm objcopy objdump ranlib readelf strip
+if cd /usr/libexec/gcc/aarch64-alpine-linux-musl/${GCC%-r*} 2>/dev/null; then
+  native gcc gcc $GCC cc1 collect2 lto-wrapper lto1
+  native gcc g++ $GCC cc1plus
+  native gcc gfortran $GCC f951
+fi
 
 JAVA=/usr/lib/client-ide/java
 for program in /usr/lib/jvm/*/bin/java /usr/lib/jvm/*/bin/javac; do
@@ -32,7 +50,7 @@ for program in /usr/lib/jvm/*/bin/java /usr/lib/jvm/*/bin/javac; do
   cp $JAVA/launcher $program
 done
 archive=/usr/lib/jvm/java-25-openjdk/lib/server/classes.jsa
-if [ -f $archive ] && [ ! -L $archive ] && grep -A 1 -x P:openjdk25-jre-headless /lib/apk/db/installed | grep -qx "V:$(cat $JAVA/version)"; then
+if [ -f $archive ] && [ ! -L $archive ] && installed openjdk25-jre-headless $(cat $JAVA/version); then
   ln -sf $JAVA/classes.jsa $archive
 fi
 for program in /usr/lib/jvm/*/bin/*.jdk; do

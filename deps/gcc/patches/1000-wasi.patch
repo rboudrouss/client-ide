@@ -1,0 +1,95 @@
+--- a/gcc/config/aarch64/aarch64.h
++++ b/gcc/config/aarch64/aarch64.h
+@@ -1469,7 +1469,7 @@
+ 
+ /* Extra specs when building a native AArch64-hosted compiler.
+    Option rewriting rules based on host system.  */
+-#if defined(__aarch64__)
++#if defined(__aarch64__) || defined(__wasi__)
+ extern const char *host_detect_local_cpu (int argc, const char **argv);
+ #define HAVE_LOCAL_CPU_DETECT
+ # define EXTRA_SPEC_FUNCTIONS                                           \
+--- a/gcc/config/host-linux.cc
++++ b/gcc/config/host-linux.cc
+@@ -108,6 +108,33 @@
+    bytes.  FD is the PCH file, though we should return with the file
+    unmapped.  */
+ 
++#ifdef __wasi__
++static void *
++linux_gt_pch_get_address (size_t, int)
++{
++  return (void *) 0x40000000;
++}
++
++static int
++linux_gt_pch_use_address (void *&base, size_t size, int fd, size_t offset)
++{
++  void *addr;
++
++  if (size == 0 || lseek (fd, offset, SEEK_SET) < 0
++      || posix_memalign (&addr, getpagesize (), size))
++    return -1;
++  base = addr;
++  while (size)
++    {
++      ssize_t nbytes = read (fd, addr, size);
++      if (nbytes <= 0)
++	return -1;
++      addr = (char *) addr + nbytes;
++      size -= nbytes;
++    }
++  return 1;
++}
++#else
+ static void *
+ linux_gt_pch_get_address (size_t size, int fd)
+ {
+@@ -227,6 +254,7 @@
+ 
+   return 1;
+ }
++#endif
+ 
+ 
+ const struct host_hooks host_hooks = HOST_HOOKS_INITIALIZER;
+--- a/gcc/gcc.cc
++++ b/gcc/gcc.cc
+@@ -4848,6 +4848,10 @@
+ 	  break;
+ 	}
+     }
++#ifdef __wasi__
++  /* The links in bindir lead to where the host keeps the programs.  */
++  get_relative_prefix = make_relative_prefix_ignore_links;
++#endif
+   if (! get_relative_prefix)
+     get_relative_prefix = make_relative_prefix;
+ 
+--- a/gcc/ggc-common.cc
++++ b/gcc/ggc-common.cc
+@@ -1126,6 +1126,11 @@
+ void
+ init_ggc_heuristics (void)
+ {
++#ifdef __wasi__
++  param_ggc_min_expand = 100;
++  param_ggc_min_heapsize = 128 * ONE_K;
++  return;
++#endif
+ #if !defined ENABLE_GC_CHECKING && !defined ENABLE_GC_ALWAYS_COLLECT
+   param_ggc_min_expand = ggc_min_expand_heuristic ();
+   param_ggc_min_heapsize = ggc_min_heapsize_heuristic ();
+--- a/libiberty/make-temp-file.c
++++ b/libiberty/make-temp-file.c
+@@ -45,6 +45,10 @@
+ #endif
+ 
+ 
++#if defined(__wasi__) && !defined(P_tmpdir)
++#define P_tmpdir "/tmp"
++#endif
++
+ #ifndef R_OK
+ #define R_OK 4
+ #define W_OK 2

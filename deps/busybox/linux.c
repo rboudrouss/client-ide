@@ -93,3 +93,15 @@ void empty_at_once(const char *directory) {
   memcpy(path + length, name, sizeof name);
   mkdir(path, 0700);
 }
+
+char *name_from_path(char *program) {
+  char *name = strrchr(program, '/');
+  if (!name || name == program) return program;
+  size_t length = name - program;
+  for (const char *directory = getenv("PATH"); directory; directory = strchr(directory, ':')) {
+    directory += *directory == ':';
+    if (strcspn(directory, ":") == length && !strncmp(directory, program, length)) return name + 1;
+    if (!*directory) break;
+  }
+  return program;
+}
