@@ -46,6 +46,15 @@ await test('the native php runs it', async () => {
   await page.keyboard.type(' > /tmp/output; readlink /usr/bin/php85 >> /tmp/output\n');
   await untilFile('/tmp/output', 'Hello from PHP\n/opt/wasm/php/php85', INSTALLED);
 });
+await test('it stops at a breakpoint without any configuration', async () => {
+  await page.locator('.editor-instance .view-line').nth(2).click();
+  await page.keyboard.press('F9');
+  await page.keyboard.press('F5');
+  await page.locator('.editor-instance .debug-top-stack-frame-line').waitFor({ timeout: 60_000 });
+  await page.keyboard.press('F5');
+  await page.locator('.debug-toolbar').waitFor({ state: 'hidden', timeout: 30_000 });
+  await page.keyboard.press('Control+Shift+F9');
+});
 await test('its server shows an error', async () => {
   await page.locator('.editor-instance .view-lines').click();
   await page.keyboard.press('Control+End');
