@@ -1,8 +1,6 @@
-import { join } from 'node:path';
-import { startVm } from '../vm/vm.mjs';
+import { compareWithEmulated } from './compared.mjs';
 
 const [out, ...wanted] = process.argv.slice(2);
-const { vm, run, check } = await startVm({ out, mounts: { '/mnt/guest': join(import.meta.dirname, '../guest') }, packages: ['g++', 'gfortran'] });
 
 const SOURCES = {
   'a.c': '#include <math.h>\n#include <stdio.h>\n#include <stdlib.h>\nstatic double area(double r) { return M_PI * r * r; }\nint main(int argc, char **argv) {\n  int a[4] = {argc, 2, 3, 4}, sum = 0;\n  for (int i = 0; i < 4; i++) sum += a[i];\n  printf("%d %.3f\\n", sum, area(argc));\n  return 0;\n}\n',
@@ -15,6 +13,7 @@ const SOURCES = {
   'openmp.c': '#include <omp.h>\n#include <stdio.h>\nint main(void) {\n  long sum = 0;\n#pragma omp parallel for reduction(+:sum) num_threads(4)\n  for (int i = 0; i < 1000; i++) sum += i;\n  return printf("%ld\\n", sum) < 0;\n}\n',
   'start.s': '.globl _start\n.text\n_start:\n  mov x8, #93\n  mov x0, #7\n  svc #0\n.data\n.quad _start\n',
   'hello.f90': 'program hello\n  implicit none\n  real :: x(3) = [1.0, 2.0, 3.0]\n  print *, "sum", sum(x), dot_product(x, x)\nend program hello\n',
+  'unfinished.f90': 'program unfinished\n  if (.true.) then\n    print *, 1\n',
   'module.cc': 'export module greeting;\nexport int answer() { return 42; }\n',
   'import.cc': 'import greeting;\nint main() { return answer() - 42; }\n',
 };
@@ -36,44 +35,17 @@ const CASES = {
   'what it says about itself': 'gcc --version; g++ -dumpmachine; gcc -dumpspecs | md5sum; gcc -print-search-dirs; gcc -print-file-name=libstdc++.so; gcc -print-prog-name=cc1; gcc -Q --help=target; gcc --help=warnings | md5sum; ld --version; as --version; ld --verbose | md5sum',
   assembler: 'as start.s -o start.o && ld start.o -o start && ./start; echo $?; ld -r start.o library.o -o both.o; as bad.c; echo $?; ld nothing.o; echo $?; ld -shared start.o -Map=map -o s.so',
   'reading objects': 'g++ -g -c b.cc -o r.o; nm -C r.o | tail -5; objdump -dr r.o | head -20; readelf -SW r.o; size r.o; strings r.o | head -3; c++filt _ZNSt6vectorIiSaIiEE9push_backERKi; strip -g r.o -o stripped.o; objcopy -O binary -j .text r.o text; addr2line -f -e a.out 0x700; ranlib liblibrary.a; ar tv liblibrary.a | cut -d" " -f 1-3',
-  Fortran: 'gfortran -O2 hello.f90 -o f && ./f && gfortran -c hello.f90 && gcc hello.o -lgfortran -o g && ./g; gcc -c hello.f90 -o h.o',
+  Fortran: 'gfortran -O2 hello.f90 -o f && ./f && gfortran -c hello.f90 && gcc hello.o -lgfortran -o g && ./g; gcc -c hello.f90 -o h.o; gfortran unfinished.f90; echo $?',
   'other names': 'c89 -c library.c; c99 -c library.c; c++ -c b.cc; cpp library.c',
 };
 
-const DIRECTORY = '/tmp/work';
-const runAll = async (kept) => {
-  const results = {};
-  await check(`rm -rf ${DIRECTORY} && mkdir -p ${DIRECTORY}`);
-  for (const [path, content] of Object.entries(SOURCES)) await check(`cat > ${DIRECTORY}/${path}`, { input: content });
-  for (const [name, command] of Object.entries(CASES)) {
-    if (wanted.length && !wanted.some((word) => name.includes(word))) continue;
-    const { stdout, stderr, ms: time } = await run(`cd ${DIRECTORY}; export PATH=/usr/bin:/bin; ${command.replace(/\b(gcc|g\+\+|gfortran) (?=-|\w+\.(c|cc|f90))/g, '$1 -frandom-seed=1 ')}`);
-    const files = await check(`cd ${DIRECTORY}; mkdir -p ${kept}; md5sum $(find . -type f | sort); cp -r . ${kept}`);
-    results[name] = { time, output: (stdout + stderr).replace(/\/tmp\/cc\w{6}/g, '/tmp/cc'), files: files.stdout.split('\n') };
-  }
-  return results;
-};
-
-await check('rm -rf /tmp/kept.emulated /tmp/kept.native');
-const emulated = await runAll('/tmp/kept.emulated');
-await check('sh /mnt/guest/native-programs post-commit; [ -L /usr/bin/gcc ]; [ -L /usr/libexec/gcc/*/*/cc1plus ]; [ -L /usr/libexec/gcc/*/*/f951 ]', { user: 'root' });
-const native = await runAll('/tmp/kept.native');
-
-let failures = 0;
-for (const name of Object.keys(emulated)) {
-  const [before, after] = [emulated[name], native[name]];
-  const files = after.files.filter((line) => !before.files.includes(line)).concat(before.files.filter((line) => !after.files.some((other) => other.slice(34) === line.slice(34))));
-  const passed = !files.length && before.output === after.output;
-  if (!passed) {
-    failures++;
-    if (files.length) console.log(files.map((line) => line.slice(34)).join(' '));
-    if (before.output !== after.output) {
-      const [expected, actual] = [before.output.split('\n'), after.output.split('\n')];
-      const at = expected.findIndex((line, index) => line !== actual[index]);
-      console.log(`expected: ${expected.slice(at, at + 5).join('\n')}\nactual: ${actual.slice(at < 0 ? expected.length - 1 : at).slice(0, 5).join('\n')}`);
-    }
-  }
-  console.log(`${passed ? 'ok  ' : 'FAIL'} ${name} (${(before.time / 1000).toFixed(2)} s -> ${(after.time / 1000).toFixed(2)} s)`);
-}
-await vm.stop();
+const failures = await compareWithEmulated({
+  out, wanted,
+  packages: ['g++', 'gfortran'],
+  programs: ['/usr/bin/gcc', '/usr/libexec/gcc/*/*/cc1plus', '/usr/libexec/gcc/*/*/f951'],
+  sources: SOURCES,
+  cases: CASES,
+  shell: (command) => command.replace(/\b(gcc|g\+\+|gfortran) (?=-|\w+\.(c|cc|f90))/g, '$1 -frandom-seed=1 '),
+  sameOutput: (output) => output.replace(/\/tmp\/cc\w{6}/g, '/tmp/cc'),
+});
 process.exit(failures ? 1 : 0);
