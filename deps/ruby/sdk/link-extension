@@ -1,0 +1,7 @@
+#!/bin/sh
+previous=
+for argument; do
+  [ "$previous" != -o ] || output=$argument
+  previous=$argument
+done
+"$@" "$(dirname "$0")/frame.o" -shared "-Wl,--export-if-defined=Init_$(basename "$output" .so)" && node "$(dirname "$0")/spill-pointers.mjs" "$output" "$output" > /dev/null

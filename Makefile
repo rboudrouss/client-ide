@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go rust zig php curl git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go rust zig php ruby curl git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go rust zig php curl git apk busybox sqlite image site
+all: unkernel llvm ocaml python go rust zig php ruby curl git apk busybox sqlite image site
 
 -include config.mk
 
@@ -235,12 +235,19 @@ nil_SHA := 8c4123717827d6e386925a40bacfeb9ee9bc619c6a09edf92c20582ad2d09663
 nix-ide_URL := https://open-vsx.org/api/jnoortheen/nix-ide/0.5.13/file/jnoortheen.nix-ide-0.5.13.vsix
 nix-ide_SHA := e49a78b25c0815499bbac4d994ec3cb435cb1339e45574bb6f3671991a22b58d
 
+ruby_URL := https://cache.ruby-lang.org/pub/ruby/3.4/ruby-3.4.13.tar.xz
+ruby_SHA := 6474dff9c02ea685fc44877a4807a27366bf109b176dad182108bb8c96d09589
+yaml_URL := https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz
+yaml_SHA := c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4
+yaml_DEFINES := $(addprefix -DYAML_VERSION_,MAJOR=0 MINOR=2 PATCH=5 STRING='"0.2.5"')
 php_URL := https://www.php.net/distributions/php-8.5.13.tar.xz
 php_SHA := 607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f
 
 openssl_URL := https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
 openssl_SHA := 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 
+libxslt_URL := https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.43.tar.xz
+libxslt_SHA := 5a3d6b383ca5afc235b171118e90f5ff6aa27e9fea3303065231a6d403f0183a
 libxml2_URL := https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.9.tar.xz
 libxml2_SHA := a2c9ae7b770da34860050c309f903221c67830c86e4a7e760692b803df95143a
 
@@ -1050,6 +1057,86 @@ $(OUT)/php/php85: $(SRC)/php/.fetched $(addprefix $(LINUX_LIBS)/,$(addprefix lib
 	$(NICE) $(MAKE) -j $(JOBS) EXTRA_CFLAGS="-include linux_functions.h"
 	cp sapi/cli/php $@
 
+$(LINUX_LIBS)/libyaml.a: $(SRC)/yaml/.fetched | $(LINUX_LIBS)/liblinux.a
+	cp $(SRC)/yaml/include/yaml.h $(LINUX_LIBS)/include
+	$(call archive,$(LINUX_FLAGS) -I$(SRC)/yaml/include $(yaml_DEFINES),$(wildcard $(SRC)/yaml/src/*.c))
+
+RUBY := $(BUILD)/ruby
+RUBY_CC = $(THREADS_CC) $(filter-out -O2,$(LINUX_FLAGS)) -fno-strict-aliasing
+RUBY_LINK_FLAGS = -L. -Wl,--wrap=pthread_create,--undefined=__wrap_pthread_create $(addprefix -L,$(LINUX_LIBS) $(PYTHON_LIBS)/zlib) $(LINUX_LINK_FLAGS:%stack-size=8388608=%stack-size=16777216)
+RUBY_LIBRARY_FLAGS = -Wl,@exports.txt,--export-table,--growable-table,--export=malloc,--export=__stack_pointer -fwasm-exceptions -lc++ -lc++abi -lunwind
+ruby: $(OUT)/sdk/ruby/extensions/.built
+
+$(OUT)/ruby/ruby: $(SRC)/ruby/.fetched $(addprefix deps/,ruby/spill-pointers.mjs python/symbols-on-demand.mjs) $(addprefix $(LINUX_LIBS)/,exports.txt $(addprefix lib,linux.a ssl.a yaml.a)) $(PYTHON_LIBS)/zlib.built
+	rm -rf $(RUBY) $(SRC)/ruby/.bundle
+	mkdir -p $(RUBY) $(@D)
+	cd $(RUBY)
+	rb_cv_binary_elf=yes rb_cv_func_exported='__attribute__((visibility("default")))' rb_cv_stack_grow_dir_aarch64=-1 $(addsuffix =yes,$(addprefix ac_cv_func_fork,_works) ac_cv_func_fork) $(addsuffix =no,$(addprefix ac_cv_func_vfork,_works) ac_cv_func_vfork) \
+	  $(SRC)/ruby/configure $(LINUX_HOST) --prefix=/usr --sysconfdir=/etc --with-sitedir=/usr/local/lib/site_ruby --with-coroutine=wasi --with-static-linked-ext \
+	  --with-out-ext=win32,win32ole,-test- $(addprefix --disable-,shared rpath install-doc yjit rjit) --without-gmp \
+	  CC="$(RUBY_CC)" LD="$(RUBY_CC)" AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib NM=$(SRC)/wasi-sdk/bin/llvm-nm STRIP=true OBJCOPY=: \
+	  optflags=-O2 debugflags= warnflags=-w CPPFLAGS="$(addprefix -I,$(LINUX_LIBS)/include $(SRC)/zlib)" LDFLAGS="$(RUBY_LINK_FLAGS)" LIBS="-llinux -lsetjmp -lwasi-emulated-mman"
+	flags=(hardenflags= DLDFLAGS= CC="$(RUBY_CC) -include linux_functions.h" LDFLAGS="$(RUBY_LINK_FLAGS)")
+	$(NICE) $(MAKE) -j $(JOBS) libruby-static.a "$${flags[@]}" XLDFLAGS=
+	$(SYMBOLS) libruby-static.a | grep -E '^(rb|ruby|st|onig|Onig|RUBY)' | sort -u > symbols
+	$(SYMBOLS) $(LINUX_LIBS)/liblinux.a | grep -vE '^(|.*:|__wrap_.*)$$' >> symbols
+	{ sed 's/^/--export-if-defined=/' symbols; cat $(LINUX_LIBS)/exports.txt; } > exports.txt
+	$(NICE) $(MAKE) -j $(JOBS) main "$${flags[@]}" XLDFLAGS="$(RUBY_LIBRARY_FLAGS)"
+	node $(CURDIR)/deps/ruby/spill-pointers.mjs ruby ruby.spilled
+	node $(CURDIR)/deps/python/symbols-on-demand.mjs ruby.spilled $@ _start wasi_thread_start malloc call_on_this_stack
+
+SDK_LIBS := $(BUILD)/sdk-libs
+SDK_LIBS_FLAGS = $(LINUX_FLAGS) -fPIC
+SDK_LIBS_CONFIGURE = $(LINUX_HOST) --disable-shared $(LINUX_TOOLS) CFLAGS="$(SDK_LIBS_FLAGS)"
+
+$(SDK_LIBS)/libz.a: $(SRC)/zlib/.fetched | $(LINUX_LIBS)/liblinux.a
+	mkdir -p $(@D)
+	$(call archive,$(SDK_LIBS_FLAGS) -DHAVE_UNISTD_H,$(wildcard $(SRC)/zlib/*.c))
+
+$(SDK_LIBS)/libsqlite3.a: $(SRC)/sqlite/.fetched | $(LINUX_LIBS)/liblinux.a
+	mkdir -p $(@D)
+	$(call archive,$(SDK_LIBS_FLAGS) $(SQLITE_OPTIONS:%=-DSQLITE_%),$(SRC)/sqlite/sqlite3.c)
+
+$(SDK_LIBS)/libssl.a: $(SRC)/openssl/.fetched | $(LINUX_LIBS)/liblinux.a
+	$(call build_openssl,$(SDK_LIBS_FLAGS))
+
+$(SDK_LIBS)/libyaml.a: $(SRC)/yaml/.fetched | $(LINUX_LIBS)/liblinux.a
+	mkdir -p $(@D)
+	$(call archive,$(SDK_LIBS_FLAGS) -I$(SRC)/yaml/include $(yaml_DEFINES),$(wildcard $(SRC)/yaml/src/*.c))
+
+$(SDK_LIBS)/libxml2.a: $(SRC)/libxml2/.fetched | $(LINUX_LIBS)/liblinux.a
+	mkdir -p $(@D)/libxml2
+	cd $(@D)/libxml2
+	$(SRC)/libxml2/configure $(SDK_LIBS_CONFIGURE) $(addprefix --without-,python lzma zlib http ftp modules)
+	$(NICE) $(MAKE) -j $(JOBS) libxml2.la
+	cp .libs/libxml2.a $@
+
+$(SDK_LIBS)/libxslt.a: $(SRC)/libxslt/.fetched $(SDK_LIBS)/libxml2.a
+	mkdir -p $(@D)/libxslt
+	cd $(@D)/libxslt
+	$(SRC)/libxslt/configure $(SDK_LIBS_CONFIGURE) $(addprefix --without-,python crypto plugins) --with-libxml-src=$(@D)/libxml2 CPPFLAGS="$(addprefix -I,$(SRC)/libxml2/include $(@D)/libxml2/include)"
+	$(NICE) $(MAKE) -j $(JOBS) -C libxslt libxslt.la
+	$(NICE) $(MAKE) -j $(JOBS) -C libexslt libexslt.la
+	cp libexslt/.libs/libexslt.a libxslt/.libs/libxslt.a $(@D)
+
+$(OUT)/sdk/ruby/.built: $(OUT)/ruby/ruby $(addprefix deps/ruby/,spill-pointers.mjs frame.c unistd.h) $(wildcard deps/ruby/sdk/*) $(foreach name,z sqlite3 ssl yaml xml2 xslt,$(SDK_LIBS)/lib$(name).a)
+	mkdir -p $(@D)/include $(@D)/libraries/include/{libxml,libxslt,libexslt}
+	cp $(SRC)/{zlib/{zlib,zconf},sqlite/{sqlite3,sqlite3ext},yaml/include/yaml}.h deps/linux/include/{ffi,ffitarget,ifaddrs}.h deps/ruby/unistd.h $(@D)/libraries/include
+	cp -r deps/linux/include/net {$(SRC),$(SDK_LIBS)}/openssl/include/openssl $(@D)/libraries/include
+	cp {$(SRC),$(SDK_LIBS)}/libxml2/include/libxml/*.h $(@D)/libraries/include/libxml
+	cp $(SRC)/libxslt/libxslt/*.h $(SDK_LIBS)/libxslt/libxslt/xsltconfig.h $(@D)/libraries/include/libxslt
+	cp $(SRC)/libxslt/libexslt/*.h $(SDK_LIBS)/libxslt/libexslt/exsltconfig.h $(@D)/libraries/include/libexslt
+	for name in z sqlite3 ssl crypto yaml xml2 xslt exslt; do $(SRC)/wasi-sdk/bin/llvm-strip --strip-debug $(SDK_LIBS)/lib$$name.a -o $(@D)/libraries/lib$$name.a; done
+	cp $(LINUX_LIBS)/libffi.a $(@D)/libraries
+	cp deps/ruby/sdk/* deps/ruby/spill-pointers.mjs $(RUBY)/symbols $(@D)
+	cp -r $(SRC)/ruby/include/. $(RUBY)/.ext/include/. $(@D)/include
+	$(THREADS_CC) -Os -fPIC -c deps/ruby/frame.c -o $(@D)/frame.o
+	touch $@
+
+$(OUT)/sdk/ruby/extensions/.built: vm/ruby-extensions.mjs deps/ruby/extensions.txt | $(OUT)/sdk/ruby/.built $(OUT)/sdk/.built $(OUT)/programs.json $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE)
+	$(NICE) node vm/ruby-extensions.mjs $(OUT) deps/ruby/extensions.txt
+	touch $@
+
 APK := $(BUILD)/apk
 APK_SOURCES = $(filter-out %/crypto_openssl.c %/io_url_wget.c %/template.c %/apk-static.c,$(wildcard $(SRC)/apk/src/*.c)) \
   $(addprefix $(SRC)/apk/,libfetch/common.c libfetch/fetch.c libfetch/http.c portability/qsort_r.c) $(CURDIR)/deps/apk/linux.c \
@@ -1311,7 +1398,7 @@ $(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
 	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
 	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85 $(OUT)/bin/curl
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85 $(OUT)/ruby/ruby $(OUT)/bin/curl
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
@@ -1321,7 +1408,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 $(MATPLOTLIB_FONTS): vm/font-list.mjs | vm/vm.mjs $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE) $(OUT)/bin/python3 $(OUT)/programs.json
 	$(NICE) node vm/font-list.mjs $(OUT) $@
 
-$(BUILD)/image.tar: vm/image.mjs vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/native-programs guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/guest/proc-macro-host $(OUT)/guest/java/launcher $(OUT)/guest/java/version $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/git $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILT) $(OUT)/sdk/.built | $(OUT)/programs.json $(UNKERNEL_PACKAGE)
+$(BUILD)/image.tar: vm/image.mjs $(OUT)/sdk/ruby/.built $(OUT)/sdk/ruby/extensions/.built vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/native-programs guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/guest/proc-macro-host $(OUT)/guest/java/launcher $(OUT)/guest/java/version $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/git $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILT) $(OUT)/sdk/.built | $(OUT)/programs.json $(UNKERNEL_PACKAGE)
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar $(OUT)/programs.json vm/restub.py vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs $(UNKERNEL_PACKAGE)
@@ -1383,6 +1470,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	node tests/java.mjs $(OUT)
 	node tests/zig.mjs $(OUT)
 	node tests/php.mjs $(OUT)
+	node tests/ruby.mjs $(OUT)
 	node tests/gopls.mjs $(OUT)
 	OUT=$(OUT) SRC=$(SRC) node tests/ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/extensions.mjs

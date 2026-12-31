@@ -1,0 +1,1195 @@
+diff --git a/builtin.c b/builtin.c
+index 3bde240..3a77eff 100644
+--- a/builtin.c
++++ b/builtin.c
+@@ -71,5 +71,8 @@ Init_builtin(void)
+ void
+ Init_builtin_features(void)
+ {
++#ifdef __wasi__
++    if (rb_const_defined(rb_cObject, rb_intern("Gem"))) rb_require("/opt/wasm/sdk/ruby/gems.rb");
++#endif
+     rb_load_with_builtin_functions("gem_prelude", NULL);
+ }
+diff --git a/common.mk b/common.mk
+index ca54052..4e2d3df 100644
+--- a/common.mk
++++ b/common.mk
+@@ -9126,6 +9126,7 @@ iseq.$(OBJEXT): {$(VPATH)}vm_debug.h
+ iseq.$(OBJEXT): {$(VPATH)}vm_opts.h
+ iseq.$(OBJEXT): {$(VPATH)}vm_sync.h
+ iseq.$(OBJEXT): {$(VPATH)}yjit.h
++load.$(OBJEXT): {$(VPATH)}verconf.h
+ load.$(OBJEXT): $(CCAN_DIR)/check_type/check_type.h
+ load.$(OBJEXT): $(CCAN_DIR)/container_of/container_of.h
+ load.$(OBJEXT): $(CCAN_DIR)/list/list.h
+diff --git a/cont.c b/cont.c
+index 9e458e0..441649d 100644
+--- a/cont.c
++++ b/cont.c
+@@ -481,7 +481,12 @@ fiber_pool_allocate_memory(size_t * count, size_t stride)
+ #else
+         errno = 0;
+         size_t mmap_size = (*count)*stride;
++#ifdef __wasi__
++        void * base;
++        if (posix_memalign(&base, RB_PAGE_SIZE, mmap_size)) base = MAP_FAILED;
++#else
+         void * base = mmap(NULL, mmap_size, PROT_READ | PROT_WRITE, FIBER_STACK_FLAGS, -1, 0);
++#endif
+ 
+         if (base == MAP_FAILED) {
+             // If the allocation fails, count = count / 2, and try again.
+@@ -552,7 +557,7 @@ fiber_pool_expand(struct fiber_pool * fiber_pool, size_t count)
+             VirtualFree(allocation->base, 0, MEM_RELEASE);
+             rb_raise(rb_eFiberError, "can't set a guard page: %s", ERRNOMSG);
+         }
+-#else
++#elif !defined(__wasi__)
+         if (mprotect(page, RB_PAGE_SIZE, PROT_NONE) < 0) {
+             munmap(allocation->base, count*stride);
+             rb_raise(rb_eFiberError, "can't set a guard page: %s", ERRNOMSG);
+@@ -631,6 +636,8 @@ fiber_pool_allocation_free(struct fiber_pool_allocation * allocation)
+ 
+ #ifdef _WIN32
+     VirtualFree(allocation->base, 0, MEM_RELEASE);
++#elif defined(__wasi__)
++    free(allocation->base);
+ #else
+     munmap(allocation->base, allocation->stride * allocation->count);
+ #endif
+@@ -900,6 +907,9 @@ fiber_stack_release(rb_fiber_t * fiber)
+ 
+     // Return the stack back to the fiber pool if it wasn't already:
+     if (fiber->stack.base) {
++#ifdef __wasi__
++        coroutine_destroy(&fiber->context);
++#endif
+         fiber_pool_stack_release(&fiber->stack);
+         fiber->stack.base = NULL;
+     }
+@@ -1509,7 +1519,7 @@ cont_restore_thread(rb_context_t *cont)
+             rb_raise(rb_eRuntimeError, "can't call across trace_func");
+         }
+ 
+-#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
++#if defined(RUBY_WASM_ASYNCIFY)
+         if (th->ec->tag != sec->tag) {
+             /* find the lowest common ancestor tag of the current EC and the saved EC */
+ 
+diff --git a/coroutine/wasi/Context.c b/coroutine/wasi/Context.c
+new file mode 100644
+index 0000000..0d78a2d
+--- /dev/null
++++ b/coroutine/wasi/Context.c
+@@ -0,0 +1,39 @@
++#include "Context.h"
++#include <string.h>
++
++void
++coroutine_initialize_main(struct coroutine_context *context)
++{
++    memset(context, 0, sizeof *context);
++}
++
++static void
++coroutine_trampoline(void *started)
++{
++    struct coroutine_context *context = started;
++    context->start(context->from, context);
++}
++
++void
++coroutine_initialize(struct coroutine_context *context, coroutine_start start, void *stack, size_t size)
++{
++    coroutine_initialize_main(context);
++    context->start = start;
++    prepare_stack(&context->stack, stack, size, coroutine_trampoline, context);
++}
++
++struct coroutine_context *
++coroutine_transfer(struct coroutine_context *current, struct coroutine_context *target)
++{
++    struct coroutine_context *previous = target->from;
++    target->from = current;
++    switch_stack(&current->stack, &target->stack);
++    target->from = previous;
++    return target;
++}
++
++void
++coroutine_destroy(struct coroutine_context *context)
++{
++    forget_stack(&context->stack);
++}
+diff --git a/coroutine/wasi/Context.h b/coroutine/wasi/Context.h
+new file mode 100644
+index 0000000..e8c8d35
+--- /dev/null
++++ b/coroutine/wasi/Context.h
+@@ -0,0 +1,27 @@
++#ifndef COROUTINE_WASI_CONTEXT_H
++#define COROUTINE_WASI_CONTEXT_H 1
++
++#pragma once
++
++#include <stacks.h>
++
++#define COROUTINE __attribute__((noreturn)) void
++#define COROUTINE_LIMITED_ADDRESS_SPACE
++
++struct coroutine_context;
++typedef COROUTINE(* coroutine_start)(struct coroutine_context *from, struct coroutine_context *self);
++
++struct coroutine_context
++{
++    struct stack stack;
++    coroutine_start start;
++    void *argument;
++    struct coroutine_context *from;
++};
++
++void coroutine_initialize_main(struct coroutine_context *context);
++void coroutine_initialize(struct coroutine_context *context, coroutine_start start, void *stack, size_t size);
++struct coroutine_context *coroutine_transfer(struct coroutine_context *current, struct coroutine_context *target);
++void coroutine_destroy(struct coroutine_context *context);
++
++#endif
+diff --git a/dln.c b/dln.c
+index cd9792c..a3e8c88 100644
+--- a/dln.c
++++ b/dln.c
+@@ -339,6 +339,64 @@ dln_disable_dlclose(void)
+ #endif
+ 
+ #if defined(_WIN32) || defined(USE_DLN_DLOPEN)
++#ifdef __wasi__
++#include <fcntl.h>
++#include <unistd.h>
++#include <libraries.h>
++
++#define RUBY_ON_LINUX "/usr/bin/ruby.emulated"
++
++bool rb_program_has_effects;
++static char **command, **environment;
++
++static char **
++copy_strings(char **strings)
++{
++    size_t count = 0;
++    while (strings[count]) count++;
++    char **copy = malloc((count + 1) * sizeof *copy);
++    for (size_t i = 0; copy && i <= count; i++) copy[i] = strings[i] ? strdup(strings[i]) : NULL;
++    return copy;
++}
++
++void
++rb_remember_command(char **argv)
++{
++    command = copy_strings(argv);
++    environment = copy_strings(environ);
++}
++
++/* The Ruby of the distribution would not find them. */
++static bool
++is_beside_compiled_gems(const char *file)
++{
++    static const char compiled[] = "/extensions/wasm32-wasip1-threads";
++    const char *gems = strstr(file, "/gems/");
++    char path[MAXPATHLEN];
++    return gems && snprintf(path, sizeof path, "%.*s%s", (int)(gems - file), file, compiled) < (int)sizeof path && !access(path, F_OK);
++}
++
++/* The Ruby of the distribution starts the program again, as long as this one did nothing. */
++void
++require_linux(void)
++{
++    if (!rb_program_has_effects && first_linked_function == UINTPTR_MAX && command && environment) execve(RUBY_ON_LINUX, command, environment);
++}
++
++static void
++rb_restart_on_linux(const char *file)
++{
++    char magic[4] = {0};
++    int fd = open(file, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return;
++    ssize_t length = read(fd, magic, sizeof magic);
++    close(fd);
++    if (length != sizeof magic || memcmp(magic, "\177ELF", sizeof magic)) return;
++    if (!is_beside_compiled_gems(file)) require_linux();
++    dln_loaderror("%s is not for WebAssembly, run this program with ruby.emulated", file);
++}
++#endif
++
+ static void *
+ dln_open(const char *file)
+ {
+@@ -500,7 +558,19 @@ abi_check_enabled_p(void)
+ void *
+ dln_load(const char *file)
+ {
+-#if defined(_WIN32) || defined(USE_DLN_DLOPEN)
++#if defined(__wasi__)
++    char *init_fct_name;
++    init_funcname(&init_fct_name, file);
++    library_function init = link_library(file, file, init_fct_name);
++    if (!init) {
++        rb_restart_on_linux(file);
++        dln_loaderror("%s - %s", link_problem(), file);
++    }
++    init();
++
++    return (void *)init;
++
++#elif defined(_WIN32) || defined(USE_DLN_DLOPEN)
+     void *handle = dln_open(file);
+ 
+ #ifdef RUBY_DLN_CHECK_ABI
+diff --git a/eval_intern.h b/eval_intern.h
+index 9a55112..cf74eea 100644
+--- a/eval_intern.h
++++ b/eval_intern.h
+@@ -33,7 +33,7 @@ pass_passed_block_handler(rb_execution_context_t *ec)
+ #endif
+ 
+ #include <stdio.h>
+-#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
++#if defined(RUBY_WASM_ASYNCIFY)
+ # include "wasm/setjmp.h"
+ #else
+ # include <setjmp.h>
+diff --git a/ext/pty/pty.c b/ext/pty/pty.c
+index 7c79f81..39f93b0 100644
+--- a/ext/pty/pty.c
++++ b/ext/pty/pty.c
+@@ -111,6 +111,12 @@ chfunc(void *data, char *errbuf, size_t errbuf_len)
+     int slave = carg->slave;
+     const char *slavename = carg->slavename;
+ 
++#ifdef __wasi__
++    int rb_spawned_in_terminal(const char *terminal);
++    if (rb_spawned_in_terminal(slavename)) return -1;
++    return rb_exec_async_signal_safe(carg->eargp, errbuf, errbuf_len);
++#endif
++
+     if (start_new_session(errbuf, errbuf_len))
+         return -1;
+ 
+@@ -285,7 +291,7 @@ no_mesg(char *slavedevice, int nomesg)
+ }
+ #endif
+ 
+-#if defined(I_PUSH) && !defined(__linux__) && !defined(_AIX)
++#if defined(I_PUSH) && !defined(__linux__) && !defined(__wasi__) && !defined(_AIX)
+ static inline int
+ ioctl_I_PUSH(int fd, const char *const name)
+ {
+@@ -344,7 +350,7 @@ get_device_once(int *master, int *slave, char SlaveName[DEVICELEN], int nomesg,
+     if ((slavefd = rb_cloexec_open(slavedevice, O_RDWR|O_NOCTTY, 0)) == -1) goto error;
+     rb_update_max_fd(slavefd);
+ 
+-#if defined(I_PUSH) && !defined(__linux__) && !defined(_AIX)
++#if defined(I_PUSH) && !defined(__linux__) && !defined(__wasi__) && !defined(_AIX)
+     if (ioctl_I_PUSH(slavefd, "ptem") == -1) goto error;
+     if (ioctl_I_PUSH(slavefd, "ldterm") == -1) goto error;
+     if (ioctl_I_PUSH(slavefd, "ttcompat") == -1) goto error;
+@@ -427,7 +433,7 @@ get_device_once(int *master, int *slave, char SlaveName[DEVICELEN], int nomesg,
+     if (no_mesg(slavedevice, nomesg) == -1) goto error;
+     if((slavefd = rb_cloexec_open(slavedevice, O_RDWR, 0)) == -1) goto error;
+     rb_update_max_fd(slavefd);
+-#if defined(I_PUSH) && !defined(__linux__) && !defined(_AIX)
++#if defined(I_PUSH) && !defined(__linux__) && !defined(__wasi__) && !defined(_AIX)
+     if(ioctl_I_PUSH(slavefd, "ptem") == -1) goto error;
+     if(ioctl_I_PUSH(slavefd, "ldterm") == -1) goto error;
+     ioctl_I_PUSH(slavefd, "ttcompat");
+diff --git a/ext/socket/ipsocket.c b/ext/socket/ipsocket.c
+index 81e69c4..6014d12 100644
+--- a/ext/socket/ipsocket.c
++++ b/ext/socket/ipsocket.c
+@@ -1201,8 +1201,10 @@ fast_fallback_inetsock_cleanup(VALUE v)
+        }
+     }
+ 
++#ifdef HAVE_RB_FD_INIT
+     if (arg->readfds.fdset) rb_fd_term(&arg->readfds);
+     if (arg->writefds.fdset) rb_fd_term(&arg->writefds);
++#endif
+ 
+     if (arg->connection_attempt_fds) {
+         free(arg->connection_attempt_fds);
+diff --git a/ext/socket/option.c b/ext/socket/option.c
+index 0d818d0..90457a1 100644
+--- a/ext/socket/option.c
++++ b/ext/socket/option.c
+@@ -7,7 +7,7 @@ VALUE rb_cSockOpt;
+ #define CAT(x,y) x##y
+ #define XCAT(x,y) CAT(x,y)
+ 
+-#if defined(__linux__) || \
++#if (defined(__linux__) || defined(__wasi__)) || \
+     defined(__GNU__) /* GNU/Hurd */ || \
+     defined(__FreeBSD__) || \
+     defined(__DragonFly__) || \
+diff --git a/ext/socket/raddrinfo.c b/ext/socket/raddrinfo.c
+index d5b4018..1d04be3 100644
+--- a/ext/socket/raddrinfo.c
++++ b/ext/socket/raddrinfo.c
+@@ -317,7 +317,7 @@ nogvl_getaddrinfo(void *arg)
+     int ret;
+     struct getaddrinfo_arg *ptr = arg;
+     ret = getaddrinfo(ptr->node, ptr->service, ptr->hints, ptr->res);
+-#ifdef __linux__
++#if defined(__linux__) || defined(__wasi__)
+     /* On Linux (mainly Ubuntu 13.04) /etc/nsswitch.conf has mdns4 and
+      * it cause getaddrinfo to return EAI_SYSTEM/ENOENT. [ruby-list:49420]
+      */
+@@ -416,7 +416,7 @@ do_getaddrinfo(void *ptr)
+     int err, gai_errno;
+     err = getaddrinfo(arg->node, arg->service, &arg->hints, &arg->ai);
+     gai_errno = errno;
+-#ifdef __linux__
++#if defined(__linux__) || defined(__wasi__)
+     /* On Linux (mainly Ubuntu 13.04) /etc/nsswitch.conf has mdns4 and
+      * it cause getaddrinfo to return EAI_SYSTEM/ENOENT. [ruby-list:49420]
+      */
+@@ -1150,7 +1150,7 @@ rsock_unixaddr(struct sockaddr_un *sockaddr, socklen_t len)
+ socklen_t
+ rsock_unix_sockaddr_len(VALUE path)
+ {
+-#ifdef __linux__
++#if defined(__linux__) || defined(__wasi__)
+     if (RSTRING_LEN(path) == 0) {
+         /* autobind; see unix(7) for details. */
+         return (socklen_t) sizeof(sa_family_t);
+@@ -1165,7 +1165,7 @@ rsock_unix_sockaddr_len(VALUE path)
+     else {
+ #endif
+         return (socklen_t) sizeof(struct sockaddr_un);
+-#ifdef __linux__
++#if defined(__linux__) || defined(__wasi__)
+     }
+ #endif
+ }
+@@ -3115,7 +3115,7 @@ do_fast_fallback_getaddrinfo(void *ptr)
+ 
+     if (err != 0) {
+         err = getaddrinfo(shared->node, shared->service, &entry->hints, &entry->ai);
+-       #ifdef __linux__
++#if defined(__linux__) || defined(__wasi__)
+        /* On Linux (mainly Ubuntu 13.04) /etc/nsswitch.conf has mdns4 and
+         * it cause getaddrinfo to return EAI_SYSTEM/ENOENT. [ruby-list:49420]
+         */
+diff --git a/ext/socket/rubysocket.h b/ext/socket/rubysocket.h
+index b4dcd59..112934b 100644
+--- a/ext/socket/rubysocket.h
++++ b/ext/socket/rubysocket.h
+@@ -488,7 +488,7 @@ NORETURN(void rsock_sys_fail_raddrinfo_or_sockaddr(const char *, VALUE addr, VAL
+  * some OSes may support MSG_DONTWAIT inconsistently depending on socket
+  * type, we only expect Linux to support it consistently for all socket types.
+  */
+-#if defined(MSG_DONTWAIT) && defined(__linux__)
++#if defined(MSG_DONTWAIT) && (defined(__linux__) || defined(__wasi__))
+ #  define MSG_DONTWAIT_RELIABLE 1
+ #else
+ #  define MSG_DONTWAIT_RELIABLE 0
+diff --git a/ext/socket/socket.c b/ext/socket/socket.c
+index 2a8f798..8ad1317 100644
+--- a/ext/socket/socket.c
++++ b/ext/socket/socket.c
+@@ -862,7 +862,7 @@ sock_gethostname(VALUE obj)
+         int e = errno;
+         switch (e) {
+           case ENAMETOOLONG:
+-#ifdef __linux__
++#if defined(__linux__) || defined(__wasi__)
+           case EINVAL:
+             /* glibc before version 2.1 uses EINVAL instead of ENAMETOOLONG */
+ #endif
+diff --git a/ext/socket/unixsocket.c b/ext/socket/unixsocket.c
+index 2ec9376..d440cff 100644
+--- a/ext/socket/unixsocket.c
++++ b/ext/socket/unixsocket.c
+@@ -27,7 +27,7 @@ unixsock_connect_internal(VALUE a)
+ static VALUE
+ unixsock_path_value(VALUE path)
+ {
+-#ifdef __linux__
++#if defined(__linux__) || defined(__wasi__)
+ #define TO_STR_FOR_LINUX_ABSTRACT_NAMESPACE 0
+ 
+     VALUE name = path;
+diff --git a/gc.c b/gc.c
+index 8bbff94..4ecbe19 100644
+--- a/gc.c
++++ b/gc.c
+@@ -19,7 +19,7 @@
+ # include "ruby/ruby.h"
+ #endif
+ 
+-#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
++#if defined(RUBY_WASM_ASYNCIFY)
+ # include "wasm/setjmp.h"
+ # include "wasm/machine.h"
+ #else
+@@ -2200,7 +2200,11 @@ stack_check(rb_execution_context_t *ec, int water_mark)
+ #define stack_check(ec, water_mark) FALSE
+ #endif
+ 
+-#define STACKFRAME_FOR_CALL_CFUNC 2048
++#ifdef __wasi__
++# define STACKFRAME_FOR_CALL_CFUNC 65536
++#else
++# define STACKFRAME_FOR_CALL_CFUNC 2048
++#endif
+ 
+ int
+ rb_ec_stack_check(rb_execution_context_t *ec)
+@@ -2477,7 +2481,7 @@ rb_gc_location(VALUE value)
+     return gc_location_internal(rb_gc_get_objspace(), value);
+ }
+ 
+-#if defined(__wasm__)
++#if defined(__EMSCRIPTEN__) || defined(RUBY_WASM_ASYNCIFY)
+ 
+ 
+ static VALUE *rb_stack_range_tmp[2];
+@@ -2522,7 +2526,7 @@ mark_current_machine_context(const rb_execution_context_t *ec)
+ 
+ # endif
+ 
+-#else // !defined(__wasm__)
++#else
+ 
+ void
+ rb_gc_save_machine_context(void)
+diff --git a/gc/default/default.c b/gc/default/default.c
+index 1bd7352..1574d61 100644
+--- a/gc/default/default.c
++++ b/gc/default/default.c
+@@ -9105,6 +9105,16 @@ gc_compact(VALUE self)
+ #  define gc_compact rb_f_notimplement
+ #endif
+ 
++#ifdef __wasi__
++/* Programs call it when they are ready, to use less memory: that much is possible without moving objects. */
++static VALUE
++gc_start_instead(VALUE self)
++{
++    rb_gc();
++    return Qnil;
++}
++#endif
++
+ #if GC_CAN_COMPILE_COMPACTION
+ struct desired_compaction_pages_i_data {
+     rb_objspace_t *objspace;
+@@ -9403,7 +9413,11 @@ rb_gc_impl_init(void)
+         rb_define_singleton_method(rb_mGC, "verify_compaction_references", gc_verify_compaction_references, -1);
+     }
+     else {
++#ifdef __wasi__
++        rb_define_singleton_method(rb_mGC, "compact", gc_start_instead, 0);
++#else
+         rb_define_singleton_method(rb_mGC, "compact", rb_f_notimplement, 0);
++#endif
+         rb_define_singleton_method(rb_mGC, "auto_compact", rb_f_notimplement, 0);
+         rb_define_singleton_method(rb_mGC, "auto_compact=", rb_f_notimplement, 1);
+         rb_define_singleton_method(rb_mGC, "latest_compact_info", rb_f_notimplement, 0);
+diff --git a/include/ruby/thread_native.h b/include/ruby/thread_native.h
+index 8217a67..73c5b9f 100644
+--- a/include/ruby/thread_native.h
++++ b/include/ruby/thread_native.h
+@@ -42,7 +42,7 @@ typedef pthread_t rb_nativethread_id_t;
+ typedef pthread_mutex_t rb_nativethread_lock_t;
+ typedef pthread_cond_t rb_nativethread_cond_t;
+ 
+-#elif defined(__wasi__) // no-thread platforms
++#elif defined(__wasi__) && !defined(_REENTRANT) // no-thread platforms
+ 
+ typedef struct rb_nativethread_id_t *rb_nativethread_id_t;
+ typedef struct rb_nativethread_lock_t *rb_nativethread_lock_t;
+diff --git a/io.c b/io.c
+index 7a144a1..8d463b0 100644
+--- a/io.c
++++ b/io.c
+@@ -22,7 +22,7 @@
+ 
+ /* non-Linux poll may not work on all FDs */
+ #if defined(HAVE_POLL)
+-# if defined(__linux__)
++# if defined(__linux__) || defined(__wasi__)
+ #   define USE_POLL 1
+ # endif
+ # if defined(__FreeBSD_version) && __FreeBSD_version >= 1100000
+@@ -1311,9 +1311,17 @@ internal_read_func(void *ptr)
+ # define do_write_retry(code) result = code
+ #endif
+ 
++#ifdef __wasi__
++extern bool rb_program_has_effects;
++# define PROGRAM_HAS_EFFECTS() (rb_program_has_effects = true)
++#else
++# define PROGRAM_HAS_EFFECTS() ((void)0)
++#endif
++
+ static VALUE
+ internal_write_func(void *ptr)
+ {
++    PROGRAM_HAS_EFFECTS();
+     struct io_internal_write_struct *iis = ptr;
+     ssize_t result;
+ 
+@@ -1345,6 +1353,7 @@ internal_write_func(void *ptr)
+ static VALUE
+ internal_writev_func(void *ptr)
+ {
++    PROGRAM_HAS_EFFECTS();
+     struct io_internal_writev_struct *iis = ptr;
+     ssize_t result;
+ 
+diff --git a/load.c b/load.c
+index c4a0f80..68913d8 100644
+--- a/load.c
++++ b/load.c
+@@ -17,6 +17,9 @@
+ #include "probes.h"
+ #include "darray.h"
+ #include "ruby/encoding.h"
++#include "verconf.h"
++#define RUBY_REVISION 0
++#include "version.h"
+ #include "ruby/util.h"
+ #include "ractor_core.h"
+ 
+@@ -1175,9 +1178,25 @@ load_ext(VALUE path)
+     return (VALUE)dln_load(RSTRING_PTR(path));
+ }
+ 
++#ifdef __wasi__
++/* The extensions of the distribution are for its processor: the same ones, linked statically, replace them. */
++static const char *
++static_ext_name(const char *path)
++{
++    static const char library[] = RUBY_ARCH_LIB_FOR(RUBY_PLATFORM) "/";
++    static const char gems[] = "/extensions/" RUBY_PLATFORM "/" RUBY_LIB_VERSION "/";
++    if (!strncmp(path, library, sizeof(library) - 1)) return path + sizeof(library) - 1;
++    const char *gem = strstr(path, gems);
++    return gem ? gem + sizeof(gems) - 1 : path;
++}
++#endif
++
+ static bool
+ run_static_ext_init(rb_vm_t *vm, const char *feature)
+ {
++#ifdef __wasi__
++    feature = static_ext_name(feature);
++#endif
+     st_data_t key = (st_data_t)feature;
+     st_data_t init_func;
+ 
+diff --git a/main.c b/main.c
+index bf714a4..b5ddc33 100644
+--- a/main.c
++++ b/main.c
+@@ -43,7 +43,7 @@ rb_main(int argc, char **argv)
+     return ruby_run_node(ruby_options(argc, argv));
+ }
+ 
+-#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
++#if defined(RUBY_WASM_ASYNCIFY)
+ int rb_wasm_rt_start(int (main)(int argc, char **argv), int argc, char **argv);
+ #define rb_main(argc, argv) rb_wasm_rt_start(rb_main, argc, argv)
+ #endif
+diff --git a/process.c b/process.c
+index 9d92773..a6cfe87 100644
+--- a/process.c
++++ b/process.c
+@@ -119,6 +119,10 @@ int initgroups(const char *, rb_gid_t);
+ #include "vm_sync.h"
+ #include "ruby/ractor.h"
+ 
++#ifdef __wasi__
++#include "spawned_child.h"
++#endif
++
+ /* define system APIs */
+ #ifdef _WIN32
+ #undef open
+@@ -493,7 +497,11 @@ parent_redirect_close(int fd)
+ #define redirect_dup2(oldfd, newfd) dup2((oldfd), (newfd))
+ #define redirect_cloexec_dup(oldfd) rb_cloexec_dup(oldfd)
+ #define redirect_cloexec_dup2(oldfd, newfd) rb_cloexec_dup2((oldfd), (newfd))
++#ifdef __wasi__
++#define redirect_close(fd) (spawned_child ? spawned_close(fd) : close_unless_reserved(fd))
++#else
+ #define redirect_close(fd) close_unless_reserved(fd)
++#endif
+ #define parent_redirect_open(pathname, flags, perm) rb_cloexec_open((pathname), (flags), (perm))
+ #define parent_redirect_close(fd) close_unless_reserved(fd)
+ #endif
+@@ -1799,6 +1807,8 @@ proc_exec_sh(const char *str, VALUE envp_str)
+         if (status != -1)
+             exit(status);
+     }
++#elif defined(__wasi__)
++    spawned_shell(str, envp_str ? (char **)RB_IMEMO_TMPBUF_PTR(envp_str) : environ);
+ #else
+     if (envp_str)
+         execle("/bin/sh", "sh", "-c", str, (char *)NULL, RB_IMEMO_TMPBUF_PTR(envp_str)); /* async-signal-safe */
+@@ -3248,6 +3258,9 @@ fd_get_cloexec(int fd, char *errmsg, size_t errmsg_buflen)
+ static int
+ fd_set_cloexec(int fd, char *errmsg, size_t errmsg_buflen)
+ {
++#ifdef __wasi__
++    if (spawned_child) return 0;
++#endif
+ #ifdef F_GETFD
+     int ret = 0;
+     ret = fcntl(fd, F_GETFD); /* async-signal-safe */
+@@ -3271,6 +3284,9 @@ fd_set_cloexec(int fd, char *errmsg, size_t errmsg_buflen)
+ static int
+ fd_clear_cloexec(int fd, char *errmsg, size_t errmsg_buflen)
+ {
++#ifdef __wasi__
++    if (spawned_child) return dup2(fd, fd);
++#endif
+ #ifdef F_GETFD
+     int ret;
+     ret = fcntl(fd, F_GETFD); /* async-signal-safe */
+@@ -4178,6 +4194,19 @@ fork_check_err(struct rb_process_status *status, int (*chfunc)(void*, char *, si
+ 
+     if (status) status->status = 0;
+ 
++#ifdef __wasi__
++    prefork();
++    pid = spawn_child(chfunc, charg, errmsg, errmsg_buflen);
++    if (status) {
++        status->pid = pid;
++        if (pid < 0) {
++            status->error = errno;
++            rb_last_status_set(0x7f << 8, getpid());
++        }
++    }
++    return pid;
++#endif
++
+     if (pipe_nocrash(ep, fds)) return -1;
+ 
+     pid = retry_fork_async_signal_safe(status, ep, chfunc, charg, errmsg, errmsg_buflen, w);
+@@ -4295,7 +4324,7 @@ rb_call_proc__fork(void)
+ }
+ #endif
+ 
+-#if defined(HAVE_WORKING_FORK) && !defined(CANNOT_FORK_WITH_PTHREAD)
++#if defined(HAVE_WORKING_FORK) && !defined(CANNOT_FORK_WITH_PTHREAD) && !defined(__wasi__)
+ /*
+  *  call-seq:
+  *     Process._fork   -> integer
+@@ -8194,6 +8223,41 @@ ruby_real_ms_time(void)
+ }
+ #endif
+ 
++#ifdef __wasi__
++static const struct {
++    int number;
++    clockid_t id;
++} clocks[] = {
++    {0, CLOCK_REALTIME}, {1, CLOCK_MONOTONIC},
++#ifdef CLOCK_PROCESS_CPUTIME_ID
++    {2, CLOCK_PROCESS_CPUTIME_ID},
++#endif
++#ifdef CLOCK_THREAD_CPUTIME_ID
++    {3, CLOCK_THREAD_CPUTIME_ID},
++#endif
++    {4, CLOCK_MONOTONIC}, {5, CLOCK_REALTIME}, {6, CLOCK_MONOTONIC}, {7, CLOCK_MONOTONIC},
++};
++
++static clockid_t
++numbered_clock(int number)
++{
++    for (int i = 0; i < numberof(clocks); i++) {
++        if (clocks[i].number == number) return clocks[i].id;
++    }
++    rb_syserr_fail(EINVAL, "clock_gettime");
++}
++
++static int
++number_of_clock(clockid_t id)
++{
++    int i = 0;
++    while (clocks[i].id != id) i++;
++    return clocks[i].number;
++}
++# define NUM2CLOCKID(x) numbered_clock(NUM2INT(x))
++# define CLOCKID2NUM(x) INT2FIX(number_of_clock(x))
++#endif
++
+ #if defined(NUM2CLOCKID)
+ # define NUMERIC_CLOCKID 1
+ #else
+diff --git a/revision.h b/revision.h
+index 0617104..0e13a65 100644
+--- a/revision.h
++++ b/revision.h
+@@ -1,5 +1,7 @@
+-#define RUBY_REVISION "48857d6f2e"
+-#define RUBY_FULL_REVISION "48857d6f2eaab8fb6dc64d15fc6ff44bf2bd995a"
++#define RUBY_REVISION "c40ddbe5c0"
++#define RUBY_FULL_REVISION "c40ddbe5c0ccc08a53e37c874035ed40b79b6fa2"
++#define RUBY_BRANCH_NAME "master"
++#define RUBY_RELEASE_DATETIME "2026-12-30T17:54:53Z"
+ #define RUBY_RELEASE_YEAR 2026
+-#define RUBY_RELEASE_MONTH 11
+-#define RUBY_RELEASE_DAY 19
++#define RUBY_RELEASE_MONTH 12
++#define RUBY_RELEASE_DAY 31
+diff --git a/ruby.c b/ruby.c
+index a73ba6c..c428bd7 100644
+--- a/ruby.c
++++ b/ruby.c
+@@ -3221,5 +3221,9 @@ ruby_sysinit(int *argc, char ***argv)
+         origarg.argc = *argc;
+         origarg.argv = *argv;
+     }
++#ifdef __wasi__
++    void rb_remember_command(char **argv);
++    rb_remember_command(*argv);
++#endif
+     fill_standard_fds();
+ }
+diff --git a/signal.c b/signal.c
+index 8f18dc2..5e53b56 100644
+--- a/signal.c
++++ b/signal.c
+@@ -626,9 +626,11 @@ ruby_signal(int signum, sighandler_t handler)
+     if (sigaction(signum, &sigact, &old) < 0) {
+         return SIG_ERR;
+     }
++#ifdef SA_SIGINFO
+     if (old.sa_flags & SA_SIGINFO)
+         handler = (sighandler_t)old.sa_sigaction;
+     else
++#endif
+         handler = old.sa_handler;
+     ASSUME(handler != SIG_ERR);
+     return handler;
+diff --git a/spawned_child.h b/spawned_child.h
+new file mode 100644
+index 0000000..97dc31a
+--- /dev/null
++++ b/spawned_child.h
+@@ -0,0 +1,142 @@
++#ifndef RUBY_SPAWNED_CHILD_H
++#define RUBY_SPAWNED_CHILD_H
++
++/* WASI has no fork: what the child would do before its exec is recorded, then given to posix_spawn. */
++
++#include <spawn.h>
++
++#define TEMPORARY_FDS_MAX 16
++
++struct spawned_child {
++    posix_spawn_file_actions_t actions;
++    posix_spawnattr_t attributes;
++    short flags;
++    int temporary_fds[TEMPORARY_FDS_MAX], temporary_count;
++    mode_t umask;
++    bool umask_changed;
++    rb_pid_t pid;
++};
++
++static _Thread_local struct spawned_child *spawned_child;
++
++static int set_blocking(int fd);
++
++static int
++spawned_result(int error)
++{
++    if (!error) return 0;
++    errno = error;
++    return -1;
++}
++
++static int
++spawned_dup(int fd)
++{
++    if (!spawned_child) return dup(fd);
++    if (spawned_child->temporary_count == TEMPORARY_FDS_MAX) return spawned_result(EMFILE);
++    int temporary = fcntl(fd, F_DUPFD_CLOEXEC, 3);
++    if (temporary >= 0) spawned_child->temporary_fds[spawned_child->temporary_count++] = temporary;
++    return temporary;
++}
++
++static int
++spawned_dup2(int fd, int target)
++{
++    if (!spawned_child) return dup2(fd, target);
++    if (target <= STDERR_FILENO) set_blocking(fd);
++    if (fd == target && (fd = spawned_dup(fd)) == -1) return -1;
++    return spawned_result(posix_spawn_file_actions_adddup2(&spawned_child->actions, fd, target));
++}
++
++static int
++spawned_close(int fd)
++{
++    return spawned_result(posix_spawn_file_actions_addclose(&spawned_child->actions, fd));
++}
++
++static int
++spawned_chdir(const char *path)
++{
++    if (!spawned_child) return chdir(path);
++    if (access(path, X_OK)) return -1;
++    return spawned_result(posix_spawn_file_actions_addchdir_np(&spawned_child->actions, path));
++}
++
++static int
++spawned_setpgid(rb_pid_t pid, rb_pid_t group)
++{
++    if (!spawned_child) return setpgid(pid, group);
++    spawned_child->flags |= POSIX_SPAWN_SETPGROUP;
++    return spawned_result(posix_spawnattr_setpgroup(&spawned_child->attributes, group == pid ? 0 : group));
++}
++
++static mode_t
++spawned_umask(mode_t mask)
++{
++    mode_t previous = umask(mask);
++    if (spawned_child) {
++        spawned_child->umask = previous;
++        spawned_child->umask_changed = true;
++    }
++    return previous;
++}
++
++static int
++spawned_execve(const char *path, char *const argv[], char *const envp[])
++{
++    if (!spawned_child) return execve(path, argv, envp);
++    posix_spawnattr_setflags(&spawned_child->attributes, spawned_child->flags);
++    return spawned_result(posix_spawn(&spawned_child->pid, path, &spawned_child->actions, &spawned_child->attributes, argv, envp));
++}
++
++static int
++spawned_shell(const char *command, char *const envp[])
++{
++    char *const argv[] = { (char *)"sh", (char *)"-c", (char *)command, NULL };
++    return spawned_execve("/bin/sh", argv, envp);
++}
++
++int
++rb_spawned_in_terminal(const char *terminal)
++{
++    spawned_child->flags |= POSIX_SPAWN_SETSID;
++    if (spawned_result(posix_spawn_file_actions_addopen(&spawned_child->actions, STDIN_FILENO, terminal, O_RDWR, 0))) return -1;
++    if (spawned_result(posix_spawn_file_actions_adddup2(&spawned_child->actions, STDIN_FILENO, STDOUT_FILENO))) return -1;
++    return spawned_result(posix_spawn_file_actions_adddup2(&spawned_child->actions, STDIN_FILENO, STDERR_FILENO));
++}
++
++static rb_pid_t
++spawn_child(int (*prepare)(void *, char *, size_t), void *argument, char *errmsg, size_t errmsg_buflen)
++{
++    extern bool rb_program_has_effects;
++    rb_program_has_effects = true;
++
++    struct spawned_child child = { .pid = -1 };
++    posix_spawn_file_actions_init(&child.actions);
++    posix_spawnattr_init(&child.attributes);
++
++    spawned_child = &child;
++    prepare(argument, errmsg, errmsg_buflen);
++    spawned_child = NULL;
++
++    int error = errno;
++    if (child.umask_changed) umask(child.umask);
++    for (int i = 0; i < child.temporary_count; i++) close(child.temporary_fds[i]);
++    posix_spawn_file_actions_destroy(&child.actions);
++    posix_spawnattr_destroy(&child.attributes);
++    if (child.pid < 0) errno = error;
++    return child.pid;
++}
++
++#undef dup
++#undef dup2
++#undef chdir
++#define dup(fd) spawned_dup(fd)
++#define dup2(fd, target) spawned_dup2((fd), (target))
++#define chdir(path) spawned_chdir(path)
++#define setpgid(pid, group) spawned_setpgid((pid), (group))
++#define umask(mask) spawned_umask(mask)
++#define execve(path, argv, envp) spawned_execve((path), (argv), (envp))
++#define execv(path, argv) spawned_execve((path), (argv), environ)
++
++#endif
+diff --git a/thread.c b/thread.c
+index bdcfa08..8a58241 100644
+--- a/thread.c
++++ b/thread.c
+@@ -240,7 +240,7 @@ rb_vm_check_ints_blocking(rb_execution_context_t *ec)
+  * would work.
+  */
+ #if defined(HAVE_POLL)
+-#  if defined(__linux__)
++#  if defined(__linux__) || defined(__wasi__)
+ #    define USE_POLL
+ #  endif
+ #  if defined(__FreeBSD_version) && __FreeBSD_version >= 1100000
+@@ -4414,6 +4414,11 @@ rb_thread_fd_select(int max, rb_fdset_t * read, rb_fdset_t * write, rb_fdset_t *
+ 
+ #ifdef USE_POLL
+ 
++#ifdef __wasi__
++# define POLLRDBAND 0
++# define POLLWRBAND 0
++#endif
++
+ /* The same with linux kernel. TODO: make platform independent definition. */
+ #define POLLIN_SET (POLLRDNORM | POLLRDBAND | POLLIN | POLLHUP | POLLERR)
+ #define POLLOUT_SET (POLLWRBAND | POLLWRNORM | POLLOUT | POLLERR)
+diff --git a/thread_none.c b/thread_none.c
+index cd8af75..49f249a 100644
+--- a/thread_none.c
++++ b/thread_none.c
+@@ -15,7 +15,7 @@
+ 
+ #include <time.h>
+ 
+-#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
++#if defined(RUBY_WASM_ASYNCIFY)
+ # include "wasm/machine.h"
+ #endif
+ 
+@@ -140,7 +140,7 @@ ruby_mn_threads_params(void)
+ static int
+ native_thread_init_stack(rb_thread_t *th, void *local_in_parent_frame)
+ {
+-#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
++#if defined(RUBY_WASM_ASYNCIFY)
+     th->ec->machine.stack_start = (VALUE *)rb_wasm_stack_get_base();
+ #endif
+     return 0; // success
+diff --git a/thread_pthread.c b/thread_pthread.c
+index 676ca5a..8795016 100644
+--- a/thread_pthread.c
++++ b/thread_pthread.c
+@@ -44,6 +44,9 @@
+ #if defined __APPLE__
+ # include <AvailabilityMacros.h>
+ #endif
++#ifdef __wasi__
++# include <libraries.h>
++#endif
+ 
+ #if defined(HAVE_SYS_EVENTFD_H) && defined(HAVE_EVENTFD)
+ #  define USE_EVENTFD (1)
+@@ -80,7 +83,7 @@ static const void *const condattr_monotonic = NULL;
+ #endif
+ 
+ #ifndef USE_MN_THREADS
+-  #if defined(__EMSCRIPTEN__) || defined(COROUTINE_PTHREAD_CONTEXT)
++  #if defined(__EMSCRIPTEN__) || defined(__wasi__) || defined(COROUTINE_PTHREAD_CONTEXT)
+     // on __EMSCRIPTEN__ provides epoll* declarations, but no implementations.
+     // on COROUTINE_PTHREAD_CONTEXT, it doesn't worth to use it.
+     #define USE_MN_THREADS 0
+@@ -909,6 +912,10 @@ thread_sched_wait_running_turn(struct rb_thread_sched *sched, rb_thread_t *th, b
+         thread_sched_add_running_thread(sched, th);
+     }
+ 
++#ifdef __wasi__
++    link_missing_libraries();
++#endif
++
+     // VM_ASSERT(ractor_sched_running_threads_contain_p(th->vm, th)); need locking
+     RB_INTERNAL_THREAD_HOOK(RUBY_INTERNAL_THREAD_EVENT_RESUMED, th);
+ }
+@@ -1530,6 +1537,8 @@ get_native_thread_id(void)
+ {
+ #ifdef __linux__
+     return (int)syscall(SYS_gettid);
++#elif defined(__wasi__)
++    return gettid();
+ #elif defined(__FreeBSD__)
+     return pthread_getthreadid_np();
+ #endif
+@@ -1993,6 +2002,9 @@ native_thread_init_main_thread_stack(void *addr)
+         else {
+             space = (size_t)addr - ((size_t)((char *)addr - size) / pagesize + 1) * pagesize;
+         }
++#ifdef __wasi__
++        space = (size_t)addr; /* It is linked with --stack-first. */
++#endif
+         native_main_thread.stack_maxsize = space;
+ #endif
+     }
+@@ -2524,7 +2536,11 @@ ubf_wakeup_thread(rb_thread_t *th)
+ {
+     RUBY_DEBUG_LOG("th:%u thread_id:%p", rb_th_serial(th), (void *)th->nt->thread_id);
+ 
++#ifdef __wasi__
++    tgkill(getpid(), th->nt->tid, SIGVTALRM);
++#else
+     pthread_kill(th->nt->thread_id, SIGVTALRM);
++#endif
+ }
+ 
+ static void
+diff --git a/vm.c b/vm.c
+index 446acd5..378cf9d 100644
+--- a/vm.c
++++ b/vm.c
+@@ -2562,7 +2562,7 @@ static inline VALUE
+ vm_exec_loop(rb_execution_context_t *ec, enum ruby_tag_type state, struct rb_vm_tag *tag, VALUE result);
+ 
+ // for non-Emscripten Wasm build, use vm_exec with optimized setjmp for runtime performance
+-#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
++#if defined(RUBY_WASM_ASYNCIFY)
+ 
+ struct rb_vm_exec_context {
+     rb_execution_context_t *const ec;
+@@ -2590,16 +2590,59 @@ vm_exec_bottom_rescue(void *context)
+ }
+ #endif
+ 
++#ifdef __wasi__
++struct call_on_new_stack {
++    VALUE (*function)(rb_execution_context_t *ec, void *data);
++    rb_execution_context_t *ec;
++    void *data;
++    VALUE result;
++    enum ruby_tag_type state;
++};
++
++static void
++call_on_new_stack(void *data)
++{
++    struct call_on_new_stack *call = data;
++    rb_execution_context_t *ec = call->ec;
++
++    EC_PUSH_TAG(ec);
++    if ((call->state = EC_EXEC_TAG()) == TAG_NONE) {
++        call->result = call->function(ec, call->data);
++    }
++    EC_POP_TAG();
++}
++
++/* The stack of the calls belongs to the engine, which cannot grow it. */
++VALUE
++rb_ec_call_on_new_stack(rb_execution_context_t *ec, VALUE (*function)(rb_execution_context_t *ec, void *data), void *data)
++{
++    struct call_on_new_stack call = { function, ec, data, Qundef, TAG_NONE };
++
++    run_on_new_stack(call_on_new_stack, &call);
++    if (call.state != TAG_NONE) EC_JUMP_TAG(ec, call.state);
++    return call.result;
++}
++
++static VALUE
++vm_exec_on_new_stack(rb_execution_context_t *ec, void *data)
++{
++    return vm_exec(ec);
++}
++#endif
++
+ VALUE
+ vm_exec(rb_execution_context_t *ec)
+ {
++#ifdef __wasi__
++    if (!is_stack_sufficient()) return rb_ec_call_on_new_stack(ec, vm_exec_on_new_stack, NULL);
++#endif
+     VALUE result = Qundef;
+ 
+     EC_PUSH_TAG(ec);
+ 
+     _tag.retval = Qnil;
+ 
+-#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
++#if defined(RUBY_WASM_ASYNCIFY)
+     struct rb_vm_exec_context ctx = {
+         .ec = ec,
+         .tag = &_tag,
+diff --git a/vm_core.h b/vm_core.h
+index 078479a..44c76c3 100644
+--- a/vm_core.h
++++ b/vm_core.h
+@@ -102,13 +102,16 @@ extern int ruby_assert_critical_section_entered;
+ #define RUBY_ASSERT_CRITICAL_SECTION_LEAVE()
+ #endif
+ 
+-#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
++#if defined(RUBY_WASM_ASYNCIFY)
+ # include "wasm/setjmp.h"
+ #else
+ # include <setjmp.h>
+ #endif
++#ifdef __wasi__
++# include <stacks.h>
++#endif
+ 
+-#if defined(__linux__) || defined(__FreeBSD__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__wasi__)
+ # define RB_THREAD_T_HAS_NATIVE_ID
+ #endif
+ 
+@@ -844,7 +847,7 @@ typedef struct rb_vm_struct {
+ #define RUBY_VM_FIBER_MACHINE_STACK_SIZE_MIN  (  16 * 1024 * sizeof(VALUE)) /*   64 KB or  128 KB */
+ #endif
+ 
+-#if __has_feature(memory_sanitizer) || __has_feature(address_sanitizer)
++#if __has_feature(memory_sanitizer) || __has_feature(address_sanitizer) || defined(__wasi__)
+ /* It seems sanitizers consume A LOT of machine stacks */
+ #undef  RUBY_VM_THREAD_MACHINE_STACK_SIZE
+ #define RUBY_VM_THREAD_MACHINE_STACK_SIZE     (1024 * 1024 * sizeof(VALUE))
+@@ -943,7 +946,7 @@ typedef void *rb_jmpbuf_t[5];
+   `RB_VM_TAG_JMPBUF_GET` transforms a `rb_vm_tag_jmpbuf_t` into a
+   `rb_jmpbuf_t` to be passed to `rb_setjmp/rb_longjmp`.
+ */
+-#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
++#if defined(RUBY_WASM_ASYNCIFY)
+ /*
+   WebAssembly target with Asyncify-based SJLJ needs
+   to capture the execution context by unwind/rewind-ing
+@@ -2225,6 +2228,10 @@ void rb_vm_postponed_job_free(void); /* vm_trace.c */
+ size_t rb_vm_memsize_postponed_job_queue(void); /* vm_trace.c */
+ void rb_vm_postponed_job_queue_init(rb_vm_t *vm); /* vm_trace.c */
+ 
++#ifdef __wasi__
++VALUE rb_ec_call_on_new_stack(rb_execution_context_t *ec, VALUE (*function)(rb_execution_context_t *ec, void *data), void *data);
++#endif
++
+ RUBY_SYMBOL_EXPORT_BEGIN
+ 
+ int rb_thread_check_trap_pending(void);
+diff --git a/vm_eval.c b/vm_eval.c
+index f9dae6c..42aca5d 100644
+--- a/vm_eval.c
++++ b/vm_eval.c
+@@ -192,9 +192,29 @@ vm_call_check_arity(struct rb_calling_info *calling, int argc, const VALUE *argv
+ }
+ 
+ /* `ci' should point temporal value (on stack value) */
++#ifdef __wasi__
++struct vm_call0_body_arguments {
++    struct rb_calling_info *calling;
++    const VALUE *argv;
++};
++
++static VALUE
++vm_call0_body_on_new_stack(rb_execution_context_t *ec, void *data)
++{
++    struct vm_call0_body_arguments *arguments = data;
++    return vm_call0_body(ec, arguments->calling, arguments->argv);
++}
++#endif
++
+ static VALUE
+ vm_call0_body(rb_execution_context_t *ec, struct rb_calling_info *calling, const VALUE *argv)
+ {
++#ifdef __wasi__
++    if (!is_stack_sufficient()) {
++        struct vm_call0_body_arguments arguments = { calling, argv };
++        return rb_ec_call_on_new_stack(ec, vm_call0_body_on_new_stack, &arguments);
++    }
++#endif
+     const struct rb_callinfo *ci = calling->cd->ci;
+     const struct rb_callcache *cc = calling->cc;
+     VALUE ret;

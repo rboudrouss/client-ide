@@ -3,7 +3,7 @@ import { nodeFs } from 'unkernel';
 import { startVm } from './vm.mjs';
 
 const [out, guest, tar] = process.argv.slice(2);
-const PACKAGES = ['bash', 'clang22', 'lld22', 'curl', 'dune', 'font-dejavu', 'g++', 'gcompat', 'git', 'libdecor', 'libxcursor', 'libxi', 'libxinerama', 'libxkbcommon', 'libxrandr', 'libxrender', 'make', 'mesa-dri-gallium', 'mesa-egl', 'mesa-gl', 'mesa-gles', 'musl-dev', 'nix', 'nodejs', 'npm', 'ocaml', 'py3-pip', 'python3', 'python3-pyc', 'wayland-libs-cursor', 'wayland-libs-egl', 'xkeyboard-config', 'xwayland', 'xwayland-satellite'];
+const PACKAGES = ['bash', 'clang22', 'lld22', 'curl', 'dune', 'font-dejavu', 'g++', 'gcompat', 'git', 'libdecor', 'libxcursor', 'libxi', 'libxinerama', 'libxkbcommon', 'libxrandr', 'libxrender', 'make', 'mesa-dri-gallium', 'mesa-egl', 'mesa-gl', 'mesa-gles', 'musl-dev', 'nix', 'nodejs', 'npm', 'ocaml', 'py3-pip', 'python3', 'python3-pyc', 'tzdata', 'wayland-libs-cursor', 'wayland-libs-egl', 'xkeyboard-config', 'xwayland', 'xwayland-satellite'];
 const NEVER_TRIMMED = '2100-01-01';
 const EXCLUDED = ['dev', 'mnt', 'proc', 'run', 'sys', 'tmp', 'var/cache/apk'];
 
