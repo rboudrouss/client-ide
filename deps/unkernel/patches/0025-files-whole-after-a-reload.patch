@@ -1,0 +1,7 @@
+--- a/guest/base/initramfs/init
++++ b/guest/base/initramfs/init
+@@ -157,3 +157,3 @@
+ 	d=$found
+-	o=noatime,commit=1
++	o=noatime,commit=1,nodelalloc
+ 	[ "$(cat /sys/class/block/${d#/dev/}/queue/discard_max_bytes 2>/dev/null)" -gt 0 ] 2>/dev/null && o=$o,discard

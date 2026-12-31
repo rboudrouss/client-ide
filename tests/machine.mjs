@@ -72,4 +72,11 @@ await test('a deleted project is empty when it is opened again', async () => {
   await ready(other);
   await expect('ls | grep -c txt', '0\n', other);
 });
+await test('what was just installed is whole after a reload', async () => {
+  await run(other, 'apk add tree');
+  await other.waitForTimeout(2000);
+  await other.reload();
+  await ready(other);
+  await expect('apk add --quiet jq 2>&1; apk info -e tree jq', 'jq\ntree\n', other);
+});
 await finish();
