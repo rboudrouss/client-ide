@@ -7,13 +7,15 @@ const APPLICATIONS = {
   FastAPI: ['main.py', (frame) => frame.getByText('Open /docs to try')],
   Flask: ['app.py', heading('Messages')],
   Laravel: ['web.php', (frame) => frame.getByText('get started')],
+  Rails: ['routes.rb', (frame) => frame.getByText('Rails version')],
   React: ['App.jsx', heading('Hello from React')],
+  Sinatra: ['app.rb', heading('Messages')],
   Slim: ['index.php', heading('Messages')],
   Svelte: ['App.svelte', heading('Hello from Svelte')],
   'Three.js': ['main.js', (frame) => frame.locator('canvas[data-engine^="three"]')],
   Vue: ['App.vue', heading('Hello from Vue')],
 };
-const GENERATED = ['Django', 'Laravel'];
+const GENERATED = ['Django', 'Laravel', 'Rails'];
 const names = process.env.FRAMEWORKS?.split(',') ?? Object.keys(APPLICATIONS);
 const { page, test, until, guestReady, finish } = await openIde({ screenshots: process.argv[2] });
 

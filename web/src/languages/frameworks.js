@@ -3,7 +3,7 @@ import { LANGUAGES } from './list.js';
 const DIRECTORY = './frameworks/';
 const SOURCES = import.meta.glob('./frameworks/**/*', { query: '?raw', import: 'default', eager: true });
 
-const PHP = LANGUAGES.find(({ name }) => name === 'PHP');
+const [PHP, RUBY] = ['PHP', 'Ruby'].map((name) => LANGUAGES.find((language) => language.name === name));
 
 function framework(name, directory, main, { packages = [], extensions = [], modules } = {}) {
   const files = Object.fromEntries(Object.entries(SOURCES)
@@ -22,7 +22,9 @@ export const FRAMEWORKS = [
   framework('FastAPI', 'fastapi', 'main.py', { modules: ['fastapi[standard]'] }),
   framework('Flask', 'flask', 'app.py', { modules: ['flask'] }),
   generated('Laravel', 'hello-laravel/routes/web.php', 'composer create-project laravel/laravel hello-laravel && (cd hello-laravel && php85 artisan serve)', PHP),
+  generated('Rails', 'hello-rails/config/routes.rb', 'gem install rails && rails new hello-rails && (cd hello-rails && bin/rails server)', RUBY),
   framework('React', 'react', 'src/App.jsx'),
+  framework('Sinatra', 'sinatra', 'app.rb', RUBY),
   framework('Slim', 'slim', 'public/index.php', PHP),
   framework('Svelte', 'svelte', 'src/App.svelte', { extensions: ['svelte.svelte-vscode'] }),
   framework('Three.js', 'three', 'src/main.js'),
