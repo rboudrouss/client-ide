@@ -15,7 +15,9 @@ const LOCAL_ADDRESS_START = new RegExp(`^${LOCAL_ADDRESS.source}`);
 const NAMED_PORT = new RegExp(`(?:${LOCAL_ADDRESS.source}|\\bport\\W{1,3}(\\d{2,5})|\\blistening\\b[^\\n]{0,40}?:(\\d{2,5}))\\b`, 'gi');
 const STYLE = /\x1b\[[\d;]*m/g;
 const LISTENING = '0A';
-const MOST_ATTEMPTS = 600;
+const BETWEEN_ATTEMPTS = 500;
+const LONGEST_START = 30_000;
+const LONGEST_INSTALLATION = 300_000;
 const LISTENING_PORTS = 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null';
 
 const previewAddress = (port, path) => new URL(addressOf(MACHINE, port, path), ORIGIN).href;
@@ -62,24 +64,28 @@ const listeningPorts = async (guest) => [...(await listeningSockets(guest)).keys
 
 const openPreview = (port, path = '/') => vscode.commands.executeCommand('simpleBrowser.api.open', vscode.Uri.parse(previewAddress(port, path)), { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
 
-async function socketOf(guest, port, attempts = 10) {
-  for (let attempt = 0; attempt < attempts; attempt++) {
+const announced = new Map();
+const named = new Map();
+
+async function socketOf(guest, port, longest) {
+  named.set(port, Date.now());
+  while (Date.now() - named.get(port) < longest) {
     const socket = (await listeningSockets(guest)).get(port);
     if (socket) return socket;
-    await new Promise((resolve) => { setTimeout(resolve, 500); });
+    await new Promise((resolve) => { setTimeout(resolve, BETWEEN_ATTEMPTS); });
   }
   return undefined;
 }
 
-const announced = new Map();
 let changing = new Set();
 export const expectOtherServers = () => { changing = new Set(announced.keys()); };
 
 async function announce(guest, port) {
+  named.set(port, Date.now());
   const known = announced.get(port);
   if (announced.has(port) && !changing.delete(port)) return;
   announced.set(port, known);
-  const socket = await socketOf(guest, port);
+  const socket = await socketOf(guest, port, LONGEST_START);
   if (socket) announced.set(port, socket);
   else announced.delete(port);
   if (!socket || socket === known) return;
@@ -91,7 +97,7 @@ async function announce(guest, port) {
 
 export async function openPort(guest, port) {
   announced.set(port, undefined);
-  const socket = await socketOf(guest, port, MOST_ATTEMPTS);
+  const socket = await socketOf(guest, port, LONGEST_INSTALLATION);
   if (!socket) return;
   announced.set(port, socket);
   await connect(guest);

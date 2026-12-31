@@ -113,4 +113,11 @@ await test('a server started again is announced again', async () => {
   await page.locator('.notifications-toasts').getByRole('button', { name: 'Open Preview' }).click({ timeout: 30_000 });
   await preview('h1', 'from /data?x=1');
 });
+await test('a server which names its address long before it listens is announced', async () => {
+  await page.locator('.terminal .xterm-screen').first().click();
+  await page.keyboard.press('Control+c');
+  await page.waitForTimeout(500);
+  await page.keyboard.type('echo http://localhost:4568; sleep 9; node -e "http.createServer((_, answer) => answer.end()).listen(4568)"\n');
+  await page.locator('.notifications-toasts').getByText('port 4568').waitFor({ timeout: 30_000 });
+});
 await finish();
