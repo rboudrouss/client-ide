@@ -1,6 +1,7 @@
 import { clearMovedDataDisk, createKernel, dataDiskInfo, migrateDataDisk, resetDataDisk } from 'unkernel/web';
 import { laneSetup, serveWasiPrograms } from 'client-ide-wasi';
 import { createHttpNetwork } from '../network/backend.js';
+import { readingAhead } from '../network/read-ahead.js';
 import { TRUST } from '../network/trust.js';
 import { Nix } from './nix/nix.js';
 import { forgetSources } from './nix/sources.js';
@@ -56,7 +57,7 @@ export async function bootMachine({ isReset, announce, sound, files }) {
   const machine = Promise.withResolvers();
   const nix = new Nix(machine.promise);
   const runner = download(runnerAddress);
-  const [backend, network] = await Promise.all([chooseBackend(isReset, announce), createHttpNetwork(nix.answer, { log: (error) => console.warn(error.message) })]);
+  const [backend, network] = await Promise.all([chooseBackend(isReset, announce), createHttpNetwork(readingAhead(nix.answer), { log: (error) => console.warn(error.message) })]);
   let programs;
   const vm = await createKernel({
     poll: () => programs?.poll(),

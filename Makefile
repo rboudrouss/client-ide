@@ -1461,6 +1461,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	node tests/inert.mjs
 	node tests/persistent-fetch.mjs
 	node tests/npm-registry.mjs
+	node tests/read-ahead.mjs
 	node tests/crypto.mjs $(OUT)
 	node tests/sqlite.mjs $(OUT)
 	node tests/project-store.mjs $(OUT)

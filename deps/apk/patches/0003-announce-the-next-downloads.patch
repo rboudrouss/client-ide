@@ -1,0 +1,74 @@
+--- a/libfetch/fetch.h
++++ b/libfetch/fetch.h
+@@ -179,6 +179,9 @@
+ /* Extra verbosity */
+ extern int		 fetchDebug;
+ 
++/* URLs that are asked next, separated by spaces, for the page that answers */
++extern char		 fetchNext[];
++
+ #if defined(__cplusplus)
+ }
+ #endif
+--- a/libfetch/http.c
++++ b/libfetch/http.c
+@@ -1022,6 +1022,8 @@
+ 			http_cmd(conn, "User-Agent: %s\r\n", _LIBFETCH_VER);
+ 		if (url->offset > 0)
+ 			http_cmd(conn, "Range: bytes=%lld-\r\n", (long long)url->offset);
++		if (fetchNext[0])
++			http_cmd(conn, "Client-Ide-Next: %s\r\n", fetchNext);
+ 		http_cmd(conn, "\r\n");
+ 
+ 		/*
+--- a/src/commit.c
++++ b/src/commit.c
+@@ -13,6 +13,7 @@
+ #include "apk_package.h"
+ #include "apk_solver.h"
+ #include "apk_print.h"
++#include "fetch.h"
+ 
+ #ifdef __linux__
+ static bool running_on_host(void)
+@@ -384,6 +385,32 @@
+ 	return prog.done.packages;
+ }
+ 
++enum { READ_AHEAD = 12 };
++
++char fetchNext[READ_AHEAD * 256];
++
++static void announce_downloads(struct apk_database *db, struct apk_changeset *changeset, struct apk_change *current)
++{
++	struct apk_change *end = &changeset->changes->item[apk_array_len(changeset->changes)];
++	char *at = fetchNext;
++	int fd, announced = 0;
++
++	for (struct apk_change *change = current + 1; change < end && announced < READ_AHEAD; change++) {
++		struct apk_package *pkg = change->new_pkg;
++		struct apk_repository *repo;
++		size_t room = fetchNext + sizeof fetchNext - at;
++
++		if (!pkg || pkg == change->old_pkg || pkg->cached || (pkg->repos & db->local_repos) || !pkg->installed_size) continue;
++		if (!(repo = apk_db_select_repo(db, pkg)) || repo == &db->filename_repository || repo->absolute_pkgname) continue;
++		if (room < 2 || apk_repo_package_url(db, repo, pkg, &fd, at + 1, room - 1) < 0) break;
++		if (at != fetchNext) *at = ' ';
++		else memmove(at, at + 1, strlen(at + 1) + 1);
++		at += strlen(at);
++		announced++;
++	}
++	*at = 0;
++}
++
+ int apk_solver_commit_changeset(struct apk_database *db,
+ 				struct apk_changeset *changeset,
+ 				struct apk_dependency_array *world)
+@@ -487,6 +514,7 @@
+ 			prog.pkg = change->new_pkg ?: change->old_pkg;
+ 			if (change->old_pkg != change->new_pkg || (change->reinstall && pkg_available(db, change->new_pkg))) {
+ 				apk_progress_item_start(&prog.prog, apk_progress_weight(prog.done.bytes, prog.done.packages), change_size(change));
++				announce_downloads(db, changeset, change);
+ 				if (!(db->ctx->flags & APK_SIMULATE))
+ 					r = apk_db_install_pkg(db, change->old_pkg, change->new_pkg, &prog.prog) != 0;
+ 				apk_progress_item_end(&prog.prog);
