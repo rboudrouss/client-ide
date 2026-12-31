@@ -77,9 +77,13 @@ int fchown(int fd, uid_t owner, gid_t group) {
 }
 
 int __wrap_fchmodat(int directory, const char *path, mode_t mode, int flags) {
+  struct stat link;
   if (flags & AT_SYMLINK_NOFOLLOW) {
-    errno = ENOTSUP;
-    return -1;
+    if (fstatat(directory, path, &link, AT_SYMLINK_NOFOLLOW) < 0) return -1;
+    if (S_ISLNK(link.st_mode)) {
+      errno = ENOTSUP;
+      return -1;
+    }
   }
   return checked(ul_call(SYS_fchmodat, ul_imm(linux_directory(directory)), ul_str(path), ul_imm(mode)));
 }
