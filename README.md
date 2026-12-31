@@ -20,12 +20,12 @@ The compilers produce the same files as Alpine's, and `git` and the commands of 
 
 - **Running.** The button at the top of a file runs it in the terminal, after installing its language if needed: the project of Cargo, dune or Go it belongs to, its rule of the `Makefile`, or the file alone, linked with the libraries it includes. An application of FastAPI, Flask, Django, Streamlit or Laravel is served, and starts again when it changes; a file of tests goes to pytest or unittest.
 - **Languages.** `apk add` installs any package of Alpine, which runs emulated. *Languages: Add a Language...*, or the welcome page, installs the tools of one of 48 languages with its extension, and creates an example; `?language=Rust` does it in a new project. An extension brings the tools of its language with it. Rocq needs no tool: the server of its extension, coq-lsp, is already WebAssembly.
-- **Web applications.** *Languages: Add a Web Application...*, the welcome page or `/?language=react` creates an example with Django, Express, FastAPI, Flask, Laravel, React, Slim, Svelte, Three.js or Vue. The Run button of a file installs what its `package.json` needs and starts the project.
+- **Web applications.** *Languages: Add a Web Application...*, the welcome page or `/?language=react` creates an example with Django, Express, FastAPI, Flask, Laravel, Rails, React, Sinatra, Slim, Svelte, Three.js or Vue. The Run button of a file installs what its `package.json` needs and starts the project.
 - **Graphical programs.** A program that opens a window shows it in a tab of the IDE, with keyboard, mouse, clipboard and sound: Qt, GTK, SDL, raylib, Pygame, LÖVE and others through Wayland, Tkinter, Swing and the other X11 programs through Xwayland. The page is the compositor ([wland](https://github.com/pithings/wland)), and OpenGL runs on WebGL. *Languages: Add a Graphical Toolkit...*, or `?language=Raylib`, installs one with an example.
 - **Nix.** A project with a `flake.nix` proposes its development shell. Once loaded, the terminals, the tasks, the language servers and the extensions use its programs and variables, at each opening too, and the status bar tells when the flake has changed since. The *Flake* view of the explorer updates its inputs, and builds and runs its outputs. `nix` is Alpine's, and takes the aarch64 binaries of `cache.nixos.org` as they are. The page downloads and hashes nixpkgs in its place, and mounts it read-only instead of unpacking it: a first `nix flake lock` takes 20 seconds instead of 7 minutes. It shows it `cache.nixos.org` as a directory too, `/run/cache.nixos.org`, whose files it downloads and decompresses as they are read. Nix still checks their signatures and hashes. The 200 MB of a Python and its dependencies come in 13 seconds instead of 37 when they are compressed with xz, in 10 instead of 13 with zstd.
 - **Extensions** come from [Open VSX](https://open-vsx.org). Those written for the desktop run too: Node's modules are implemented over the guest, where they find their files and start their servers. What only exists for Linux, as `ms-python.python`, `golang.go` or `redhat.java` need, runs in the guest.
 - **Web pages.** The *Run* button of an HTML or SVG file shows it beside its source, from the files of the project and without a server. It reloads when a file it uses changes.
-- **Tests.** The tests of JavaScript, Python, Go, PHP and Rust are in the Testing view and in the margin of the editor, found without running anything. Those of JavaScript run with the `vitest`, `jest` or `mocha` of the project, or with `node:test`, those of Python with `pytest` or `unittest`, and those of PHP with PHPUnit. What is not installed is proposed.
+- **Tests.** The tests of JavaScript, Python, Go, PHP, Ruby and Rust are in the Testing view and in the margin of the editor, found without running anything. Those of JavaScript run with the `vitest`, `jest` or `mocha` of the project, or with `node:test`, those of Python with `pytest` or `unittest`, and those of PHP with PHPUnit. What is not installed is proposed.
 - **Notebooks.** `.ipynb` files run in the native Python, without Jupyter: a kernel of 600 lines, `web/src/notebook/kernel.py`, that the page starts when a notebook opens. It has what notebooks use of IPython: rich output, Matplotlib's figures in place, `await`, `!commands`, the usual magics, `input()`, and completion from the live variables. A cell that lacks a module offers to install it, then runs again. A notebook uses the `.venv` of its directory. The question of VS Code on trust only comes for notebooks which contain active content.
 - **Debugging.** F5 on a C, C++, Rust or Zig file compiles it and starts gdb, without any configuration. Python is debugged with `ms-python.python`, and Go with `golang.go`, whose delve is installed at the first use. JavaScript uses `ms-vscode.js-debug`, with Alpine's Node. The other adapters of extensions start in the guest.
 - **Node.** `node` and `npm` run in workers of the browser, on the files of the guest. A native package which also exists in WebAssembly, like Rolldown, Rollup, Lightning CSS and Tailwind's, is replaced by it: Vite starts in 2.3 s instead of 12, and builds a small React project in 3.7 s instead of 29. `CLIENT_IDE_NODE=linux` runs Alpine's Node instead, which is also what happens for the options and the other native packages that need it. The metadata of packages are read ahead, in parallel, and without the fields which an installation ignores (35 of the 39 MB about `vite` are the text of its licence): `npm install` of a React project takes 17 s instead of 40. Keys, signatures and ciphers are computed by Mbed TLS and Monocypher, in WebAssembly.
@@ -45,7 +45,7 @@ Emulated programs that compute a lot are slow: the server of `redhat.java` takes
 
 ## Usage
 
-Needs Node 26+, pnpm, cmake, ninja, rsync, rustup, clang 21+, bc, bison, flex and e2fsprogs, and for the OCaml tools [emsdk](https://github.com/emscripten-core/emsdk) in `~/tools/emsdk` and an opam switch:
+Needs Node 26+, pnpm, cmake, ninja, rsync, rustup, clang 21+, Ruby 3.0+, bc, bison, flex and e2fsprogs, and for the OCaml tools [emsdk](https://github.com/emscripten-core/emsdk) in `~/tools/emsdk` and an opam switch:
 
 ```sh
 opam switch create client-ide --no-switch ocaml-base-compiler.4.14.4
@@ -289,6 +289,31 @@ In seconds, in Chromium 156, for a project that uses serde with its macros, serd
 
 `composer create-project laravel/laravel` takes 27 s, `artisan test` 1 s, and `artisan serve` answers in 30 ms.
 
+## Ruby
+
+`ruby` is the 3.4.13 that Alpine has, with its paths, its gems and the standard library of its package: a copy of `/usr/bin/ruby` is kept as `ruby.emulated`. RubyGems, Bundler, RSpec, Sinatra, Rails and Puma run with it.
+
+- The C extensions of the standard library are inside, with OpenSSL and libyaml.
+- The extensions of gems are compiled in the browser by its own clang, when the gem is installed: `deps/ruby/sdk` has what this needs, with SQLite, libxml2, libxslt, OpenSSL, zlib and libyaml to link with. Those of 35 gems are already compiled for the current version (`deps/ruby/extensions.txt`), nokogiri, sqlite3, puma, ffi, openssl and bootsnap among them. An extension that needs Rust or another library of Linux does not compile.
+- `ffi` and `fiddle` call the C library and the libraries that `wasm-cc -shared` makes, as `ctypes` does in Python.
+- The garbage collector looks for objects on the stack, where WebAssembly does not let it see local variables: `deps/ruby/spill-pointers.mjs` rewrites the program, and each extension, so that the values which may be objects are also in memory during calls.
+- A fiber has its own stack in the engine, and a deep recursion goes on in a new one, so that its limit is that of Ruby: *stack level too deep* is raised after as many calls.
+- There is no `fork`. Puma runs in single mode, and `rails test` in a single process.
+- When a program loads an extension that Alpine has compiled for Linux, the emulated Ruby starts it again, unless it has already printed, written or started something.
+
+| Milliseconds, in Node | Emulated | Native |
+| --- | --- | --- |
+| `ruby -e 1` | 1560 | 240 |
+| Calls: Fibonacci of 30 | 1240 | 143 |
+| Sorting 300,000 numbers, twice | 2474 | 689 |
+| 300,000 strings counted in a hash | 4786 | 269 |
+| 100,000 MD5 and a regular expression | 6465 | 352 |
+| 5,000 objects to JSON and back, 20 times | 3273 | 191 |
+
+`gem install rails` takes 23 s, `rails new` 55 s, and `rails server` answers 2 s after its start, then in 30 ms.
+
+`ruby-lsp` is in the image, with its gems, and starts for the first Ruby file. The Testing view lists the tests of RSpec and Minitest, without running anything, and runs them.
+
 ## Java
 
 Java is Alpine's, emulated. Its archive of classes ready to use is replaced by one that also has those of the compiler (`vm/java-classes.mjs`), for the version of the JDK that was current when the image was built. `java` and `javac` go through a launcher, `guest/java/launcher.c`, that chooses the serial collector, and the fast compiler for short runs, unless the command chooses a collector.
@@ -303,6 +328,8 @@ Java is Alpine's, emulated. Its archive of classes ready to use is replaced by o
 `git` is built from the version that Alpine has, `tests/git/commands.sh` prints the same with both. WebAssembly has no `fork`: `deps/git/patches` starts programs with `posix_spawn`, and the automatic maintenance goes on in the background once it has told `git` that it no longer needs it. The scripts and the rarely used programs of `/usr/libexec/git-core` are still Alpine's.
 
 `git-remote-https` leaves the TLS to the page, as Python does: `deps/curl/page.c` is a TLS library for curl which sends everything in plain text. For another port than 443 or a server of the guest, it hands over to Alpine's.
+
+`curl` is native too, but with a real OpenSSL, so that it reaches any server: `curl --version` takes 0.17 s.
 
 | | Emulated | Native |
 | --- | --- | --- |
