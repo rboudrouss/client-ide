@@ -2,16 +2,16 @@
   "name": "debuggers",
   "publisher": "client-ide",
   "displayName": "Debuggers of the machine",
-  "description": "gdb for C, C++, Rust and Zig, and delve for the Go extension",
+  "description": "gdb for C, C++, Rust and Zig, rdbg for Ruby, and delve for the Go extension",
   "version": "1.0.0",
   "engines": { "vscode": "*" },
   "main": "./main.js",
-  "activationEvents": ["onDebugResolve:gdb"],
+  "activationEvents": ["onDebugResolve:gdb", "onDebugResolve:rdbg"],
   "contributes": {
     "configurationDefaults": {
       "go.alternateTools": { "dlv": "/usr/lib/client-ide/site/extensions/debuggers/dlv.sh" }
     },
-    "breakpoints": [{ "language": "c" }, { "language": "cpp" }, { "language": "d" }, { "language": "nim" }, { "language": "ocaml" }, { "language": "rust" }, { "language": "zig" }],
+    "breakpoints": [{ "language": "c" }, { "language": "cpp" }, { "language": "d" }, { "language": "nim" }, { "language": "ocaml" }, { "language": "ruby" }, { "language": "rust" }, { "language": "zig" }],
     "debuggers": [
       {
         "type": "gdb",
@@ -42,6 +42,32 @@
         ],
         "configurationSnippets": [
           { "label": "gdb: Launch a program", "body": { "name": "Debug", "type": "gdb", "request": "launch", "program": "^\"\\${workspaceFolder}/${1:program}\"", "args": [], "cwd": "^\"\\${workspaceFolder}\"" } }
+        ]
+      },
+      {
+        "type": "rdbg",
+        "label": "Ruby (rdbg)",
+        "languages": ["ruby"],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "command": { "type": "string", "description": "What runs the script, such as bin/rails or rspec.", "default": "ruby" },
+              "script": { "type": "string", "description": "The file to debug.", "default": "${file}" },
+              "args": { "type": "array", "items": { "type": "string" }, "description": "The arguments of the program.", "default": [] },
+              "cwd": { "type": "string", "description": "The directory the program starts in.", "default": "${workspaceFolder}" },
+              "env": { "type": "object", "description": "Environment variables of the program.", "default": {} }
+            }
+          },
+          "attach": {
+            "required": ["debugPort"],
+            "properties": {
+              "debugPort": { "type": "string", "description": "The port or the socket that rdbg --open gives." }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "name": "Debug this file", "type": "rdbg", "request": "launch", "script": "${file}", "args": [] },
+          { "name": "Debug Rails", "type": "rdbg", "request": "launch", "command": "bin/rails", "args": ["server"] }
         ]
       }
     ]

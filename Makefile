@@ -1499,6 +1499,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	OUT=$(OUT) SRC=$(SRC) node tests/typescript.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/debug.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/debug-go.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/debug-ruby.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/debug-node.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/languages.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/live.mjs

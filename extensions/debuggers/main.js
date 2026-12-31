@@ -5,6 +5,7 @@ const { basename, dirname, extname, join } = require('node:path');
 const { setTimeout } = require('node:timers/promises');
 const { promisify } = require('node:util');
 const vscode = require('vscode');
+const ruby = require('./ruby.js');
 
 const run = promisify(execFile);
 const COMPILERS = {
@@ -75,8 +76,9 @@ function closeTerminal({ id }) {
   terminals.delete(id);
 }
 
-exports.activate = ({ subscriptions }) => {
-  subscriptions.push(
+exports.activate = (context) => {
+  ruby.activate(context);
+  context.subscriptions.push(
     vscode.debug.registerDebugConfigurationProvider('gdb', { resolveDebugConfiguration }),
     vscode.debug.registerDebugAdapterDescriptorFactory('gdb', { createDebugAdapterDescriptor }),
     vscode.debug.onDidTerminateDebugSession(closeTerminal),
