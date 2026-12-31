@@ -1,5 +1,5 @@
 import { createAuthority } from './certificates.js';
-import { HttpServer } from './http.js';
+import { ConnectionClosed, HttpServer } from './http.js';
 import { TlsServer } from './tls.js';
 
 const FIRST_ADDRESS = (198 << 24 | 18 << 16 | 1) >>> 0;
@@ -24,7 +24,7 @@ class GuestSocket {
   get output() {
     return {
       write: async (data) => {
-        if (this.#closed) throw new Error('the connection is closed');
+        if (this.#closed) throw new ConnectionClosed('the connection is closed');
         this.#events.onData(data);
         if (this.#paused) await new Promise((resolve) => { this.#resumed.push(resolve); });
       },

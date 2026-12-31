@@ -63,6 +63,8 @@ class Incoming {
   }
 }
 
+export class ConnectionClosed extends Error {}
+
 async function readRequest(incoming, scheme, defaultHost) {
   const head = await incoming.until('\r\n\r\n');
   if (head === undefined) return undefined;
@@ -103,11 +105,15 @@ async function writeResponse(output, { method, keepAlive }, response) {
   if (chunked) await output.write(encode('0\r\n\r\n'));
 }
 
+function ignoreClosed(error) {
+  if (!(error instanceof ConnectionClosed)) throw error;
+}
+
 export class HttpServer {
   #incoming = new Incoming();
 
   constructor({ scheme, host, output, answer }) {
-    this.finished = this.#serve(scheme, host, output, answer).finally(() => output.end());
+    this.finished = this.#serve(scheme, host, output, answer).catch(ignoreClosed).finally(() => output.end());
   }
 
   receive(data) {
