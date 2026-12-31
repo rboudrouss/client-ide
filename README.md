@@ -125,6 +125,7 @@ Whole builds on the same machine, compiling and linking:
 | --- | --- | --- |
 | `cc -O2 hello.c` | 0.80 | 0.15 |
 | `make -j4` of Lua | 374 | 9.3 |
+| `g++` on a file with `<iostream>` | 9.0 | 0.65 |
 | `ocamlopt -c -S` of `camlinternalFormat` and `hashtbl`, from OCaml's standard library | 14.5 | 2.8 |
 | `dune build` of `tests/ocaml/project` | 3.9 | 1.9 |
 | The same when nothing has changed | 0.25 | 0.11 |
