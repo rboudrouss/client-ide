@@ -27,8 +27,10 @@ export async function openIde({ screenshots, ignored } = {}) {
   const page = await openPage();
 
   const showNotifications = async () => {
-    await page.locator('[id="status.notifications"]').click({ timeout: 2000 });
+    const button = page.locator('[id="status.notifications"]');
+    await button.click({ timeout: 2000 });
     console.log('notifications:', await page.locator('.notification-list-item-message').allTextContents());
+    await button.click({ timeout: 2000 });
   };
 
   const test = async (name, action) => {
