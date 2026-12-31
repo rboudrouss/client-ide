@@ -12,6 +12,7 @@ const MACHINE = crypto.getRandomValues(new Uint8Array(4)).toHex();
 const EMPTY = new Set([101, 204, 205, 304]);
 const LOCAL_ADDRESS = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d+)/g;
 const LOCAL_ADDRESS_START = new RegExp(`^${LOCAL_ADDRESS.source}`);
+const NAMED_PORT = new RegExp(`(?:${LOCAL_ADDRESS.source}|\\bport\\W{1,3}(\\d{2,5})|\\blistening\\b[^\\n]{0,40}?:(\\d{2,5}))\\b`, 'gi');
 const STYLE = /\x1b\[[\d;]*m/g;
 const LISTENING = '0A';
 const MOST_ATTEMPTS = 600;
@@ -103,7 +104,7 @@ export async function openPage(guest, path) {
 }
 
 export function announcePorts(guest, output) {
-  for (const [, port] of output.replace(STYLE, '').matchAll(LOCAL_ADDRESS)) announce(guest, Number(port));
+  for (const [, ...ports] of output.replace(STYLE, '').matchAll(NAMED_PORT)) announce(guest, Number(ports.find(Boolean)));
 }
 
 const resolverFor = (guest) => ({
