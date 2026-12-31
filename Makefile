@@ -1500,6 +1500,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	OUT=$(OUT) SRC=$(SRC) node tests/java-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/zig-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/php-ide.mjs
+	OUT=$(OUT) SRC=$(SRC) node tests/ruby-ide.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/ports.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/run-button.mjs
 	OUT=$(OUT) SRC=$(SRC) node tests/frameworks.mjs

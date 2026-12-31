@@ -5,6 +5,7 @@ import { GO_TESTS } from './go.js';
 import { JAVASCRIPT_TESTS } from './javascript.js';
 import { PHP_TESTS } from './php.js';
 import { PYTHON_TESTS } from './python.js';
+import { RUBY_TESTS } from './ruby.js';
 
 const MOST_FILES = 1000;
 const CHANGES_DELAY = 300;
@@ -199,4 +200,4 @@ class TestExplorer {
   }
 }
 
-export const startTests = (guest) => Promise.all([PYTHON_TESTS, GO_TESTS, JAVASCRIPT_TESTS, PHP_TESTS].map((language) => new TestExplorer(guest, language).start()));
+export const startTests = (guest) => Promise.all([PYTHON_TESTS, GO_TESTS, JAVASCRIPT_TESTS, PHP_TESTS, RUBY_TESTS].map((language) => new TestExplorer(guest, language).start()));
