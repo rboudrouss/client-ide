@@ -8,7 +8,7 @@ Early prototype, at [ide.rboud.com](https://ide.rboud.com): VS Code's workbench 
 
 | Language | Programs |
 | --- | --- |
-| C, C++ | clang, lld, clangd (LLVM 22), GCC 15 with binutils |
+| C, C++ | clang, lld, clangd (LLVM 22), GCC 15 with binutils, CMake 4 with ninja (samurai) |
 | Fortran | gfortran 15 |
 | OCaml | the 4.14 compilers, dune, ocamlformat, ocamllsp |
 | Python | CPython 3.14 with its standard library |
@@ -174,7 +174,7 @@ In seconds, on a project of 3900 files of 2 KB in 300 directories, in Chromium 1
 
 ## C and C++
 
-`cc`, `clang`, `lld`, `gcc`, `ld` and the tools for archives are native, and the programs they make are for the guest, which emulates them. `wasm-cc` and `wasm-c++` make programs for the browser itself, with the C library of WASI, what `posix/` adds to it (processes, signals, sockets, terminals) and libc++ with its exceptions. They are ordinary files of the guest that run like any other: `wasm-cc main.c -o main && ./main`, `make CC=wasm-cc CXX=wasm-c++`, `CC=wasm-cc cmake -B build`. The setting `run.toWebAssembly` makes Run File use them.
+`cc`, `clang`, `lld`, `gcc`, `ld`, `make`, `cmake`, `ninja` and the tools for archives are native, and the programs they make are for the guest, which emulates them. `wasm-cc` and `wasm-c++` make programs for the browser itself, with the C library of WASI, what `posix/` adds to it (processes, signals, sockets, terminals) and libc++ with its exceptions. They are ordinary files of the guest that run like any other: `wasm-cc main.c -o main && ./main`, `make CC=wasm-cc CXX=wasm-c++`, `CC=wasm-cc cmake -B build`. The setting `run.toWebAssembly` makes Run File use them.
 
 In milliseconds, in Node 26 on the machine that builds this (2026-12-30), `-O2`:
 

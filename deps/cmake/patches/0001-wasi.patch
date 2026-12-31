@@ -1,0 +1,235 @@
+--- a/Source/CMakeLists.txt
++++ b/Source/CMakeLists.txt
+@@ -29,6 +29,10 @@
+ 
+ set(EXECUTABLE_OUTPUT_PATH ${CMake_BIN_DIR})
+ 
++if(WASI)
++  add_compile_definitions(__linux__ __linux)
++endif()
++
+ if(WIN32)
+   # ensure Unicode friendly APIs are used on Windows
+   add_compile_definitions(UNICODE _UNICODE)
+--- a/Source/cmAffinity.cxx
++++ b/Source/cmAffinity.cxx
+@@ -8,7 +8,9 @@
+ #  ifdef _WIN32
+ #    define CM_HAVE_CPU_AFFINITY
+ #    include <windows.h>
+-#  elif (defined(__linux__) && !defined(__ANDROID__)) || defined(__FreeBSD__)
++#  elif (defined(__linux__) && !defined(__ANDROID__) &&                       \
++         !defined(__wasi__)) ||                                               \
++    defined(__FreeBSD__)
+ #    define CM_HAVE_CPU_AFFINITY
+ #    include <pthread.h>
+ #    include <sched.h>
+--- a/Source/kwsys/CMakeLists.txt
++++ b/Source/kwsys/CMakeLists.txt
+@@ -113,6 +113,10 @@
+ # The project name is that of the specified namespace.
+ project(${KWSYS_NAMESPACE})
+ 
++if(WASI)
++  add_compile_definitions(__linux__ __linux)
++endif()
++
+ # Tell CMake how to follow dependencies of sources in this directory.
+ set_property(DIRECTORY
+   PROPERTY IMPLICIT_DEPENDS_INCLUDE_TRANSFORM
+--- a/Source/kwsys/SystemInformation.cxx
++++ b/Source/kwsys/SystemInformation.cxx
+@@ -261,9 +261,11 @@
+   return a < b ? a : b;
+ }
+ 
++#if !defined(__wasi__)
+ extern "C" {
+ using SigAction = void (*)(int, siginfo_t*, void*);
+ }
++#endif
+ 
+ //  Define SystemInformationImplementation class
+ using DELAY_FUNC = void (*)(unsigned int);
+@@ -951,7 +953,8 @@
+ #endif
+ 
+ // ****************************************************************************
+-#if !defined(_WIN32) && !defined(__MINGW32__) && !defined(__CYGWIN__)
++#if !defined(_WIN32) && !defined(__MINGW32__) && !defined(__CYGWIN__) && \
++  !defined(__wasi__)
+ void StacktraceSignalHandler(int sigNo, siginfo_t* sigInfo,
+                              void* /*sigContext*/)
+ {
+@@ -4047,7 +4050,8 @@
+ */
+ void SystemInformationImplementation::SetStackTraceOnError(int enable)
+ {
+-#if !defined(_WIN32) && !defined(__MINGW32__) && !defined(__CYGWIN__)
++#if !defined(_WIN32) && !defined(__MINGW32__) && !defined(__CYGWIN__) && \
++  !defined(__wasi__)
+   static int saOrigValid = 0;
+   static struct sigaction saABRTOrig;
+   static struct sigaction saSEGVOrig;
+--- a/Utilities/cmlibuv/CMakeLists.txt
++++ b/Utilities/cmlibuv/CMakeLists.txt
+@@ -198,7 +198,16 @@
+     )
+ endif()
+ 
+-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND WASI)
++  list(APPEND uv_headers include/uv/posix.h)
++  list(APPEND uv_defines _GNU_SOURCE)
++  list(APPEND uv_sources
++    src/unix/no-fsevents.c
++    src/unix/no-proctitle.c
++    src/unix/posix-hrtime.c
++    src/unix/posix-poll.c
++    )
++elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+   list(APPEND uv_libraries dl rt)
+   list(APPEND uv_headers
+     include/uv/linux.h
+--- a/Utilities/cmlibuv/include/uv/unix.h
++++ b/Utilities/cmlibuv/include/uv/unix.h
+@@ -50,6 +50,8 @@
+ # if defined(__APPLE__)
+ #  include <TargetConditionals.h>
+ # endif
++#elif defined(__wasi__)
++# include "posix.h"
+ #elif defined(__linux__)
+ # include "linux.h"
+ #elif defined (__MVS__)
+--- a/Utilities/cmlibuv/src/unix/process.c
++++ b/Utilities/cmlibuv/src/unix/process.c
+@@ -36,6 +36,10 @@
+ #include <poll.h>
+ #include <sched.h>
+ 
++#if defined(__wasi__)
++# include <spawn.h>
++#endif
++
+ #if defined(__APPLE__)
+   /* macOS 10.8 and later have a working posix_spawn */
+ # if MAC_OS_X_VERSION_MIN_REQUIRED >= 1080
+@@ -282,7 +286,7 @@
+ }
+ 
+ 
+-#if !(defined(__APPLE__) && (TARGET_OS_TV || TARGET_OS_WATCH))
++#if !defined(__wasi__) && !(defined(__APPLE__) && (TARGET_OS_TV || TARGET_OS_WATCH))
+ /* execvp is marked __WATCHOS_PROHIBITED __TVOS_PROHIBITED, so must be
+  * avoided. Since this isn't called on those targets, the function
+  * doesn't even need to be defined for them.
+@@ -850,6 +854,7 @@
+ }
+ #endif
+ 
++#if !defined(__wasi__)
+ static int uv__spawn_and_init_child_fork(const uv_process_options_t* options,
+                                          int stdio_count,
+                                          int (*pipes)[2],
+@@ -890,7 +895,60 @@
+   /* Fork succeeded, in the parent process */
+   return 0;
+ }
++#endif
+ 
++#if defined(__wasi__)
++static int uv__spawn_and_init_child(
++    uv_loop_t* loop,
++    const uv_process_options_t* options,
++    int stdio_count,
++    int (*pipes)[2],
++    pid_t* pid) {
++  posix_spawn_file_actions_t actions;
++  posix_spawnattr_t attributes;
++  sigset_t signals;
++  int moved[stdio_count];
++  int use_fd;
++  int err;
++  int fd;
++
++  posix_spawn_file_actions_init(&actions);
++  posix_spawnattr_init(&attributes);
++  sigemptyset(&signals);
++  posix_spawnattr_setsigmask(&attributes, &signals);
++  sigfillset(&signals);
++  posix_spawnattr_setsigdefault(&attributes, &signals);
++  posix_spawnattr_setflags(&attributes,
++                           POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF |
++                           (options->flags & UV_PROCESS_DETACHED ? POSIX_SPAWN_SETSID : 0));
++  if (options->cwd != NULL)
++    posix_spawn_file_actions_addchdir_np(&actions, options->cwd);
++
++  for (fd = 0; fd < stdio_count; fd++) {
++    use_fd = pipes[fd][1];
++    /* The others could be replaced before they are duplicated.  */
++    moved[fd] = use_fd >= 0 && use_fd < stdio_count && use_fd != fd ? fcntl(use_fd, F_DUPFD_CLOEXEC, stdio_count) : -1;
++    if (moved[fd] >= 0)
++      use_fd = moved[fd];
++    if (use_fd >= 0 && fd <= 2)
++      uv__nonblock_fcntl(use_fd, 0);
++    if (use_fd == fd)
++      uv__cloexec(fd, 0);
++    else if (use_fd >= 0)
++      posix_spawn_file_actions_adddup2(&actions, use_fd, fd);
++    else if (fd <= 2)
++      posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", fd == 0 ? O_RDONLY : O_RDWR, 0);
++  }
++  err = posix_spawnp(pid, options->file, &actions, &attributes, options->args,
++                     options->env != NULL ? options->env : environ);
++  for (fd = 0; fd < stdio_count; fd++)
++    if (moved[fd] >= 0)
++      uv__close(moved[fd]);
++  posix_spawn_file_actions_destroy(&actions);
++  posix_spawnattr_destroy(&attributes);
++  return UV__ERR(err);
++}
++#else
+ static int uv__spawn_and_init_child(
+     uv_loop_t* loop,
+     const uv_process_options_t* options,
+@@ -995,6 +1053,7 @@
+ 
+   return err;
+ }
++#endif
+ 
+ int uv_spawn(uv_loop_t* loop,
+              uv_process_t* process,
+--- a/Utilities/cmlibuv/src/unix/fs.c
++++ b/Utilities/cmlibuv/src/unix/fs.c
+@@ -88,7 +88,8 @@
+       defined(__MVS__)    || \
+       defined(__NetBSD__) || \
+       defined(__HAIKU__)  || \
+-      defined(__QNX__)
++      defined(__QNX__)    || \
++      defined(__wasi__)
+ # include <sys/statvfs.h>
+ #else
+ # include <sys/statfs.h>
+@@ -683,7 +684,8 @@
+     defined(__MVS__)    || \
+     defined(__NetBSD__) || \
+     defined(__HAIKU__)  || \
+-    defined(__QNX__)
++    defined(__QNX__)    || \
++    defined(__wasi__)
+   struct statvfs buf;
+ 
+   if (0 != statvfs(req->path, &buf))
+@@ -705,7 +707,8 @@
+     defined(__OpenBSD__)  || \
+     defined(__NetBSD__)   || \
+     defined(__HAIKU__)    || \
+-    defined(__QNX__)
++    defined(__QNX__)    || \
++    defined(__wasi__)
+   stat_fs->f_type = 0;  /* f_type is not supported. */
+ #else
+   stat_fs->f_type = buf.f_type;

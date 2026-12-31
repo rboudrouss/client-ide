@@ -5,6 +5,8 @@ PHP=8.5.13-r0
 RUBY=3.4.13-r0
 GCC=15.2.0-r5
 BINUTILS=2.45.1-r1
+CMAKE=4.2.3-r0
+SAMURAI=1.2-r8
 [ "$1" = post-commit ] || exit 0
 
 installed() {
@@ -36,6 +38,8 @@ native gcc gcc $GCC gcc cpp gcov
 native gcc g++ $GCC g++ c++
 native gcc gfortran $GCC gfortran
 native gcc binutils $BINUTILS addr2line ar as c++filt gprof ld ld.bfd nm objcopy objdump ranlib readelf size strings strip
+native cmake cmake $CMAKE cmake ctest cpack
+native cmake samurai $SAMURAI samu
 cd /usr/aarch64-alpine-linux-musl/bin 2>/dev/null && native gcc binutils $BINUTILS ar as ld ld.bfd nm objcopy objdump ranlib readelf strip
 if cd /usr/libexec/gcc/aarch64-alpine-linux-musl/${GCC%-r*} 2>/dev/null; then
   native gcc gcc $GCC cc1 collect2 lto-wrapper lto1

@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go rust zig php ruby curl git apk busybox make gcc sqlite image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go rust zig php ruby curl git apk busybox make gcc cmake sqlite image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go rust zig php ruby curl git apk busybox make gcc sqlite image site
+all: unkernel llvm ocaml python go rust zig php ruby curl git apk busybox make gcc cmake sqlite image site
 
 -include config.mk
 
@@ -286,6 +286,12 @@ mpc_SHA := ab642492f5cf882b74aa0cb730cd410a81edcdbec895183ce930e706c1c759b8
 
 musl_URL := https://musl.libc.org/releases/musl-1.2.6.tar.gz
 musl_SHA := d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
+
+cmake_URL := https://github.com/Kitware/CMake/releases/download/v4.2.3/cmake-4.2.3.tar.gz
+cmake_SHA := 7efaccde8c5a6b2968bad6ce0fe60e19b6e10701a12fce948c2bf79bac8a11e9
+
+samurai_URL := https://github.com/michaelforney/samurai/releases/download/1.2/samurai-1.2.tar.gz
+samurai_SHA := 3b8cf51548dfc49b7efe035e191ff5e1963ebc4fe8f6064a5eefc5343eaf78a5
 
 .PRECIOUS: $(SRC)/%/.fetched
 $(SRC)/%/.fetched:
@@ -1394,6 +1400,28 @@ $(OUT)/gcc/gcc: $(GNU)/gcc/.configured $(GNU)/binutils/.built
 	ln -sf g++ $(@D)/c++
 	cp xgcc $@
 
+cmake: $(OUT)/cmake/cmake $(OUT)/cmake/samu
+
+CMAKE := $(BUILD)/cmake
+CMAKE_PROGRAMS := cmake ctest cpack
+CMAKE_FLAGS = $(LINUX_FLAGS) --target=$(THREADS) -pthread -isystem $(CURDIR)/deps/cmake/include -include cmake_functions.h
+$(OUT)/cmake/cmake: $(SRC)/cmake/.fetched $(wildcard deps/cmake/*.* deps/cmake/include/*) $(LINUX_LIBS)/liblinux.a $(LINUX_LIBS)/libssl.a
+	mkdir -p $(@D) $(CMAKE)
+	$(WASI_CC) $(CMAKE_FLAGS) -c deps/cmake/mkdtemp.c -o $(CMAKE)/mkdtemp.o
+	export CC=$(WASI_CC) CXX=$(SRC)/wasi-sdk/bin/clang++ CFLAGS="$(CMAKE_FLAGS)" CXXFLAGS="$(CMAKE_FLAGS) -fwasm-exceptions"
+	export LDFLAGS="-L$(SYSROOT)/lib/$(THREADS)/eh -L$(LINUX_LIBS) -Wl,--import-memory,--export-memory,--max-memory=4294967296,--strip-all,--stack-first,-z,stack-size=8388608"
+	export LIBS="$(CMAKE)/mkdtemp.o -llinux -lc-printscan-long-double -lsetjmp -lwasi-emulated-mman"
+	cmake --fresh -G Ninja -S $(SRC)/cmake -B $(CMAKE) -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/deps/cmake/toolchain.cmake -DCMAKE_BUILD_TYPE=Release $(foreach language,C CXX,-DCMAKE_$(language)_FLAGS_RELEASE="-O2 -DNDEBUG") \
+	  -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_DATA_DIR=share/cmake -DCMAKE_DOC_DIR=share/doc/cmake $(patsubst %,-D%=OFF,BUILD_TESTING BUILD_CursesDialog CMAKE_USE_SYSTEM_LIBRARIES) \
+	  -DCMAKE_USE_OPENSSL=ON -DOPENSSL_INCLUDE_DIR=$(LINUX_LIBS)/include -DOPENSSL_CRYPTO_LIBRARY=$(LINUX_LIBS)/libcrypto.a -DOPENSSL_SSL_LIBRARY=$(LINUX_LIBS)/libssl.a
+	$(NICE) ninja -C $(CMAKE) -j $(JOBS) $(CMAKE_PROGRAMS)
+	cp $(CMAKE_PROGRAMS:%=$(CMAKE)/bin/%) $(@D)
+
+$(OUT)/cmake/samu: $(SRC)/samurai/.fetched
+	mkdir -p $(@D)
+	$(WASI_CC) -O2 -D_WASI_EMULATED_MMAN $(SRC)/samurai/*.c -Wl,--strip-all,--stack-first,-z,stack-size=1048576 -lwasi-emulated-mman -o $@
+	ln -sf samu $(@D)/ninja
+
 SHELL_OPTIONS := THREADSAFE=0 DQS=0 OMIT_WAL OMIT_LOAD_EXTENSION MAX_MMAP_SIZE=0 ENABLE_FTS3 ENABLE_FTS3_PARENTHESIS ENABLE_FTS4 ENABLE_FTS5 ENABLE_RTREE ENABLE_GEOPOLY \
   ENABLE_COLUMN_METADATA ENABLE_DBSTAT_VTAB ENABLE_DBPAGE_VTAB ENABLE_STMTVTAB ENABLE_BYTECODE_VTAB ENABLE_EXPLAIN_COMMENTS ENABLE_MATH_FUNCTIONS ENABLE_PERCENTILE \
   ENABLE_PREUPDATE_HOOK ENABLE_SESSION ENABLE_STAT4
@@ -1539,7 +1567,7 @@ $(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
 	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
 	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/make $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85 $(OUT)/ruby/ruby $(OUT)/bin/curl $(OUT)/gcc/gcc
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/make $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85 $(OUT)/ruby/ruby $(OUT)/bin/curl $(OUT)/gcc/gcc $(OUT)/cmake/cmake $(OUT)/cmake/samu
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
@@ -1602,6 +1630,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	node tests/busybox.mjs $(OUT)
 	node tests/make.mjs $(OUT)
 	node tests/gcc.mjs $(OUT)
+	node tests/cmake.mjs $(OUT)
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/clangd.mjs $(OUT)
 	node tests/build.mjs $(OUT) $(SRC)
