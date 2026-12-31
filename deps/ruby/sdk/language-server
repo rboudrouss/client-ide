@@ -1,0 +1,6 @@
+#!/bin/sh
+gems=$(dirname "$(readlink -f "$0")")/language-server-gems
+until [ -x /usr/bin/ruby ]; do sleep 1; done
+gemfile=$gems/Gemfile
+[ ! -e Gemfile.lock ] || gemfile=$PWD/Gemfile
+GEM_PATH=$gems: BUNDLE_GEMFILE=$gemfile exec ruby "$gems"/gems/ruby-lsp-*/exe/ruby-lsp

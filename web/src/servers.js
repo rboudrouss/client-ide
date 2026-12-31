@@ -16,4 +16,5 @@ export const GUEST_SERVERS = [
     env: ({ OCAMLLIB = '/usr/lib/ocaml' }) => ({ OCAMLLIB }),
     languages: ['ocaml', 'ocaml.interface', 'ocaml.menhir', 'ocaml.ocamllex'],
   },
+  { name: 'ruby-lsp', command: '/opt/wasm/sdk/ruby/language-server', languages: ['ruby'] },
 ];
