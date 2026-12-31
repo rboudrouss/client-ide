@@ -19,8 +19,10 @@ await test('an edit reaches the guest', async () => {
 });
 
 await test('files survive a reload', async () => {
+  await page.getByRole('treeitem', { name: 'hello.py' }).click();
   await page.waitForTimeout(1000);
   await page.reload();
+  await page.getByRole('tab', { name: 'hello.py' }).waitFor({ timeout: 60_000 });
   await page.getByRole('treeitem', { name: 'hello.ml' }).waitFor({ timeout: 60_000 });
   await guestReady();
   await run('./hello | grep edited', 'reload');
