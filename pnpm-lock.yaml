@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
+  '@codingame/monaco-vscode-xterm-common@41.0.0': 408dad654a12e456929e5590a76e7a7dd90c3b6e93759c999496e665989e85d6
   '@jspm/core@2.1.0': da8b7180ae5ebd5e48dc5116c2c226904dc891f5f4c4fd4896595c5658842222
   wland@0.1.0-261208-e72f4c9: aac16e99fd5666102742835b44943a78dfcf37275503989c91875f3b3aec1cee
 
@@ -2261,7 +2262,7 @@ snapshots:
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
       '@codingame/monaco-vscode-xterm-addons-common': 41.0.0(@xterm/xterm@6.1.0-beta.340)
-      '@codingame/monaco-vscode-xterm-common': 41.0.0
+      '@codingame/monaco-vscode-xterm-common': 41.0.0(patch_hash=408dad654a12e456929e5590a76e7a7dd90c3b6e93759c999496e665989e85d6)
     transitivePeerDependencies:
       - '@xterm/xterm'
 
@@ -2376,7 +2377,7 @@ snapshots:
     transitivePeerDependencies:
       - '@xterm/xterm'
 
-  '@codingame/monaco-vscode-xterm-common@41.0.0':
+  '@codingame/monaco-vscode-xterm-common@41.0.0(patch_hash=408dad654a12e456929e5590a76e7a7dd90c3b6e93759c999496e665989e85d6)':
     dependencies:
       '@codingame/monaco-vscode-api': 41.0.0
       '@codingame/monaco-vscode-xterm-addons-common': 41.0.0(@xterm/xterm@6.1.0-beta.340)

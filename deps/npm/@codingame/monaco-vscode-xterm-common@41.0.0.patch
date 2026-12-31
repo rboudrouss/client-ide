@@ -1,0 +1,31 @@
+diff --git a/vscode/src/vs/workbench/contrib/terminal/browser/terminalInstance.js b/vscode/src/vs/workbench/contrib/terminal/browser/terminalInstance.js
+--- a/vscode/src/vs/workbench/contrib/terminal/browser/terminalInstance.js
++++ b/vscode/src/vs/workbench/contrib/terminal/browser/terminalInstance.js
+@@ -1759,6 +1759,9 @@
+             }
+         });
+     }
++    _relaunchIfUnused() {
++        if (!this._processManager._process?.isInUse) this.relaunch();
++    }
+     relaunch() {
+         const shellLaunchConfig = {
+             ...this._shellLaunchConfig
+@@ -2156,7 +2159,7 @@
+         !this._shellLaunchConfig.isExtensionOwnedTerminal &&
+         !this._shellLaunchConfig.attachPersistentProcess &&
+         !(this._processManager.remoteAuthority && (await this._processManager.getBackendOS()) === OperatingSystem.Windows && this._processManager.processTraits?.windowsPty?.buildNumber && this._processManager.processTraits.windowsPty.buildNumber >= 18309)) {
+-            this.relaunch();
++            this._relaunchIfUnused();
+             return;
+         }
+         const workspaceFolder = getWorkspaceForTerminal(
+@@ -2373,7 +2376,7 @@
+     "_refreshShellIntegrationInfoStatus",
+     null
+ ));
+-TerminalInstance.__decorator = ( __decorate([debounce(1000)], TerminalInstance.prototype, "relaunch", null));
++TerminalInstance.__decorator = ( __decorate([debounce(1000)], TerminalInstance.prototype, "_relaunchIfUnused", null));
+ TerminalInstance.__decorator = ( __decorate([debounce(2000)], TerminalInstance.prototype, "_updateProcessCwd", null));
+ TerminalInstance = TerminalInstance_1 = ( __decorate([( __param(2, IContextKeyService)), ( __param(3, IContextMenuService)), ( __param(4, IInstantiationService)), ( __param(5, ITerminalConfigurationService)), ( __param(6, ITerminalProfileResolverService)), ( __param(7, IPathService)), ( __param(8, IFileService)), ( __param(9, IKeybindingService)), ( __param(10, INotificationService)), ( __param(11, IPreferencesService)), ( __param(12, IViewsService)), ( __param(13, IThemeService)), ( __param(14, IConfigurationService)), ( __param(15, ITerminalLogService)), ( __param(16, IStorageService)), ( __param(17, IAccessibilityService)), ( __param(18, IProductService)), ( __param(19, IQuickInputService)), ( __param(20, IWorkbenchEnvironmentService)), ( __param(21, IWorkspaceContextService)), ( __param(22, IEditorService)), ( __param(23, IWorkspaceTrustRequestService)), ( __param(24, IHistoryService)), ( __param(25, ITelemetryService)), ( __param(26, IOpenerService)), ( __param(27, ICommandService)), ( __param(28, IAccessibilitySignalService)), ( __param(29, IViewDescriptorService))], TerminalInstance));
+ let TerminalInstanceDragAndDropController = class TerminalInstanceDragAndDropController extends Disposable {

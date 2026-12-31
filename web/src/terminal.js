@@ -29,6 +29,7 @@ class GuestProcess extends SimpleTerminalProcess {
   #data;
   #exit = new vscode.EventEmitter();
   onProcessExit = this.#exit.event;
+  isInUse = false;
 
   constructor(id, guest, config, size, data) {
     super(id, id, PROJECT, data.event);
@@ -72,6 +73,7 @@ class GuestProcess extends SimpleTerminalProcess {
       expectOtherServers();
       submitted.fire();
     }
+    this.isInUse ||= data.includes(ENTER) || !(data.startsWith(ERASE_LINE) || data.startsWith(ESCAPE));
     if (data.includes(ENTER) || data.startsWith(ERASE_LINE) || data === INTERRUPT) startedLines.delete(this.id);
     else if (!data.startsWith(ESCAPE)) startedLines.add(this.id);
     (await this.#process.promise).write(data);
