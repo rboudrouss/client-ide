@@ -68,7 +68,7 @@ await check('python3 -m pip install -q --user --break-system-packages --no-warn-
 await test('a script that needs an extension in C runs on Linux', 'cd /tmp && echo "import sys, regex; print(len(regex.findall(str(1), str(1121))), sys.argv[1:])" > matches.py && python3 matches.py a "b c"', "3 ['a', 'b c']\n");
 await test('also in a virtual environment', 'python3 -m venv --without-pip --system-site-packages /tmp/env && . /tmp/env/bin/activate && python -c "import sys, regex; print(sys.prefix)"', '/tmp/env\n');
 await test('and one that calls a library of Linux', 'python3 -c "import ctypes, sys; print(ctypes.CDLL(\'libz.so.1\').compressBound(100) > 100, sys.executable)"', 'True /usr/bin/python3\n');
-await test('a library that was compiled here is called', `cd /tmp && echo 'struct point { double x, y; }; double sum(struct point p, long long n) { return p.x + p.y + n; }' > sum.c && wasm-cc -shared -fPIC -o libsum.so sum.c && python3 -c "
+await test('a library that was compiled here is called', `cd /tmp && echo 'struct point { double x, y; }; double sum(struct point p, long long n) { return p.x + p.y + n; }' > sum.c && /opt/wasm/sdk/bin/wasm-cc -shared -fPIC -o libsum.so sum.c && python3 -c "
 import ctypes, sys
 class Point(ctypes.Structure): _fields_ = [('x', ctypes.c_double), ('y', ctypes.c_double)]
 add = ctypes.CDLL('./libsum.so').sum
