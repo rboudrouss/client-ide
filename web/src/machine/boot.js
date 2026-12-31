@@ -19,10 +19,12 @@ const DISK_NAME = 'client-ide';
 const DISK_SIZE = 32 * 2 ** 30;
 const MOST_CPUS = 4;
 const MOST_MODULES = 64;
+const WAITING_FOR_THE_DISK = { background: 40, most: 60 };
 const SYSTEM_FILES_IN_MEMORY = Math.min(navigator.deviceMemory ?? 8, 8) << 26;
 
 const prepare = (vm) => `
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+  sysctl -q -w vm.dirty_background_ratio=${WAITING_FOR_THE_DISK.background} vm.dirty_ratio=${WAITING_FOR_THE_DISK.most}
   (${updatePackages})
   dd of=/usr/lib/kw/kwwasi.new bs=$4 count=1 iflag=fullblock status=none
   chmod 755 /usr/lib/kw/kwwasi.new
