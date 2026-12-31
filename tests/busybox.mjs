@@ -55,6 +55,7 @@ const COMMANDS = [
   'xz -dc no-such-file',
   'cp words edited && sed -i s/word/WORD/ edited && cat edited',
   'gzip -kf words && gunzip -c words.gz',
+  'gzip -c words | head -c 3000 > cut.gz; gunzip -c cut.gz | md5sum; gunzip -t cut.gz; bzcat cut.gz; tar -xzf cut.gz 2>&1 | tail -n 1; test 1 -eq x; test a -foo b; echo $?',
   'rm -r copied; cp -r /usr/include copied && find copied | sort | head -500 && du -s copied && rm -rf copied && ls copied',
   'cp -a /usr/include kept && stat -c "%a %y %n" kept/linux/a* && rm -r kept',
   'mkdir -p made/deep && ln -s made link && rm -rf link && ls -d made && rm made; rm -f nothing && rm -rf made nothing && rm nothing',

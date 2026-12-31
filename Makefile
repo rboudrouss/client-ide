@@ -1270,9 +1270,9 @@ $(OUT)/rust/cargo: $(BUILD)/rust/.installed $(GIT_LIBS)/libcurl.a $(PYTHON_LIBS)
 	cp $(CARGO_TARGET_DIR)/wasm32-wasip1-threads/release/cargo.wasm $@
 
 BUSYBOX := $(SRC)/busybox
-BUSYBOX_FLAGS = -O2 -fno-strict-aliasing -I$(CURDIR)/deps/busybox/include -I$(CURDIR)/posix -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS -Wno-everything
+BUSYBOX_FLAGS = -O2 -fno-strict-aliasing -I$(CURDIR)/deps/busybox/include -I$(CURDIR)/posix -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS -Wno-everything $(SJLJ)
 BUSYBOX_LINK = $(WASI_CC) -O2 -Wl,--strip-all,-z,stack-size=1048576,--stack-first,--undefined=__main_argc_argv -o $$@ linux.o $$(core-y) $$(libs-y) \
-  -lwasi-emulated-mman -lwasi-emulated-process-clocks
+  -lsetjmp -lwasi-emulated-mman -lwasi-emulated-process-clocks
 
 busybox: $(OUT)/bin/busybox-wasm
 
@@ -1308,7 +1308,7 @@ GNU := $(BUILD)/gnu
 GNU_TARGET := --target=aarch64-alpine-linux-musl
 GNU_FLAGS = $(BUSYBOX_FLAGS) -I$(SRC)/zlib -ffile-prefix-map=$(SRC)/=
 GNU_CC = CC=$(WASI_CC) CXX=$(SRC)/wasi-sdk/bin/clang++ AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib NM=$(SRC)/wasi-sdk/bin/llvm-nm STRIP=true CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++ CFLAGS="$(GNU_FLAGS)" CXXFLAGS="$(GNU_FLAGS)"
-GNU_LINK = -Wl,--strip-all,--stack-first,--undefined=__main_argc_argv,--wrap=__main_argc_argv,-z,stack-size=$(1) -L$(GNU)/lib -llinux -lwasi-emulated-mman -lwasi-emulated-process-clocks
+GNU_LINK = -Wl,--strip-all,--stack-first,--undefined=__main_argc_argv,--wrap=__main_argc_argv,-z,stack-size=$(1) -L$(GNU)/lib -llinux -lsetjmp -lwasi-emulated-mman -lwasi-emulated-process-clocks
 GCC_WITHOUT := -o all-lto-plugin -o all-fixincludes
 GCC_PROGRAMS := cc1 cc1plus f951 lto1 collect2 lto-wrapper gfortran cpp gcov
 gcc: $(OUT)/gcc/gcc
@@ -1367,10 +1367,10 @@ $(GNU)/sysroot/.installed: $(SRC)/musl/.fetched
 $(GNU)/gcc/.configured: $(SRC)/gcc/.fetched $(GNU)/sysroot/.installed $(GNU)/tools/bin/aarch64-alpine-linux-musl-ld $(GNU)/mpc.built $(GNU)/lib/libz.a $(GNU)/lib/liblinux.a
 	mkdir -p $(@D)
 	cd $(@D)
-	GNATBIND=true GNATMAKE=true GDC=true ac_cv_func_popen=no acx_cv_cc_gcc_supports_ada=yes acx_cv_d_compiler_works=yes gcc_cv_as_compress_debug=2 \
+	GNATBIND=true GNATMAKE=true GDC=true acx_cv_cc_gcc_supports_ada=yes acx_cv_d_compiler_works=yes \
 	$(SRC)/gcc/configure $(filter-out --build=% --host=% --with-pkgversion=% $(gcc_VERSION)',$(ALPINE_GCC_OPTIONS)) $(LINUX_HOST) --with-pkgversion='Alpine $(gcc_VERSION)' $(GNU_CC) LDFLAGS="$(call GNU_LINK,33554432)" \
 	  --with-sysroot=/ --with-build-sysroot=$(GNU)/sysroot --with-gmp=$(GNU) --without-isl --disable-bootstrap
-	$(NICE) $(MAKE) -j $(JOBS) $(GCC_WITHOUT) configure-gcc MAKEINFO=true TOPLEVEL_CONFIGURE_ARGUMENTS="/home/buildozer/aports/main/gcc/src/gcc-$(gcc_VERSION)/configure $(ALPINE_GCC_OPTIONS)"
+	ac_cv_func_popen=no $(NICE) $(MAKE) -j $(JOBS) $(GCC_WITHOUT) configure-gcc MAKEINFO=true TOPLEVEL_CONFIGURE_ARGUMENTS="/home/buildozer/aports/main/gcc/src/gcc-$(gcc_VERSION)/configure $(ALPINE_GCC_OPTIONS)"
 	sed -i 's/HAVE_LTO_PLUGIN 0/HAVE_LTO_PLUGIN 2/' gcc/auto-host.h
 	mkdir -p fixincludes
 	touch fixincludes/full-stamp $@
