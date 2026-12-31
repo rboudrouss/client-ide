@@ -5,16 +5,21 @@ import { PROJECT } from './projects/current.js';
 import { projectEnvironment } from './projects/environment.js';
 
 const ENTER = '\r';
+const ESCAPE = '\x1b';
+export const INTERRUPT = '\x03';
+export const ERASE_LINE = '\x15';
 const SHELL = '/bin/bash';
 const SHELLS = ['bash', SHELL];
 const withoutMissing = (env) => Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === 'string'));
 
 const processes = new Map();
+const startedLines = new Set();
 const started = new vscode.EventEmitter();
 const submitted = new vscode.EventEmitter();
 export const onDidStartProcess = started.event;
 export const onDidSubmitLine = submitted.event;
 export const processOf = async (terminal) => processes.get(await terminal.processId);
+export const isLineStarted = async (terminal) => startedLines.has(await terminal.processId);
 
 class GuestProcess extends SimpleTerminalProcess {
   #guest;
@@ -53,6 +58,7 @@ class GuestProcess extends SimpleTerminalProcess {
     await output.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write: (text) => this.#show(text) }));
     const { code } = await ended;
     processes.delete(this.id);
+    startedLines.delete(this.id);
     this.#exit.fire(code);
   }
 
@@ -66,6 +72,8 @@ class GuestProcess extends SimpleTerminalProcess {
       expectOtherServers();
       submitted.fire();
     }
+    if (data.includes(ENTER) || data.startsWith(ERASE_LINE) || data === INTERRUPT) startedLines.delete(this.id);
+    else if (!data.startsWith(ESCAPE)) startedLines.add(this.id);
     (await this.#process.promise).write(data);
   }
 

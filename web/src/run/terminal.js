@@ -1,10 +1,8 @@
 import { getService, IViewsService } from '@codingame/monaco-vscode-api';
 import * as vscode from 'vscode';
 import { PROJECT } from '../projects/current.js';
-import { onDidStartProcess, onDidSubmitLine, processOf } from '../terminal.js';
+import { ERASE_LINE, INTERRUPT, isLineStarted, onDidStartProcess, onDidSubmitLine, processOf } from '../terminal.js';
 
-const INTERRUPT = '\x03';
-const ERASE_LINE = '\x15';
 const LONGEST_END = 3000;
 
 const wait = (milliseconds) => new Promise((resolve) => { setTimeout(resolve, milliseconds); });
@@ -69,10 +67,11 @@ export async function proposeInTerminal(command) {
   if (!vscode.window.activeTerminal) await openFirstTerminal();
   const terminal = vscode.window.activeTerminal;
   terminal.show(true);
+  if (await isLineStarted(terminal)) return;
   const current = { terminal, command };
   proposal = current;
   propose(current);
-  current.process = await processOf(terminal);
+  processOf(terminal).then((process) => { current.process ??= process; });
 }
 
 export async function runInTerminal(vm, command) {

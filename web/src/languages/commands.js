@@ -59,7 +59,7 @@ export async function addLanguage(guest, language) {
     return void proposeInTerminal(language.command);
   }
   await writeExample(language);
-  if (!isPage(language.file) && isRunnable(language.file)) proposeInTerminal(await exampleCommand(language));
+  if (!isPage(language.file) && isRunnable(language.file)) await proposeInTerminal(await exampleCommand(language));
   await openFile(language.file);
   if (isPage(language.file)) await openPage(guest, language.file);
 }
