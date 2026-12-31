@@ -60,6 +60,7 @@ await check(`
     ln -sf /opt/wasm/bin/busybox-wasm /tmp/root$path
   done
   ln -sf /opt/wasm/bin/git /tmp/root/usr/bin/git
+  ln -sf /opt/wasm/bin/make /tmp/root/usr/bin/make
   ln -sf /opt/wasm/bin/curl /tmp/root/usr/bin/curl
   ln -sf /opt/wasm/bin/git-remote-https /tmp/root/usr/libexec/git-core/git-remote-https
   tar -C /tmp/root -cf /mnt/out/${basename(tar)} --sort=name --numeric-owner ${EXCLUDED.map((path) => `--exclude='./${path}/*'`).join(' ')} .

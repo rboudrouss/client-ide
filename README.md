@@ -12,7 +12,7 @@ Early prototype, at [ide.rboud.com](https://ide.rboud.com): VS Code's workbench 
 | OCaml | the 4.14 compilers, dune, ocamlformat, ocamllsp |
 | Python | CPython 3.14 with its standard library |
 | Go | the whole toolchain 1.26, gopls, and the programs it compiles |
-| The system | `git`, `apk`, and `grep`, `sed`, `awk`, `sort`, `find`, `tar`, `gzip`, `sha256sum`, `rm` and 42 others of busybox |
+| The system | `git`, `make`, `apk`, and `grep`, `sed`, `awk`, `sort`, `find`, `tar`, `gzip`, `sha256sum`, `rm` and 42 others of busybox |
 
 The compilers produce the same files as Alpine's, and `git` and the commands of busybox the same output.
 

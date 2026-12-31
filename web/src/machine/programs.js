@@ -4,7 +4,7 @@ import { repeated } from '../network/persistent-fetch.js';
 import { siteAddress } from './delivered.js';
 
 const USED_BY = {
-  c: ['llvm', 'clangd'],
+  c: ['llvm', 'clangd', 'make'],
   go: ['go', 'compile', 'link', 'gopls'],
   ocaml: ['ocamlopt.opt', 'ocamlc.opt', 'dune', 'ocamldep.opt', 'ocamllsp'],
   python: ['python3'],

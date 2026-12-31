@@ -2,9 +2,9 @@ SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 .DELETE_ON_ERROR:
-.PHONY: all unkernel llvm ocaml python go rust zig php ruby curl git apk busybox sqlite image site dev preview test bench bench-browser bench-download container deploy
+.PHONY: all unkernel llvm ocaml python go rust zig php ruby curl git apk busybox make sqlite image site dev preview test bench bench-browser bench-download container deploy
 
-all: unkernel llvm ocaml python go rust zig php ruby curl git apk busybox sqlite image site
+all: unkernel llvm ocaml python go rust zig php ruby curl git apk busybox make sqlite image site
 
 -include config.mk
 
@@ -192,6 +192,9 @@ mbedtls_SHA := 4a11f1777bb95bf4ad96721cac945a26e04bf19f57d905f241fe77ebeddf46d8
 
 busybox_URL := https://busybox.net/downloads/busybox-1.37.0.tar.bz2
 busybox_SHA := 3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
+
+make_URL := https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz
+make_SHA := dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3
 
 bzip2_URL := https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
 bzip2_SHA := ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269
@@ -1265,6 +1268,23 @@ $(OUT)/bin/busybox-wasm: $(BUSYBOX)/.fetched $(POSIX)/.installed $(shell find de
 	  AR=$(SRC)/wasi-sdk/bin/llvm-ar NM=$(SRC)/wasi-sdk/bin/llvm-nm CFLAGS='$(BUSYBOX_FLAGS)' cmd_busybox__='$(BUSYBOX_LINK)' busybox_unstripped
 	cp $(BUSYBOX)/busybox_unstripped $@
 
+GNU_MAKE := $(BUILD)/make
+GNU_MAKE_FLAGS = $(BUSYBOX_FLAGS) -I$(CURDIR)/deps/make/include
+make: $(OUT)/bin/make
+
+$(OUT)/bin/make: $(SRC)/make/.fetched $(POSIX)/.installed $(shell find deps/make -type f) deps/busybox/linux.c
+	mkdir -p $(@D) $(GNU_MAKE)
+	$(WASI_CC) $(GNU_MAKE_FLAGS) -c deps/busybox/linux.c -o $(GNU_MAKE)/linux.o
+	$(WASI_CC) $(GNU_MAKE_FLAGS) -c deps/make/wasi.c -o $(GNU_MAKE)/wasi.o
+	cd $(GNU_MAKE)
+	$(SRC)/make/configure $(LINUX_HOST) --prefix=/usr --disable-nls --disable-load --without-guile --disable-dependency-tracking ac_cv_func_mkstemp=yes \
+	  CC=$(WASI_CC) AR=$(SRC)/wasi-sdk/bin/llvm-ar RANLIB=$(SRC)/wasi-sdk/bin/llvm-ranlib CFLAGS="$(GNU_MAKE_FLAGS)" \
+	  LDFLAGS="-Wl,--strip-all,-z,stack-size=8388608,--stack-first,--undefined=__main_argc_argv" \
+	  LIBS="$(GNU_MAKE)/linux.o $(GNU_MAKE)/wasi.o -lwasi-emulated-mman -lwasi-emulated-process-clocks"
+	$(NICE) $(MAKE) -j $(JOBS) -C lib
+	$(NICE) $(MAKE) -j $(JOBS) make
+	cp make $@
+
 SHELL_OPTIONS := THREADSAFE=0 DQS=0 OMIT_WAL OMIT_LOAD_EXTENSION MAX_MMAP_SIZE=0 ENABLE_FTS3 ENABLE_FTS3_PARENTHESIS ENABLE_FTS4 ENABLE_FTS5 ENABLE_RTREE ENABLE_GEOPOLY \
   ENABLE_COLUMN_METADATA ENABLE_DBSTAT_VTAB ENABLE_DBPAGE_VTAB ENABLE_STMTVTAB ENABLE_BYTECODE_VTAB ENABLE_EXPLAIN_COMMENTS ENABLE_MATH_FUNCTIONS ENABLE_PERCENTILE \
   ENABLE_PREUPDATE_HOOK ENABLE_SESSION ENABLE_STAT4
@@ -1410,7 +1430,7 @@ $(OUT)/guest/nil: $(SRC)/nil/.fetched $(BUILD)/nil/bin/nix
 	PATH=$(BUILD)/nil/bin:$$PATH $(NICE) cargo +$(rust_VERSION) build --release --locked -p nil -j $(JOBS) --target aarch64-unknown-linux-musl --target-dir $(BUILD)/nil/target
 	cp $(BUILD)/nil/target/aarch64-unknown-linux-musl/release/nil $@
 
-$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85 $(OUT)/ruby/ruby $(OUT)/bin/curl
+$(OUT)/programs.json: vm/stubs.mjs vm/stub.mjs $(OUT)/bin/llvm $(OUT)/bin/clangd $(OCAML_TOOLS:%=$(OUT)/bin/%.opt) $(OUT)/bin/ocamllsp $(OUT)/bin/dune $(OUT)/bin/ocamlformat $(OUT)/bin/python3 $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/busybox-wasm $(OUT)/bin/make $(OUT)/bin/git $(OUT)/bin/sqlite3 $(NATIVE_RUST) $(NATIVE_ZIG) $(OUT)/php/php85 $(OUT)/ruby/ruby $(OUT)/bin/curl
 	$(NICE) node vm/stubs.mjs $(OUT)
 
 $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
@@ -1471,6 +1491,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	node tests/project-files.mjs $(OUT) $(BUILD)/tests
 	node tests/system-files.mjs $(OUT)
 	node tests/busybox.mjs $(OUT)
+	node tests/make.mjs $(OUT)
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/clangd.mjs $(OUT)
 	node tests/build.mjs $(OUT) $(SRC)

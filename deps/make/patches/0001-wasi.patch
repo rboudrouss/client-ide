@@ -1,0 +1,49 @@
+--- a/src/dir.c
++++ b/src/dir.c
+@@ -1253,7 +1253,7 @@
+           /* The glob interface wants a 'struct dirent', so mock one up.  */
+           struct dirent *d;
+           size_t len = df->length + 1;
+-          size_t sz = sizeof (*d) - sizeof (d->d_name) + len;
++          size_t sz = offsetof (struct dirent, d_name) + len;
+           if (sz > bufsz)
+             {
+               bufsz *= 2;
+--- a/src/main.c
++++ b/src/main.c
+@@ -1160,11 +1160,11 @@
+     }
+ }
+ 
+-#ifdef MK_OS_ZOS
++#if defined(MK_OS_ZOS) || defined(__wasi__)
+ extern char **environ;
+ #endif
+ 
+-#if defined(_AMIGA) || defined(MK_OS_ZOS)
++#if defined(_AMIGA) || defined(MK_OS_ZOS) || defined(__wasi__)
+ int
+ main (int argc, char **argv)
+ #else
+@@ -1482,7 +1482,7 @@
+      done before $(MAKE) is figured out so its definitions will not be
+      from the environment.  */
+ 
+-#ifdef MK_OS_ZOS
++#if defined(MK_OS_ZOS) || defined(__wasi__)
+   char **envp = environ;
+ #endif
+ 
+--- a/src/makeint.h
++++ b/src/makeint.h
+@@ -832,6 +832,10 @@
+ #include <dmalloc.h>
+ #endif
+ 
++#ifdef __wasi__
++# include "wasi_files.h"
++#endif
++
+ #ifndef initialize_main
+ # ifdef __EMX__
+ #  define initialize_main(pargc, pargv) \
