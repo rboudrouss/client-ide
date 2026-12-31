@@ -162,8 +162,8 @@ await test('functions of the C library and of one compiled here', async () => {
 });
 await test('Bundler, RSpec and Sinatra', async () => {
   await prints(`cd site && bundle init > /dev/null && bundle add sinatra rackup webrick rspec > log 2>&1 && bundle exec rspec`, /20 examples, 0 failures/);
-  await vm.exec('sh', ['-c', 'cd /tmp/ruby/site; GEM_HOME=/tmp/ruby/gems bundle exec ruby app.rb > server.log 2>&1 & sleep 2'], { user: 'user' });
-  await prints('curl -s http://127.0.0.1:4568/hello/ruby', 'hello ruby');
+  await vm.exec('sh', ['-c', 'cd /tmp/ruby/site; GEM_HOME=/tmp/ruby/gems bundle exec ruby app.rb > server.log 2>&1 &'], { user: 'user' });
+  await prints('curl -s --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:4568/hello/ruby', 'hello ruby');
 });
 await test('a gem whose extension is compiled here', async () => {
   await prints('gem install bcrypt -v 3.1.20 > gem.log 2>&1 || cat gem.log', '');
