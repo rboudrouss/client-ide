@@ -77,6 +77,6 @@ await test('what was just installed is whole after a reload', async () => {
   await other.waitForTimeout(2000);
   await other.reload();
   await ready(other);
-  await expect('apk add --quiet jq 2>&1; apk info -e tree jq', 'jq\ntree\n', other);
+  await expect('apk add --quiet jq 2>&1; apk info -e tree jq', 'tree\njq\n', other);
 });
 await finish();
