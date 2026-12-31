@@ -1,0 +1,73 @@
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -313,10 +313,10 @@
+ 	}
+ 
+ 	/** The reply, valid until the next request; undefined: it comes over the connection. */
+-	reply(): Uint8Array | undefined {
++	reply(spin: number): Uint8Array | undefined {
+ 		const answered = () => Atomics.load(this.#ctl, LANE_REP) === this.#seq;
+ 		const start = performance.now();
+-		while (!answered() && performance.now() - start < SPIN_MS) pause?.();
++		while (!answered() && performance.now() - start < spin) pause?.();
+ 		if (!answered()) {
+ 			Atomics.store(this.#ctl, LANE_WANT, this.#seq);
+ 			if (!answered() || Atomics.compareExchange(this.#ctl, LANE_WANT, this.#seq, 0) !== this.#seq) return undefined;
+@@ -362,6 +362,8 @@
+  * adds tens of us to each (numbers in .agents/status.md).
+  */
+ const SPIN_MS = 0.2;
++/** The same, for a process to be made. */
++const SPAWN_SPIN_MS = 1;
+ /** How many times it looks for a reply before it looks at the clock, which is slow too. */
+ const SPINS = 400;
+ const pause: (() => void) | undefined = (Atomics as { pause?: () => void }).pause;
+@@ -1266,15 +1268,15 @@
+ 		if (lane) {
+ 			if (CH_DATA + head.length + more > CH_MAX) return { err: E.NAMETOOLONG, linux: EBIG, data: new Uint8Array() };
+ 			this.#ask(lane, op, head, more, tail);
+-			return this.#reply(lane, ch, ctl);
++			return this.#reply(lane, ch, ctl, op === R_SPAWN_PROC ? SPAWN_SPIN_MS : SPIN_MS);
+ 		}
+ 		if (!channelRoom(ch, head.length + more)) return { err: E.NAMETOOLONG, linux: EBIG, data: new Uint8Array() };
+ 		this.#post(ch, ctl, head, more, tail);
+ 		this.#answered(ctl);
+ 		return toReply(new Uint8Array(ch, CH_DATA, Atomics.load(ctl, CH_LEN)));
+ 	}
+-	#reply(lane: Lane, ch: SharedArrayBuffer, ctl: Int32Array): Reply {
+-		const body = lane.reply();
++	#reply(lane: Lane, ch: SharedArrayBuffer, ctl: Int32Array, spin = SPIN_MS): Reply {
++		const body = lane.reply(spin);
+ 		if (body) return toReply(body);
+ 		this.#post(ch, ctl, new Enc().frame(H_REPLY), 0);
+ 		this.#answered(ctl);
+--- a/guest/src/kwwasi.c
++++ b/guest/src/kwwasi.c
+@@ -565,10 +565,15 @@
+ 	lane_owner = owner;
+ }
+ 
++static void announce(void);
++
+ static void lane_listen(void)
+ {
+-	if (lane && lane->owner == lane_owner)
+-		lane->state = sig_rang ? LANE_ASLEEP : LANE_LISTENING;
++	if (!lane || lane->owner != lane_owner)
++		return;
++	if (sig_rang && !thread_conn)
++		announce();
++	lane->state = LANE_LISTENING;
+ }
+ 
+ /* The request the program puts in the lane within LANE_SPIN_NS; NULL: it will come over the connection. */
+@@ -718,8 +723,8 @@
+ 			sig_new |= bit;
+ 		if (sig_fd >= 0)
+ 			(void)!write(sig_fd, &one, sizeof(one));
++		sig_rang = 1;
+ 	}
+-	sig_rang = 1;
+ 	(void)!write(sig_ev, &one, sizeof(one));
+ 	errno = e;
+ }
