@@ -1,0 +1,207 @@
+--- a/guest/src/kwwasi.c
++++ b/guest/src/kwwasi.c
+@@ -287,6 +287,7 @@
+ #include <sys/epoll.h>
+ #include <sys/eventfd.h>
+ #include <sys/file.h>
++#include <linux/openat2.h>
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
+ #include <sys/resource.h>
+@@ -1332,6 +1333,9 @@
+ 
+ #define ANY 0xffffffffu
+ 
++/* Not Linux's: a list of changes to files in one call (do_changes()). */
++#define KW_CHANGES 0x7000
++
+ /* `cmd`: for this second argument only (ioctl, fcntl). `count`: its result counts the elements of a T_COUNT output that it wrote. */
+ static const struct syscall_rule {
+ 	uint16_t nr;
+@@ -1432,6 +1436,7 @@
+ 	{ SYS_fchownat, 5, 0, ANY, { F, S, I, I, I } },
+ 	{ SYS_mknodat, 4, 0, ANY, { F, S, I, I } },
+ 	{ SYS_mkdirat, 3, 0, ANY, { F, S, I } },
++	{ KW_CHANGES, 4, 0, ANY, { F, INN(2, 1), I, OUT(4) } },
+ 	{ SYS_fsetxattr, 5, 0, ANY, { F, S, INN(3, 1), I, I } },
+ 	{ SYS_fgetxattr, 4, 1, ANY, { F, S, OUTN(3, 1), I } },
+ 	{ SYS_flistxattr, 3, 1, ANY, { F, OUTN(2, 1), I } },
+@@ -1766,6 +1771,166 @@
+ 	return r;
+ }
+ 
++/*
++ * KW_CHANGES: struct change after struct change, each followed by its name and
++ * its data (a file's content; a NUL-terminated path for the others), padded to
++ * 4 bytes. The names are in the directory of the last CH_DIRECTORY, whose path
++ * is below `root` and has no symbolic link (ELOOP), or in `root` before one.
++ * Returns how many were made; when one fails, the rest are not tried and
++ * *error is its errno.
++ */
++enum { CH_DIRECTORY = 1, CH_FILE, CH_SYMLINK, CH_LINK, CH_RENAME, CH_UNLINK, CH_RMDIR, CH_MKDIR };
++
++struct change {
++	uint32_t op, mode, uid, gid; /* uid -1: the owner and the times are left as they are */
++	int64_t mtime;
++	uint32_t name, data; /* bytes */
++};
++
++static int change_attributes(int dir, const char *name, const struct change *c)
++{
++	struct timespec times[2] = { { .tv_sec = c->mtime }, { .tv_sec = c->mtime } };
++
++	if (c->uid == ~0u)
++		return 0;
++	if (fchownat(dir, name, c->uid, c->gid, AT_SYMLINK_NOFOLLOW) < 0)
++		return errno;
++	if (c->op != CH_SYMLINK && (c->mode & 07000) && fchmodat(dir, name, c->mode & 07777, 0) < 0)
++		return errno;
++	if (c->op != CH_SYMLINK && c->op != CH_MKDIR && utimensat(dir, name, times, AT_SYMLINK_NOFOLLOW) < 0)
++		return errno;
++	return 0;
++}
++
++static int change_file(int dir, const char *name, const struct change *c, const uint8_t *data)
++{
++	int fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, c->mode & 07777), e = 0;
++
++	if (fd < 0)
++		return errno;
++	for (uint32_t done = 0; done < c->data && !e;) {
++		ssize_t n = write(fd, data + done, c->data - done);
++
++		if (n < 0)
++			e = errno;
++		else
++			done += n;
++	}
++	if (close(fd) < 0 && !e)
++		e = errno;
++	return e;
++}
++
++static int change_directory(int dir, const char *name, const struct change *c)
++{
++	struct stat st;
++
++	if (mkdirat(dir, name, c->mode & 07777) == 0)
++		return change_attributes(dir, name, c);
++	if (errno != EEXIST)
++		return errno;
++	if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) < 0)
++		return errno;
++	if (!S_ISDIR(st.st_mode) || c->uid == ~0u ||
++		((st.st_mode & 07777) == (c->mode & 07777) && st.st_uid == c->uid && st.st_gid == c->gid))
++		return 0;
++	if (fchownat(dir, name, c->uid, c->gid, AT_SYMLINK_NOFOLLOW) < 0 || fchmodat(dir, name, c->mode & 07777, 0) < 0)
++		return errno;
++	return 0;
++}
++
++static int change_make(int dir, const char *name, const struct change *c, const uint8_t *data)
++{
++	const char *path = (const char *)data;
++
++	switch (c->op) {
++	case CH_FILE:
++		return change_file(dir, name, c, data);
++	case CH_SYMLINK:
++		return symlinkat(path, dir, name) < 0 ? errno : 0;
++	case CH_LINK:
++		return linkat(dir, path, dir, name, 0) < 0 ? errno : 0;
++	}
++	return EINVAL;
++}
++
++static long do_changes(int root, const uint8_t *p, size_t len, int *error)
++{
++	const uint8_t *end = p + len;
++	int dir = root, e = 0;
++	long done = 0;
++
++	for (; p < end && !e; done += !e) {
++		struct change c;
++		const uint8_t *data;
++		const char *name;
++		uint64_t size;
++
++		if ((size_t)(end - p) < sizeof(c)) {
++			e = EINVAL;
++			break;
++		}
++		memcpy(&c, p, sizeof(c));
++		p += sizeof(c);
++		size = (((uint64_t)c.name + 3) & ~3ull) + (((uint64_t)c.data + 3) & ~3ull);
++		name = (const char *)p;
++		data = p + ((c.name + 3) & ~3u);
++		if (size > (uint64_t)(end - p) || !c.name || name[c.name - 1] || (c.op != CH_FILE && c.data && data[c.data - 1]) ||
++			(!c.data && (c.op == CH_SYMLINK || c.op == CH_LINK || c.op == CH_RENAME))) {
++			e = EINVAL;
++			break;
++		}
++		p += size;
++		switch (c.op) {
++		case CH_DIRECTORY: {
++			struct open_how how = {
++				.flags = O_PATH | O_DIRECTORY | O_CLOEXEC,
++				.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_SYMLINKS,
++			};
++			int next = syscall(SYS_openat2, root, *name ? name : ".", &how, sizeof(how));
++
++			if (next < 0) {
++				e = errno;
++				break;
++			}
++			if (dir != root)
++				close(dir);
++			dir = next;
++			break;
++		}
++		case CH_FILE:
++		case CH_SYMLINK:
++		case CH_LINK:
++			e = change_make(dir, name, &c, data);
++			if (e == EEXIST && unlinkat(dir, name, 0) == 0)
++				e = change_make(dir, name, &c, data);
++			if (!e)
++				e = change_attributes(dir, name, &c);
++			break;
++		case CH_RENAME:
++			if (renameat(dir, name, dir, (const char *)data) < 0) {
++				e = errno;
++				unlinkat(dir, name, 0);
++			}
++			break;
++		case CH_UNLINK:
++		case CH_RMDIR:
++			if (unlinkat(dir, name, c.op == CH_RMDIR ? AT_REMOVEDIR : 0) < 0)
++				e = errno;
++			break;
++		case CH_MKDIR:
++			e = change_directory(dir, name, &c);
++			break;
++		default:
++			e = EINVAL;
++		}
++	}
++	if (dir != root)
++		close(dir);
++	*error = e;
++	return done;
++}
++
+ /* R_SYSCALL. The reply has only what the call wrote; a call that fails replies with its errno alone. */
+ static int do_syscall(struct req *r, struct buf *out)
+ {
+@@ -1934,6 +2099,11 @@
+ 		ret = do_lock(nr, fd, cmd == F_SETLKW ? F_SETLK : cmd == F_OFD_SETLKW ? F_OFD_SETLK : cmd, (void *)(uintptr_t)v[2], wait);
+ 		break;
+ 	}
++	case KW_CHANGES:
++		if (!p[1] || !p[3])
++			return EFAULT;
++		ret = do_changes(fd, p[1], v[2], (int *)p[3]);
++		break;
+ 	case SYS_sendmsg:
+ 		ret = do_msg(fd, p, msgn, NULL, v[4]);
+ 		break;

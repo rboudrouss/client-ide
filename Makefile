@@ -1151,13 +1151,13 @@ $(OUT)/sdk/ruby/extensions/.built: vm/ruby-extensions.mjs deps/ruby/extensions.t
 
 APK := $(BUILD)/apk
 APK_SOURCES = $(filter-out %/crypto_openssl.c %/io_url_wget.c %/template.c %/apk-static.c,$(wildcard $(SRC)/apk/src/*.c)) \
-  $(addprefix $(SRC)/apk/,libfetch/common.c libfetch/fetch.c libfetch/http.c portability/qsort_r.c) $(CURDIR)/deps/apk/linux.c \
+  $(addprefix $(SRC)/apk/,libfetch/common.c libfetch/fetch.c libfetch/http.c portability/qsort_r.c) $(CURDIR)/deps/apk/linux.c $(CURDIR)/deps/changes/changes.c \
   $(filter-out %/net_sockets.c %/timing.c %/entropy.c %/entropy_poll.c,$(wildcard $(SRC)/mbedtls/library/*.c)) \
   $(wildcard $(addprefix $(SRC)/zlib/,adler32.c compress.c crc32.c deflate.c inf*.c trees.c uncompr.c zutil.c) $(addprefix $(SRC)/zstd/lib/,common/*.c compress/*.c decompress/*.c))
 APK_FLAGS = -O2 -std=gnu11 -w -D_GNU_SOURCE -D_WASI_EMULATED_MMAN -include linux_functions.h \
   -DAPK_VERSION=\"3.0.15\" -DAPK_CONFIG_ARCH=\"aarch64\" -DHAVE_ZSTD -DZSTD_DISABLE_ASM -DHAVE_UNISTD_H \
   $(addprefix -DNEED_,GETRANDOM MEMFD_CREATE MKNODAT QSORT_R UNSHARE) -DMBEDTLS_CONFIG_FILE=\"$(CURDIR)/deps/apk/mbedtls.h\" \
-  $(addprefix -I,$(APK) deps/apk/include posix $(SRC)/mbedtls/include $(addprefix $(SRC)/apk/,portability libfetch src) $(SRC)/zlib $(SRC)/zstd/lib)
+  $(addprefix -I,$(APK) deps/apk/include deps/changes posix $(SRC)/mbedtls/include $(addprefix $(SRC)/apk/,portability libfetch src) $(SRC)/zlib $(SRC)/zstd/lib)
 APK_WRAPPED := fchownat mkdirat mknodat
 
 apk: $(OUT)/programs/apk
@@ -1169,7 +1169,7 @@ $(APK)/lua: $(SRC)/lua/.fetched
 $(APK)/help.h: $(SRC)/apk/.fetched $(APK)/lua
 	LUA_PATH="$(SRC)/apk/src/?.lua" $(APK)/lua $(SRC)/apk/src/genhelp.lua $(SRC)/apk/doc/apk*.8.scd > $@
 
-$(OUT)/programs/apk: $(foreach name,apk mbedtls zlib zstd,$(SRC)/$(name)/.fetched) $(APK)/help.h $(POSIX)/.installed $(shell find deps/apk -type f)
+$(OUT)/programs/apk: $(foreach name,apk mbedtls zlib zstd,$(SRC)/$(name)/.fetched) $(APK)/help.h $(POSIX)/.installed $(shell find deps/apk deps/changes -type f)
 	mkdir -p $(APK)/objects $(@D)
 	objects=()
 	for source in $(APK_SOURCES); do
