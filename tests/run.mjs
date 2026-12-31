@@ -8,6 +8,7 @@ const FILES = {
   'installed/package.json': '{ "scripts": { "start": "vite" }, "dependencies": { "vue": "3" } }', 'installed/node_modules/.modules.yaml': '',
   'bare/package.json': '{ "type": "module" }',
   'blog/composer.json': '', 'blog/artisan': '', 'blog/vendor/autoload.php': '', 'slim/composer.json': '',
+  'site/Gemfile': '', 'rails/Gemfile': '', 'rails/bin/rails': '',
   'module/go.mod': '', 'environment/.venv/pyvenv.cfg': '',
 };
 const readFile = async (path) => FILES[path] ?? Promise.reject(new Error(path));
@@ -47,6 +48,13 @@ const EXPECTED = [
   ['slim/public/index.php', '', '(cd slim && composer install && php85 -S localhost:8000 -t public)', 'composer'],
   ['slim/tests/ATest.php', 'class ATest extends TestCase {}', '(cd slim && composer install && php85 vendor/bin/phpunit tests/ATest.php)', 'composer'],
   ['blog/routes/web.php', '', '(cd blog && php85 artisan serve)', 'php85'],
+  ['hello.rb', 'puts 1', 'ruby hello.rb', 'ruby'],
+  ['test/test_a.rb', 'class ATest < Minitest::Test', 'ruby -Ilib -Itest test/test_a.rb', 'ruby'],
+  ['site/app.rb', 'require "sinatra"', '(cd site && (bundle check > /dev/null || bundle install) && bundle exec ruby app.rb)', 'bundle'],
+  ['site/config.ru', 'run Site', '(cd site && (bundle check > /dev/null || bundle install) && bundle exec rackup config.ru)', 'bundle'],
+  ['site/spec/a_spec.rb', '', '(cd site && (bundle check > /dev/null || bundle install) && bundle exec rspec spec/a_spec.rb)', 'bundle'],
+  ['rails/config/routes.rb', '', '(cd rails && (bundle check > /dev/null || bundle install) && bin/rails server)', 'bundle'],
+  ['rails/test/models/a_test.rb', 'class ATest < ActiveSupport::TestCase', '(cd rails && (bundle check > /dev/null || bundle install) && bin/rails test test/models/a_test.rb)', 'bundle'],
   ['blog/tests/ATest.php', 'class ATest extends TestCase {}', '(cd blog && php85 artisan test tests/ATest.php)', 'php85'],
   ['hello.ha', '', 'LD=/usr/bin/ld hare run hello.ha', 'hare'],
   ['hello.v', 'Theorem a : True.', 'rocq compile hello.v', 'rocq'],

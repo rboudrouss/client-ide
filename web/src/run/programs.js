@@ -77,6 +77,21 @@ async function php(source) {
   return from(root, composer !== undefined && loader === undefined ? `composer install && ${command}` : command);
 }
 
+function rubyCommand({ path, name, text, isRails, hasGemfile }) {
+  const bundled = hasGemfile ? 'bundle exec ' : '';
+  if (/_spec$/.test(name)) return `${bundled}rspec ${path}`;
+  if (/^test_|_test$/.test(name) && /\bTest(Case)?\b|\bdescribe\b/.test(text)) return isRails ? `bin/rails test ${path}` : `${bundled}ruby -Ilib -Itest ${path}`;
+  if (isRails) return 'bin/rails server';
+  return `${bundled}${/\.ru$/.test(path) ? 'rackup' : 'ruby'} ${path}`;
+}
+
+async function ruby(source) {
+  const root = await source.above('Gemfile');
+  const rails = root === undefined ? undefined : await source.read(root, 'bin/rails');
+  const command = rubyCommand({ ...source, path: quoted(relative(root ?? '.', source.file)), isRails: rails !== undefined, hasGemfile: root !== undefined });
+  return root === undefined ? command : from(root, `(bundle check > /dev/null || bundle install) && ${command}`);
+}
+
 const IN_BROWSER = /\b(document|window)\.|\bfrom\s+['"][^'"]+\.(vue|svelte|jsx|tsx|css)['"]/;
 const INSTALLED = ['.package-lock.json', '.modules.yaml', '.yarn-state.yml', '.yarn-integrity'];
 
@@ -151,7 +166,7 @@ const PROGRAMS = {
   py: python,
   r: interpreted('Rscript'),
   raku: interpreted('raku'),
-  rb: interpreted('ruby'),
+  rb: ruby,
   rkt: interpreted('racket'),
   rs: inProject('Cargo.toml', 'cargo run', (source) => compiled('rustc')({ ...source, toWebAssembly: false })),
   scm: interpreted('guile'),
@@ -169,7 +184,7 @@ const PROGRAMS = {
   vue: inBrowser,
   zig: interpreted('zig run'),
 };
-const SAME = { bash: 'sh', cbl: 'cob', cjs: 'js', cxx: 'cpp', ex: 'exs', f: 'f90', f95: 'f90', gv: 'dot', mts: 'ts', cts: 'ts', ss: 'scm' };
+const SAME = { bash: 'sh', cbl: 'cob', cjs: 'js', cxx: 'cpp', ex: 'exs', f: 'f90', f95: 'f90', gv: 'dot', mts: 'ts', cts: 'ts', ru: 'rb', ss: 'scm' };
 
 const languageOf = (path) => {
   const extension = extname(path).slice(1).toLowerCase();
@@ -195,7 +210,7 @@ const BUNDLED = /<script[^>]*\ssrc=["'](\/src\/|[^"']+\.(jsx|tsx?|mts)["'])/;
 export const isBundled = (text) => BUNDLED.test(text);
 
 export function programOf(command) {
-  const words = command.replace(/^\(cd \S+ && /, '').split(' ');
+  const words = command.replace(/^\(cd \S+ && /, '').replace(/^\(/, '').split(' ');
   return words.find((word) => !word.includes('='));
 }
 

@@ -145,7 +145,7 @@ export const LANGUAGES = [
     content: 'Theorem hello : forall n : nat, n + 0 = n.\nProof.\n  intros n.\n  induction n as [| n IH].\n  - reflexivity.\n  - simpl. rewrite IH. reflexivity.\nQed.\n',
   },
   {
-    name: 'Ruby', ids: ['ruby'], packages: ['ruby'], extensions: [], file: 'hello.rb',
+    name: 'Ruby', ids: ['ruby'], packages: ['ruby', 'ruby-bundler'], extensions: [], file: 'hello.rb',
     content: 'puts "Hello from Ruby"\n',
   },
   {
