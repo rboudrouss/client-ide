@@ -93,7 +93,7 @@ index 58e91694..3f90ca92 100644
  
  ZEND_API bool zend_call_stack_get(zend_call_stack *stack);
 diff --git a/Zend/zend_fibers.c b/Zend/zend_fibers.c
-index 8c3a080f..2b75d0e7 100644
+index 8c3a080f..85e40581 100644
 --- a/Zend/zend_fibers.c
 +++ b/Zend/zend_fibers.c
 @@ -246,14 +246,19 @@ static zend_fiber_stack *zend_fiber_stack_allocate(size_t size)
@@ -293,14 +293,52 @@ index b298aa29..64c8d369 100644
  #else
  # define PHP_OS_FAMILY			"Unknown"
 diff --git a/main/php_ini.c b/main/php_ini.c
-index 67c93d01..ad4b9104 100644
+index 67c93d01..d22d9c01 100644
 --- a/main/php_ini.c
 +++ b/main/php_ini.c
-@@ -325,6 +325,12 @@ static void php_load_zend_extension_cb(void *arg)
+@@ -318,6 +318,33 @@ static void php_load_php_extension_cb(void *arg)
+ }
+ /* }}} */
+ 
++#ifdef __wasi__
++extern zend_extension xdebug_zend_extension_entry;
++
++static bool is_xdebug(const char *filename)
++{
++	const char *slash = strrchr(filename, '/');
++	const char *name = slash ? slash + 1 : filename;
++	return !strcmp(name, "xdebug") || !strcmp(name, "xdebug." PHP_SHLIB_SUFFIX);
++}
++
++static void load_xdebug(void)
++{
++	if (!zend_get_extension(xdebug_zend_extension_entry.name)) {
++		zend_register_extension(&xdebug_zend_extension_entry, NULL);
++	}
++}
++
++static bool has_xdebug_mode(void)
++{
++	char *mode = getenv("XDEBUG_MODE");
++	if (!mode || !*mode) {
++		cfg_get_string("xdebug.mode", &mode);
++	}
++	return mode && *mode && strcmp(mode, "off");
++}
++#endif
++
+ /* {{{ php_load_zend_extension_cb */
+ #ifdef HAVE_LIBDL
+ static void php_load_zend_extension_cb(void *arg)
+@@ -325,6 +352,16 @@ static void php_load_zend_extension_cb(void *arg)
  	char *filename = *((char **) arg);
  	const size_t length = strlen(filename);
  
 +#ifdef __wasi__
++	if (is_xdebug(filename)) {
++		load_xdebug();
++		return;
++	}
 +	if (php_has_extension(filename)) {
 +		return;
 +	}
@@ -309,6 +347,18 @@ index 67c93d01..ad4b9104 100644
  #ifndef PHP_WIN32
  	(void) length;
  #endif
+@@ -748,6 +785,11 @@ void php_shutdown_config(void)
+ void php_ini_register_extensions(void)
+ {
+ 	zend_llist_apply(&extension_lists.engine, php_load_zend_extension_cb);
++#ifdef __wasi__
++	if (has_xdebug_mode()) {
++		load_xdebug();
++	}
++#endif
+ 	zend_llist_apply(&extension_lists.functions, php_load_php_extension_cb);
+ 
+ 	zend_llist_destroy(&extension_lists.engine);
 diff --git a/sapi/cli/php_cli.c b/sapi/cli/php_cli.c
 index baf88b5a..2aebcc4f 100644
 --- a/sapi/cli/php_cli.c

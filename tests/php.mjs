@@ -38,6 +38,22 @@ try { (new Deep)->a; } catch (Error $error) { echo get_class($error), ': ', $err
 const LOG = `<?php require 'vendor/autoload.php';
 $log = new Monolog\\Logger('log'); $log->pushHandler(new Monolog\\Handler\\StreamHandler('php://stdout')); $log->info('hello');
 `;
+const DEBUGGER = `<?php
+$client = stream_socket_accept(stream_socket_server('tcp://127.0.0.1:9003'), 20);
+$ask = function (string $command) use ($client) {
+  static $id = 0;
+  fwrite($client, $command . ' -i ' . ++$id . chr(0));
+  do {
+    $answer = stream_get_line($client, 65536, chr(0));
+  } while (!str_contains($answer, 'transaction_id="' . $id . '"'));
+  return $answer;
+};
+$ask('breakpoint_set -t line -f file:///tmp/php/debugged.php -n 3');
+preg_match('/lineno="(\\d+)"/', $ask('run'), $line);
+preg_match('/<!\\[CDATA\\[(\\d+)/', $ask('property_get -n answer'), $value);
+echo $value[1], ' at ', $line[1], "\\n";
+$ask('run');
+`;
 
 const { backend, certificate } = await createHttpNetwork(({ method, url, headers, body }) => fetch(url, { method, headers, body, duplex: 'half' }), { log: (error) => console.log('tls:', error.message) });
 const { vm, run, check } = await startVm({ out, net: backend, certificate, packages: ['php85', 'composer'], memoryMiB: 1024 });
@@ -81,6 +97,12 @@ await test('an extension that only Alpine has', async () => {
   await check('apk add php85-gmp', { user: 'root' });
   await prints(`php85 -r 'echo gmp_strval(gmp_pow(2, 70));'`, '1180591620717411303424');
   await check('apk del php85-gmp', { user: 'root' });
+});
+await test('Xdebug, when it is asked for', async () => {
+  await prints('php85 -m | grep -ci xdebug; for asked in -dxdebug.mode=debug -dzend_extension=xdebug.so; do php85 $asked -m | grep -ci xdebug; done', '0\n2\n2\n', 0);
+  await check('cat > /tmp/php/debugged.php; cat > /tmp/php/debugger.php <<"END"\n' + DEBUGGER + 'END', { input: '<?php\n$answer = 6 * 7;\necho $answer;\n' });
+  await prints('{ php85 debugger.php & }; sleep 1; XDEBUG_MODE=debug php85 -dxdebug.start_with_request=yes debugged.php; wait', '42 at 3\n42');
+  await prints(`XDEBUG_MODE=coverage php85 -r 'xdebug_start_code_coverage(); include "debugged.php"; echo json_encode(xdebug_get_code_coverage()["/tmp/php/debugged.php"]);'`, '42{"2":1,"3":1,"4":1}');
 });
 await test('Composer', () => prints('composer require -n --no-progress monolog/monolog && php85 log.php', /log\.INFO: hello/));
 await test('speed', async () => {

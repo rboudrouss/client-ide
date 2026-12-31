@@ -1,0 +1,182 @@
+--- a/src/base/base.c
++++ b/src/base/base.c
+@@ -1553,7 +1553,7 @@
+ 
+ 	if (Z_TYPE_P(code) == IS_LONG) {
+ 		if (Z_LVAL_P(code) != 0) {
+-			code_str = xdebug_sprintf("%lu", Z_LVAL_P(code));
++			code_str = xdebug_sprintf(ZEND_LONG_FMT, Z_LVAL_P(code));
+ 		}
+ 	} else if (Z_TYPE_P(code) != IS_STRING) {
+ 		code_str = xdstrdup("");
+--- a/src/debugger/com.c
++++ b/src/debugger/com.c
+@@ -462,7 +462,7 @@
+ 		char *pseudo_hostname = resolve_pseudo_hosts(XINI_DBG(client_host));
+ 
+ 		if (pseudo_hostname) {
+-			xdebug_str_add_fmt(connection_attempts, "%s:%ld (through xdebug.client_host/xdebug.client_port, from %s)", pseudo_hostname, XINI_DBG(client_port), XINI_DBG(client_host));
++			xdebug_str_add_fmt(connection_attempts, "%s:" ZEND_LONG_FMT " (through xdebug.client_host/xdebug.client_port, from %s)", pseudo_hostname, XINI_DBG(client_port), XINI_DBG(client_host));
+ 			xdebug_log(XLOG_CHAN_DEBUG, XLOG_INFO, "Connecting to resolved address/port: %s:%ld.", pseudo_hostname, (long int) XINI_DBG(client_port));
+ 
+ 			XG_DBG(context).socket = xdebug_create_socket(pseudo_hostname, XINI_DBG(client_port), XINI_DBG(connect_timeout_ms));
+@@ -470,7 +470,7 @@
+ 			return;
+ 		}
+ 
+-		xdebug_str_add_fmt(connection_attempts, "%s:%ld (through xdebug.client_host/xdebug.client_port)", XINI_DBG(client_host), XINI_DBG(client_port));
++		xdebug_str_add_fmt(connection_attempts, "%s:" ZEND_LONG_FMT " (through xdebug.client_host/xdebug.client_port)", XINI_DBG(client_host), XINI_DBG(client_port));
+ 		xdebug_log(XLOG_CHAN_DEBUG, XLOG_INFO, "Connecting to configured address/port: %s:%ld.", XINI_DBG(client_host), (long int) XINI_DBG(client_port));
+ 
+ 		XG_DBG(context).socket = xdebug_create_socket(XINI_DBG(client_host), XINI_DBG(client_port), XINI_DBG(connect_timeout_ms));
+@@ -488,7 +488,7 @@
+ 	}
+ 
+ 	if (!remote_addr) {
+-		xdebug_str_add_fmt(connection_attempts, "%s:%ld (fallback through xdebug.client_host/xdebug.client_port)", XINI_DBG(client_host), XINI_DBG(client_port));
++		xdebug_str_add_fmt(connection_attempts, "%s:" ZEND_LONG_FMT " (fallback through xdebug.client_host/xdebug.client_port)", XINI_DBG(client_host), XINI_DBG(client_port));
+ 		xdebug_log_ex(XLOG_CHAN_DEBUG, XLOG_WARN, "HDR", "Could not discover client host through HTTP headers, connecting to configured address/port: %s:%ld.", XINI_DBG(client_host), (long int) XINI_DBG(client_port));
+ 
+ 		XG_DBG(context).socket = xdebug_create_socket(XINI_DBG(client_host), XINI_DBG(client_port), XINI_DBG(connect_timeout_ms));
+@@ -502,14 +502,14 @@
+ 		cp_found = 1;
+ 	}
+ 
+-	xdebug_str_add_fmt(connection_attempts, "%s:%ld (from %s HTTP header)", Z_STRVAL_P(remote_addr), XINI_DBG(client_port), header);
++	xdebug_str_add_fmt(connection_attempts, "%s:" ZEND_LONG_FMT " (from %s HTTP header)", Z_STRVAL_P(remote_addr), XINI_DBG(client_port), header);
+ 	xdebug_log(XLOG_CHAN_DEBUG, XLOG_INFO, "Client host discovered through HTTP header, connecting to %s:%ld.", Z_STRVAL_P(remote_addr), (long int) XINI_DBG(client_port));
+ 	xdfree(header);
+ 
+ 	XG_DBG(context).socket = xdebug_create_socket(Z_STRVAL_P(remote_addr), XINI_DBG(client_port), XINI_DBG(connect_timeout_ms));
+ 
+ 	if (XG_DBG(context).socket < 0) {
+-		xdebug_str_add_fmt(connection_attempts, ", %s:%ld (fallback through xdebug.client_host/xdebug.client_port)", XINI_DBG(client_host), XINI_DBG(client_port));
++		xdebug_str_add_fmt(connection_attempts, ", %s:" ZEND_LONG_FMT " (fallback through xdebug.client_host/xdebug.client_port)", XINI_DBG(client_host), XINI_DBG(client_port));
+ 		xdebug_log_ex(XLOG_CHAN_DEBUG, XLOG_WARN, "CON", "Could not connect to client host discovered through HTTP headers, connecting to configured address/port: %s:%ld.", XINI_DBG(client_host), (long int) XINI_DBG(client_port));
+ 
+ 		XG_DBG(context).socket = xdebug_create_socket(XINI_DBG(client_host), XINI_DBG(client_port), XINI_DBG(connect_timeout_ms));
+--- a/src/lib/usefulstuff.c
++++ b/src/lib/usefulstuff.c
+@@ -552,13 +552,13 @@
+ 				}	break;
+ 
+ 				case 't': { /* timestamp (in seconds) */
+-					xdebug_str_add_fmt(&fname, "%lu", xdebug_get_nanotime() / NANOS_IN_SEC);
++					xdebug_str_add_fmt(&fname, "%" PRIu64, xdebug_get_nanotime() / NANOS_IN_SEC);
+ 				}	break;
+ 
+ 				case 'u': { /* timestamp (in microseconds) */
+ 					uint64_t nanotime = xdebug_get_nanotime();
+ 
+-					xdebug_str_add_fmt(&fname, "%lu.%06d",
++					xdebug_str_add_fmt(&fname, "%" PRIu64 ".%06" PRIu64,
+ 						nanotime / NANOS_IN_SEC,
+ 						(nanotime % NANOS_IN_SEC) / NANOS_IN_MICROSEC
+ 					);
+--- a/src/lib/var_export_html.c
++++ b/src/lib/var_export_html.c
+@@ -309,7 +309,7 @@
+ 			char *type_name;
+ 
+ 			type_name = (char *) zend_rsrc_list_get_rsrc_type(Z_RES_P(*struc));
+-			xdebug_str_add_fmt(str, "<b>resource</b>(<i>%ld</i><font color='%s'>,</font> <i>%s</i>)", Z_RES_P(*struc)->handle, COLOR_RESOURCE, type_name ? type_name : "Unknown");
++			xdebug_str_add_fmt(str, "<b>resource</b>(<i>" ZEND_LONG_FMT "</i><font color='%s'>,</font> <i>%s</i>)", Z_RES_P(*struc)->handle, COLOR_RESOURCE, type_name ? type_name : "Unknown");
+ 			break;
+ 		}
+ 
+@@ -427,7 +427,7 @@
+ 			char *type_name;
+ 
+ 			type_name = (char *) zend_rsrc_list_get_rsrc_type(Z_RES_P(*struc));
+-			xdebug_str_add_fmt(str, "<font color='%s'>resource(%ld, %s)</font>", COLOR_RESOURCE, Z_RES_P(*struc)->handle, type_name ? type_name : "Unknown");
++			xdebug_str_add_fmt(str, "<font color='%s'>resource(" ZEND_LONG_FMT ", %s)</font>", COLOR_RESOURCE, Z_RES_P(*struc)->handle, type_name ? type_name : "Unknown");
+ 			break;
+ 		}
+ 
+--- a/src/lib/var_export_line.c
++++ b/src/lib/var_export_line.c
+@@ -93,7 +93,7 @@
+ 			xdebug_str_free(property_name);
+ 			xdfree(prop_class_name);
+ 		} else {
+-			xdebug_str_add_fmt(str, "public $%d = ", index_key);
++			xdebug_str_add_fmt(str, "public $" ZEND_ULONG_FMT " = ", index_key);
+ 		}
+ 		xdebug_var_export_line(zv, str, level + 2, debug_zval, options);
+ 		xdebug_str_add_literal(str, "; ");
+@@ -334,7 +334,7 @@
+ 			char *type_name;
+ 
+ 			type_name = (char *) zend_rsrc_list_get_rsrc_type(Z_RES_P(*struc));
+-			xdebug_str_add_fmt(str, "resource(%ld) of type (%s)", Z_RES_P(*struc)->handle, type_name ? type_name : "Unknown");
++			xdebug_str_add_fmt(str, "resource(" ZEND_LONG_FMT ") of type (%s)", Z_RES_P(*struc)->handle, type_name ? type_name : "Unknown");
+ 			break;
+ 		}
+ 
+@@ -425,7 +425,7 @@
+ 			char *type_name;
+ 
+ 			type_name = (char *) zend_rsrc_list_get_rsrc_type(Z_RES_P(*struc));
+-			xdebug_str_add_fmt(str, "resource(%ld) of type (%s)", Z_RES_P(*struc)->handle, type_name ? type_name : "Unknown");
++			xdebug_str_add_fmt(str, "resource(" ZEND_LONG_FMT ") of type (%s)", Z_RES_P(*struc)->handle, type_name ? type_name : "Unknown");
+ 			break;
+ 		}
+ 
+--- a/src/lib/var_export_text.c
++++ b/src/lib/var_export_text.c
+@@ -297,7 +297,7 @@
+ 
+ 					if (ce->enum_backing_type == IS_LONG) {
+ 						xdebug_str_add_fmt(
+-							str, " : %s%s%s(%s%d%s)",
++							str, " : %s%s%s(%s" ZEND_LONG_FMT "%s)",
+ 							ANSI_COLOR_BOLD, "int", ANSI_COLOR_RESET,
+ 							ANSI_COLOR_LONG, Z_LVAL_P(value), ANSI_COLOR_RESET
+ 						);
+@@ -359,7 +359,7 @@
+ 
+ 			type_name = (char *) zend_rsrc_list_get_rsrc_type(Z_RES_P(*struc));
+ 			xdebug_str_add_fmt(
+-				str, "%sresource%s(%s%ld%s) of type (%s)",
++				str, "%sresource%s(%s" ZEND_LONG_FMT "%s) of type (%s)",
+ 				ANSI_COLOR_BOLD, ANSI_COLOR_BOLD_OFF,
+ 				ANSI_COLOR_RESOURCE, Z_RES_P(*struc)->handle, ANSI_COLOR_RESET, type_name ? type_name : "Unknown"
+ 			);
+@@ -465,7 +465,7 @@
+ 			char *type_name;
+ 
+ 			type_name = (char *) zend_rsrc_list_get_rsrc_type(Z_RES_P(*struc));
+-			xdebug_str_add_fmt(str, "resource(%s%ld%s) of type (%s)", ANSI_COLOR_LONG, Z_RES_P(*struc)->handle, ANSI_COLOR_RESET, type_name ? type_name : "Unknown");
++			xdebug_str_add_fmt(str, "resource(%s" ZEND_LONG_FMT "%s) of type (%s)", ANSI_COLOR_LONG, Z_RES_P(*struc)->handle, ANSI_COLOR_RESET, type_name ? type_name : "Unknown");
+ 			break;
+ 		}
+ 
+--- a/src/lib/var_export_xml.c
++++ b/src/lib/var_export_xml.c
+@@ -376,7 +376,7 @@
+ 			{
+ 				char       *tmp_formatted_prop;
+ 
+-				tmp_formatted_prop = xdebug_sprintf(XDEBUG_INT_FMT, (*item)->index_key);
++				tmp_formatted_prop = xdebug_sprintf(XDEBUG_INT_FMT, (zend_long) (*item)->index_key);
+ 				tmp_name = xdebug_str_create_from_char(tmp_formatted_prop);
+ 
+ 				add_xml_attribute_or_element(options, node, "name", 4, tmp_name);
+@@ -387,7 +387,7 @@
+ 			if (parent_name) {
+ 				char       *tmp_formatted_prop;
+ 
+-				tmp_formatted_prop = xdebug_sprintf("%s%s" XDEBUG_INT_FMT, parent_name, (*item)->type & XDEBUG_OBJECT_ITEM_TYPE_STATIC_PROPERTY ? "::" : "->", (*item)->index_key);
++				tmp_formatted_prop = xdebug_sprintf("%s%s" XDEBUG_INT_FMT, parent_name, (*item)->type & XDEBUG_OBJECT_ITEM_TYPE_STATIC_PROPERTY ? "::" : "->", (zend_long) (*item)->index_key);
+ 				tmp_fullname = xdebug_str_create_from_char(tmp_formatted_prop);
+ 
+ 				xdfree(tmp_formatted_prop);
+@@ -802,7 +802,7 @@
+ 
+ 			xdebug_xml_add_attribute(node, "type", "resource");
+ 			type_name = (char *) zend_rsrc_list_get_rsrc_type(Z_RES_P(*struc));
+-			xdebug_xml_add_text(node, xdebug_sprintf("resource id='%ld' type='%s'", Z_RES_P(*struc)->handle, type_name ? type_name : "Unknown"));
++			xdebug_xml_add_text(node, xdebug_sprintf("resource id='" ZEND_LONG_FMT "' type='%s'", Z_RES_P(*struc)->handle, type_name ? type_name : "Unknown"));
+ 			break;
+ 		}
+ 

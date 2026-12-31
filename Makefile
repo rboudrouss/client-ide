@@ -242,6 +242,8 @@ yaml_SHA := c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4
 yaml_DEFINES := $(addprefix -DYAML_VERSION_,MAJOR=0 MINOR=2 PATCH=5 STRING='"0.2.5"')
 php_URL := https://www.php.net/distributions/php-8.5.13.tar.xz
 php_SHA := 607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f
+xdebug_URL := https://xdebug.org/files/xdebug-3.5.3.tgz
+xdebug_SHA := f073de91bea046106abf4d6071c963ea71e58571df6ce58948ceca89d121cb2d
 
 openssl_URL := https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
 openssl_SHA := 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
@@ -1040,9 +1042,9 @@ PHP_EXTENSIONS := $(addprefix --with-,libxml zlib openssl curl zip sodium jpeg w
   $(addprefix --enable-,mbstring bcmath calendar exif ftp gd mysqlnd soap sockets) --without-readline --without-pear
 PHP_LIBRARIES = LIBXML_LIBS=-lxml2 OPENSSL_LIBS="-lssl -lcrypto" SQLITE_LIBS=-lsqlite3 ZLIB_LIBS=-lz CURL_LIBS="-lcurl -lssl -lcrypto -lz" ONIG_LIBS=-lonig \
   LIBZIP_LIBS="-lzip -lbz2 -lcrypto -lz" LIBSODIUM_LIBS=-lsodium PNG_LIBS="-lpng -lz" JPEG_LIBS=-ljpeg WEBP_LIBS=-lwebp FREETYPE2_LIBS="-lfreetype -lz"
-$(OUT)/php/php85: $(SRC)/php/.fetched $(addprefix $(LINUX_LIBS)/,$(addprefix lib,linux.a ssl.a xml2.a onig.a sodium.a png.a curl.a zip.a) bz2/.linked) $(PHP_BUILT_PYTHON_LIBS:%=$(PYTHON_LIBS)/%.built)
+$(PHP)/.configured: $(SRC)/php/.fetched $(addprefix $(LINUX_LIBS)/,$(addprefix lib,linux.a ssl.a xml2.a onig.a sodium.a png.a curl.a zip.a) bz2/.linked) $(PHP_BUILT_PYTHON_LIBS:%=$(PYTHON_LIBS)/%.built)
 	rm -rf $(PHP)
-	mkdir -p $(PHP) $(@D)
+	mkdir -p $(PHP)
 	cd $(PHP)
 	PKG_CONFIG=false $(PHP_LIBRARIES) $(foreach name,LIBXML OPENSSL SQLITE ZLIB CURL ONIG LIBZIP LIBSODIUM PNG JPEG WEBP FREETYPE2,$(name)_CFLAGS=" ") \
 	ac_cv_func_fork=no php_cv_have_stack_limit=yes EXTENSION_DIR=/usr/lib/php85/modules \
@@ -1054,8 +1056,18 @@ $(OUT)/php/php85: $(SRC)/php/.fetched $(addprefix $(LINUX_LIBS)/,$(addprefix lib
 	  LDFLAGS="-L$(LINUX_LIBS) $(PHP_BUILT_PYTHON_LIBS:%=-L$(PYTHON_LIBS)/%) $(LINUX_LINK_FLAGS)" \
 	  LIBS="-llinux -lsetjmp -lwasi-emulated-mman"
 	sed -i 's/^#define CONFIGURE_COMMAND .*/#define CONFIGURE_COMMAND ""/' main/build-defs.h
-	$(NICE) $(MAKE) -j $(JOBS) EXTRA_CFLAGS="-include linux_functions.h"
-	cp sapi/cli/php $@
+	touch $@
+
+XDEBUG_FLAGS = $(LINUX_FLAGS) -fvisibility=hidden -w -include linux_functions.h -include $(PHP)/main/php_config.h \
+  $(addprefix -I,$(SRC)/xdebug $(SRC)/xdebug/src $(foreach root,$(PHP) $(SRC)/php,$(root) $(addprefix $(root)/,main Zend TSRM)) $(SRC)/zlib) \
+  $(addprefix -DHAVE_,XDEBUG XDEBUG_ZLIB XDEBUG_CLOCK_GETTIME NETINET_IN_H) $(foreach name,zend_extension_entry extension_version_info,-D$(name)=xdebug_$(name))
+$(PHP)/libxdebug.a: $(SRC)/xdebug/.fetched $(PHP)/.configured
+	$(call archive,$(XDEBUG_FLAGS),$(SRC)/xdebug/xdebug.c $$(find $(SRC)/xdebug/src -name '*.c'))
+
+$(OUT)/php/php85: $(PHP)/.configured $(PHP)/libxdebug.a
+	mkdir -p $(@D)
+	$(NICE) $(MAKE) -j $(JOBS) -C $(PHP) EXTRA_CFLAGS="-include linux_functions.h" ZEND_EXTRA_LIBS=$(PHP)/libxdebug.a
+	cp $(PHP)/sapi/cli/php $@
 
 $(LINUX_LIBS)/libyaml.a: $(SRC)/yaml/.fetched | $(LINUX_LIBS)/liblinux.a
 	cp $(SRC)/yaml/include/yaml.h $(LINUX_LIBS)/include
