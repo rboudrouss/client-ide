@@ -65,7 +65,7 @@ await python('a descriptor given to a program', `d = os.open(f, os.O_RDONLY)\npr
 await python('positions, sizes and the end of a file', `d = os.open(f, os.O_RDONLY)\nprint(os.lseek(d, -4, 2), os.read(d, 99), os.read(d, 9), os.pread(d, 3, 4), os.fstat(d).st_size, os.isatty(d), os.path.samestat(os.fstat(d), os.stat(f)))`, "4 b'two\\n' b'' b'two' 8 False True\n");
 await python('threads that read the same descriptor', `import threading\nguest('seq 1 20000 > f')\nfor _ in range(3): open(f).read()\nd = os.open(f, os.O_RDONLY)\nparts = []\ndef go():\n    while part := os.read(d, 997): parts.append(len(part))\nall = [threading.Thread(target=go) for _ in range(4)]\n[t.start() for t in all]; [t.join() for t in all]\nprint(sum(parts), os.stat(f).st_size)`, '108894 108894\n');
 await python('lists of directories', `os.makedirs('d/e')
-for name in range(3000): os.mknod(f'd/{name}')
+for name in range(3000): open(f'd/{name}', 'w').close()
 for _ in range(3): print(len(os.listdir(here + '/d')), len(set(os.listdir(here + '/d'))))
 guest('rm d/7; touch d/x')
 print(len(os.listdir(here + '/d')), '7' in os.listdir(here + '/d'), 'x' in os.listdir(here + '/d'))
