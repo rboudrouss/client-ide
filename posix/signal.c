@@ -1,3 +1,4 @@
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -17,6 +18,7 @@ UL_IMPORT("thread_at_signal") int32_t ul_thread_at_signal(void);
 
 static struct sigaction actions[SIGNALS];
 static _Atomic sigset_t blocked, pending;
+static sigset_t chosen;
 static _Atomic unsigned handled;
 
 #ifdef _REENTRANT
@@ -120,14 +122,33 @@ void run_signal_handlers(void) {
 static void watch(void) {}
 #endif
 
+static void look_at_inherited(void) {
+  static int is_known;
+  if (is_known) return;
+  is_known = 1;
+  char status[4096];
+  int file = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+  if (file < 0) return;
+  ssize_t length = read(file, status, sizeof status - 1);
+  close(file);
+  status[length > 0 ? length : 0] = 0;
+  char *line = strstr(status, "\nSigIgn:");
+  if (!line) return;
+  sigset_t ignored = strtoull(line + strlen("\nSigIgn:"), NULL, 16) & ~chosen;
+  for (int signal = 1; signal < SIGNALS; signal++)
+    if (ignored & bit(signal)) actions[signal].sa_handler = SIG_IGN;
+}
+
 int sigaction(int signal, const struct sigaction *action, struct sigaction *previous) {
   if (!valid(signal)) return -1;
+  if (previous) look_at_inherited();
   struct sigaction old = actions[signal];
   if (action) {
     if (signal == SIGKILL || signal == SIGSTOP) {
       errno = EINVAL;
       return -1;
     }
+    chosen |= bit(signal);
     actions[signal] = *action;
     if (has_handler(signal)) watch();
     apply(signal);
