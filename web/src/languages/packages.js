@@ -3,7 +3,8 @@ import { readable } from '../space.js';
 
 const linesOf = (text) => text.trimEnd().split(/[\r\n]+/);
 const lastLineOf = (text) => linesOf(text).at(-1);
-const causeIn = (text) => linesOf(text).findLast((line) => /\b(error|fail\w*|cannot|could not|unable)\b/i.test(line))?.trim() ?? lastLineOf(text);
+const COUNT_OF_ERRORS = /^\d+ errors?;/;
+const causeIn = (text) => linesOf(text).findLast((line) => /\b(error|fail\w*|cannot|could not|unable)\b/i.test(line) && !COUNT_OF_ERRORS.test(line))?.trim() ?? lastLineOf(text);
 
 const PLENTY = 4 * 2 ** 30;
 
