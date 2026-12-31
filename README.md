@@ -97,6 +97,8 @@ The file of a program in the guest is a stub of a kilobyte, with the address of 
 
 A request goes through a small file of `/dev/shm`, which the guest and the worker both see as shared memory. In Chromium, a `stat` takes 28 µs and reading a small file 69 µs. When several calls follow each other, `kwwasi` waits for the next one without sleeping.
 
+Installing packages means thousands of small changes to files. The native `apk` writes them in lists of 128 KB, which `kwwasi` applies in one call while `apk` decompresses the next files, and tells the page which packages it will ask for next, so that they are downloaded in the meantime. Installing Ruby, Bundler, Python and clang takes 5,400 calls instead of 37,900.
+
 A program with threads leaves the signals it handles to one of them, so that they interrupt a computation too. That thread only gets a worker when the first signal comes: `python3 -c pass` takes 33 ms with this, instead of 45.
 
 When a thread makes the memory grow, V8 tells the others late, and their `memory.copy` and `memory.fill` to the new part trap until then. `posix/memory.c` makes it grow long before it is used.
