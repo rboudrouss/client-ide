@@ -65,7 +65,7 @@
  	if (!c) return;
  	if (free_cache && c->ac && c->ac != ac) return;
  	for (int i = 0; i < c->nentries; i++) {
-@@ -421,6 +423,64 @@
+@@ -421,6 +423,65 @@
  	return dirfd_resolve(&dr, dir);
  }
  
@@ -83,15 +83,16 @@
 +{
 +	struct apk_ctx *ac = ctx;
 +
-+	if (change->kind >= CHANGE_UNLINK || changes_error == -error) return;
++	if (change->kind >= CHANGE_UNLINK && change->kind != CHANGE_APPEND) return;
++	if (changes_error == -error || (changes_error && change->kind == CHANGE_APPEND)) return;
 +	apk_err(&ac->out, "failed to %s files in %s: %s", change->kind == CHANGE_RENAME ? "commit" : "extract",
 +		directory, apk_error_str(error));
-+	changes_error = -error;
++	if (!changes_error) changes_error = -error;
 +}
 +
 +void apk_fs_make_changes(struct apk_ctx *ac)
 +{
-+	if (!changes.used) return;
++	if (!changes.used && !changes.sent_size) return;
 +	changes.root = apk_ctx_fd_dest(ac);
 +	changes.context = ac;
 +	changes.open_directory = changes_open_directory;
@@ -111,7 +112,7 @@
 +
 +static void *change(struct apk_ctx *ac, apk_blob_t dir, const char *name, struct change c)
 +{
-+	if (changes.used && changes.context != ac) apk_fs_make_changes(changes.context);
++	if ((changes.used || changes.sent_size) && changes.context != ac) apk_fs_make_changes(changes.context);
 +	changes.root = apk_ctx_fd_dest(ac);
 +	changes.context = ac;
 +	changes.open_directory = changes_open_directory;
@@ -130,7 +131,7 @@
  static bool dirfd_path_is_or_under(apk_blob_t path, apk_blob_t dir)
  {
  	return path.len >= dir.len
-@@ -453,7 +513,7 @@
+@@ -453,7 +514,7 @@
  	return ret;
  }
  
@@ -139,7 +140,7 @@
  {
  	apk_blob_t b = apk_pathbuilder_get(&d->pb), parent, bname;
  
-@@ -462,12 +522,25 @@
+@@ -462,12 +523,25 @@
  		bname = b;
  	}
  	*name = bname.ptr;
@@ -165,7 +166,7 @@
  	int fd = fsys_parentfd(d, &name);
  	if (fd < 0) return fd;
  	if (mkdirat(fd, name, mode) < 0) return -errno;
-@@ -477,9 +550,8 @@
+@@ -477,9 +551,8 @@
  static int fsys_dir_delete(struct apk_fsdir *d)
  {
  	const char *name;
@@ -177,7 +178,7 @@
  	dirfd_cache_drop(apk_pathbuilder_get(&d->pb));
  	return 0;
  }
-@@ -542,6 +614,43 @@
+@@ -542,6 +615,52 @@
  	return strncmp(name, "user.", 5) != 0;
  }
  
@@ -203,17 +204,26 @@
 +		c.kind = CHANGE_LINK;
 +		target = format_tmpname(&ac->dctx, pkgctx, b, tmpname_linktarget);
 +	} else {
-+		if (fi->size > CHANGE_FILE_MAX) return false;
 +		c.kind = CHANGE_FILE;
 +	}
-+	c.data_size = target ? strlen(target) + 1 : fi->size;
-+	void *data = change(ac, dir, format_tmpname(&ac->dctx, pkgctx, APK_BLOB_STR(fi->name), tmpname_file), c);
++	format_tmpname(&ac->dctx, pkgctx, APK_BLOB_STR(fi->name), tmpname_file);
 +	if (target) {
-+		memcpy(data, target, c.data_size);
-+	} else if (fi->size) {
-+		*r = apk_istream_read(is, data, fi->size);
-+		if (*r < 0) changes_drop_last(&changes);
-+		else *r = 0;
++		c.data_size = strlen(target) + 1;
++		memcpy(change(ac, dir, tmpname_file, c), target, c.data_size);
++		return true;
++	}
++	*r = 0;
++	for (uint64_t done = 0; done == 0 || done < fi->size; done += c.data_size) {
++		c.data_size = min(fi->size - done, CHANGE_PIECE);
++		void *data = change(ac, dir, tmpname_file, c);
++		if (!c.data_size) break;
++		*r = apk_istream_read(is, data, c.data_size);
++		if (*r < 0) {
++			changes_drop_last(&changes);
++			if (done) change_name(ac, dir, tmpname_file, CHANGE_UNLINK, NULL);
++			break;
++		}
++		c.kind = CHANGE_APPEND;
 +	}
 +	return true;
 +}
@@ -221,7 +231,7 @@
  static int fsys_file_extract(struct apk_ctx *ac, const struct apk_file_info *fi, struct apk_istream *is, unsigned int extract_flags, apk_blob_t pkgctx)
  {
  	char tmpname_file[TMPNAME_MAX], tmpname_linktarget[TMPNAME_MAX];
-@@ -550,6 +659,9 @@
+@@ -550,6 +669,9 @@
  	const char *link_target = fi->link_target;
  	const char *fn = split_path(fi->name, &dir, &name);
  
@@ -231,7 +241,7 @@
  	int atfd = dirfd_cache_resolve(ac, dir, -1);
  	if (atfd < 0) return atfd;
  
-@@ -655,8 +767,31 @@
+@@ -655,8 +777,31 @@
  	close(fd);
  }
  
@@ -263,7 +273,7 @@
  	struct apk_ctx *ac = d->ac;
  	char tmpname[TMPNAME_MAX], apknewname[NAME_MAX + 64];
  
-@@ -723,6 +858,7 @@
+@@ -723,6 +868,7 @@
  	struct apk_ctx *ac = d->ac;
  	int n, dfd, r;
  
