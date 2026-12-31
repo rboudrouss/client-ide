@@ -26,13 +26,21 @@ export async function openIde({ screenshots, ignored } = {}) {
   };
   const page = await openPage();
 
+  const showNotifications = async () => {
+    await page.locator('[id="status.notifications"]').click({ timeout: 2000 });
+    console.log('notifications:', await page.locator('.notification-list-item-message').allTextContents());
+  };
+
   const test = async (name, action) => {
     const start = performance.now();
     let error;
     await action().catch((caught) => { error = caught; });
     if (error) failures++;
     console.log(`${error ? 'FAIL' : 'ok  '} ${name} (${((performance.now() - start) / 1000).toFixed(2)} s)`);
-    if (error) console.log(error.message);
+    if (error) {
+      console.log(error.message);
+      if (!page.isClosed()) await showNotifications().catch(() => {});
+    }
     if (screenshots && !page.isClosed()) await page.screenshot({ path: join(screenshots, `${name.replace(/\W+/g, '-')}.png`) });
   };
 
