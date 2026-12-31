@@ -83,6 +83,34 @@ shutil.rmtree(here + '/c')
 print(os.path.exists(here + '/c'), sorted(os.listdir(here)))`, "3 b'in\\n' ['e']\n3 b'in\\n' ['e']\n3 b'in\\n' ['e']\n3 False []\nFalse ['d', 'f']\n");
 await python('the first free standard descriptor', `os.close(0)\nprint(os.open(f, os.O_RDONLY), os.read(0, 3))\nos.close(0)\nos.dup2(os.open('/dev/null', os.O_RDONLY), 0)\nprint(os.open(f, os.O_RDONLY) > 2)`, "0 b'one'\nTrue\n");
 await python('many open files', `import resource\nfiles = [open(f) for _ in range(600)]\nprint(sum(len(d.read()) for d in files), len({d.fileno() for d in files}))\n[d.close() for d in files]\nprint(open(f).read() == 'one\\ntwo\\n')`, '4800 600\nTrue\n');
+await python('large reads and writes', `import fcntl, hashlib, threading
+data = os.urandom(5_000_003)
+d = os.open('large', os.O_RDWR | os.O_CREAT)
+print(os.write(d, data), os.lseek(d, 0, 1), os.pread(d, 4_000_000, 999_999) == data[999_999:4_999_999], os.pwrite(d, data[:300_000], 1_000_000), os.lseek(d, 0, 1))
+data = data[:1_000_000] + data[:300_000] + data[1_300_000:]
+os.lseek(d, 0, 0)
+whole = os.read(d, 9_000_000)
+print(len(whole), whole == data, os.read(d, 9_000_000), subprocess.check_output(['/usr/bin/sha256sum', 'large'], text=True).split()[0] == hashlib.sha256(data).hexdigest())
+parts = [bytearray(200_000), bytearray(1), bytearray(3_000_000)]
+print(os.preadv(d, parts, 7), b''.join(parts) == data[7:3_200_008])
+r, w = os.pipe()
+got = []
+def drain():
+    while len(b''.join(got)) < len(data): got.append(os.read(r, 1 << 20))
+t = threading.Thread(target=drain); t.start()
+print(os.write(w, data)); t.join()
+print(b''.join(got) == data)
+fcntl.fcntl(w, fcntl.F_SETFL, os.O_NONBLOCK)
+print(0 < os.write(w, data) < len(data))
+os.write(w := os.open('ends', os.O_RDWR | os.O_CREAT | os.O_APPEND), data[:400_000]); os.write(w, data[:400_000])
+print(os.fstat(w).st_size)`, `5000003 5000003 True 300000 5000003
+5000003 True b'' True
+3200001 True
+5000003
+True
+True
+800000
+`);
 
 if (failed) console.log(`${failed} failed`);
 process.exit(failed ? 1 : 0);
