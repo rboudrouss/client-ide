@@ -60,6 +60,7 @@ await test('pip removes both', '/tmp/arrays/bin/pip uninstall -q -y regex && ls 
 await test('unless another one is asked', 'pip download -q --disable-pip-version-check --no-deps -d /tmp/other "numpy>2.4.6" && ls /tmp/other', /^numpy-(?!2\.4\.6)/);
 await test('zstd', `python3 -c "from compression import zstd; print(zstd.decompress(zstd.compress(b'text' * 1000)) == b'text' * 1000)"`, 'True\n');
 await test('too deep a recursion is an exception', 'python3 /mnt/python/recursion.py', '50000\n50000\n');
+await test('a virtual environment with pip', 'python3 -m venv whole && head -1 whole/bin/pip && whole/bin/pip uninstall -y pip | tail -1 && ls whole/lib/python3.14/site-packages whole/bin | grep -c pip', /^#!\/.*\/whole\/bin\/python3\n  Successfully uninstalled pip-[\d.]+\n0\n$/);
 await test('a virtual environment', 'python3 -m venv --without-pip env && env/bin/python -c "import sys; print(sys.prefix != sys.base_prefix)"', 'True\n');
 await test('HTTPS', 'python3 /mnt/python/https.py', '200 True\nHTTP/1.1 200 True\nrefused\n');
 await test('pip prefers wheels for every platform', 'pip install -q --disable-pip-version-check --user --break-system-packages --no-warn-script-location requests && python3 -c "import requests; print(requests.get(\'https://pypi.org/simple/six/\').status_code)"', '200\n');

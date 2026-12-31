@@ -1549,7 +1549,7 @@ $(OUT)/programs/%: guest/programs/%.c $(SRC)/zig/.fetched
 $(MATPLOTLIB_FONTS): vm/font-list.mjs | vm/vm.mjs $(OUT)/unkernel/node/wasi.mjs $(UNKERNEL_PACKAGE) $(OUT)/bin/python3 $(OUT)/programs.json
 	$(NICE) node vm/font-list.mjs $(OUT) $@
 
-$(BUILD)/image.tar: vm/image.mjs $(OUT)/sdk/ruby/.built $(OUT)/sdk/ruby/extensions/.built vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/native-programs guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/guest/proc-macro-host $(OUT)/guest/java/launcher $(OUT)/guest/java/version $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/git $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILT) $(OUT)/sdk/.built | $(OUT)/programs.json $(UNKERNEL_PACKAGE)
+$(BUILD)/image.tar: vm/image.mjs $(OUT)/sdk/ruby/.built $(OUT)/sdk/ruby/extensions/.built vm/vm.mjs guest/profile.sh guest/apk guest/patch-pip.sh guest/venv.patch guest/native-programs guest/nix guest/nix.conf $(OUT)/guest/files $(OUT)/guest/wlandr $(OUT)/guest/libgallium.so $(OUT)/guest/nil $(OUT)/guest/fc-cache $(OUT)/guest/proc-macro-host $(OUT)/guest/java/launcher $(OUT)/guest/java/version $(OUT)/unkernel/kwwasi $(OUT)/unkernel/node/wasi.mjs $(GO_ROOT)/.built $(OUT)/bin/gopls $(OUT)/bin/git $(OUT)/guest/python-packages $(MATPLOTLIB_FONTS) $(SHARED_BUILT) $(OUT)/sdk/.built | $(OUT)/programs.json $(UNKERNEL_PACKAGE)
 	$(NICE) node vm/image.mjs $(OUT) guest $@
 
 $(OUT)/image.erofs: $(BUILD)/image.tar $(OUT)/programs.json vm/restub.py vm/pack.mjs vm/stub.mjs tests/lsp.mjs web/src/example.js web/src/servers.js $(EROFS_TOOLS)/mkfs.erofs $(UNKERNEL_PACKAGE)

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Wheels for every platform come first, then those of Alpine's Python, which the native one does not find by itself.
 # The versions built into the native Python are preferred to newer ones, even when their only wheels are for glibc, whose extensions are not used.
-# Virtual environments get the same pip.
+# Virtual environments get a copy of the same pip, already compiled.
 set -e
 built_in=$(sed 's/.*/"&"/' /opt/wasm/guest/python-packages | paste -sd ,)
 replace() {
@@ -32,4 +32,16 @@ cd "$content"
 rm "$wheel"
 /usr/bin/python3 -m zipfile -c "$wheel" *
 cd /
+rm -r "$content"
+
+prepared=/usr/lib/client-ide/pip
+/opt/wasm/bin/python3 -m venv "$content"
+mkdir -p $prepared/bin
+for path in "$content"/bin/pip*; do sed 1d "$path" > $prepared/bin/${path##*/}; done
+cd "$content"/lib/python3*/site-packages
+sed -i -E 's@^((\.\./)+bin/pip[^,]*),.*@\1,,@' pip-*.dist-info/RECORD
+tar -cf $prepared/site-packages.tar *
+cd /usr/lib/python3*/
+/opt/wasm/bin/git apply ${0%/*}/venv.patch
+/opt/wasm/bin/python3 -m compileall -q venv
 rm -r "$content"

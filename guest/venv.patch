@@ -1,0 +1,19 @@
+--- a/venv/__init__.py
++++ b/venv/__init__.py
+@@ -455,6 +455,16 @@
+ 
+     def _setup_pip(self, context):
+         """Installs or upgrades pip in a virtual environment"""
++        prepared, python = '/usr/lib/client-ide/pip', context.env_exec_cmd
++        if os.path.isdir(prepared) and not os.listdir(context.lib_path) and ' ' not in python and len(python) < 120:
++            subprocess.check_call(['tar', '-xof', f'{prepared}/site-packages.tar', '-C', context.lib_path])
++            for name in os.listdir(f'{prepared}/bin'):
++                path = os.path.join(context.bin_path, name)
++                with open(f'{prepared}/bin/{name}') as source, open(path, 'w') as target:
++                    target.write(f'#!{python}\n{source.read()}')
++                os.chmod(path, 0o755)
++            return
++
+         self._call_new_python(context, '-m', 'ensurepip', '--upgrade',
+                               '--default-pip', stderr=subprocess.STDOUT)
+ 
