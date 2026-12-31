@@ -68,6 +68,8 @@ make deploy          # push it to CONTAINER and deploy the Coolify application C
 SITE=https://ide.rboud.com/ node tests/ide.mjs   # drive a deployed IDE in Chromium
 ```
 
+What the native programs ask again of the files outside of the project (what a name stands for, lists of directories, small files) is answered in their own thread (`deps/unkernel/patches/0026-files-without-the-guest.patch`): 10 to 25 µs instead of 100 to 200 for a call that enters Linux. The kernel counts what changes by name, whoever changes it, and an answer is good only while the counters of its names are the same. `tests/system-files.mjs` compares what native and emulated programs see while files change.
+
 unkernel and its Linux are built from their sources: the optimizer that made the kernel published on 11 December had removed its memory fences, and a program could wait for ever for data that had already come.
 
 An untracked `config.mk` may set the variables at the top of the `Makefile` (`BUILD`, `JOBS`, `EXTRA_PATH`, `COOLIFY_APP`…).

@@ -1,0 +1,1615 @@
+--- a/js/core/kernel.ts
++++ b/js/core/kernel.ts
+@@ -1546,6 +1546,8 @@
+ 		};
+ 
+ 		this.irqAddr = addr("wasm_host_irqs");
++		if (ex.kw_changes instanceof WebAssembly.Global && this.memory.buffer instanceof SharedArrayBuffer)
++			this.shm.changes = { memory: this.memory.buffer, address: Number(ex.kw_changes.value) };
+ 		this.fingerprint = ex.linux_banner instanceof WebAssembly.Global ? this.cstr(addr("linux_banner"), 512).trim() : "";
+ 		// kwemu asks for the JIT in kw_cpu_init, early in _start (and in
+ 		// kw_host_reset after a restore).
+--- a/js/core/shm.ts
++++ b/js/core/shm.ts
+@@ -246,6 +246,8 @@
+ 	 * export at close(). ShmShareServer hooks it.
+ 	 */
+ 	onRetire: ((id: number) => void) | undefined;
++	/** The kernel's own (Kernel.boot()). */
++	changes: ShmChanges | undefined;
+ 	stats: ShmDeviceStats = { requests: 0, failed: 0, attaches: 0, detaches: 0, exports: 0, bytesRead: 0, bytesWritten: 0 };
+ 	#recs = new Map<number, Rec>();
+ 	#queue: Uint8Array[] = [];
+@@ -763,6 +765,11 @@
+ /** @deprecated Every ShmFile has views() now (ShmFile.inPlace says where it works). */
+ export type InlineShmFile = ShmFile;
+ 
++export interface ShmChanges {
++	memory: SharedArrayBuffer;
++	address: number;
++}
++
+ /** The surface both inline and worker mode give as `vm.shm`. */
+ export interface Shm<F extends ShmFile = ShmFile> {
+ 	/**
+@@ -788,6 +795,8 @@
+ 	 * shared the kernel's memory (an SMP kernel with the shared transport).
+ 	 */
+ 	readonly inPlace: boolean;
++	/** Where the kernel counts what changed in its overlay mounts (linux/kw_changes.h), if this thread shares its memory. */
++	readonly changes: ShmChanges | undefined;
+ 	readonly stats: ShmStats;
+ }
+ 
+@@ -805,6 +814,8 @@
+ 	run(call: ShmCall): Promise<ShmCallResult>;
+ 	/** In-place access where there is some (read at call time: in worker mode it comes after the start). */
+ 	readonly local?: ShmLocal;
++	/** Shm.changes. */
++	readonly changes?: ShmChanges;
+ }
+ 
+ class Handle implements ShmFile {
+@@ -951,6 +962,10 @@
+ 		return !this.#exited && !!this.backend.local;
+ 	}
+ 
++	get changes(): ShmChanges | undefined {
++		return this.#exited ? undefined : this.backend.changes;
++	}
++
+ 	async open(name: string, opts: { timeout?: number } = {}): Promise<F> {
+ 		return this.#add(await this.backend.run({ op: "open", name, timeout: opts.timeout }) as ShmInfo, name);
+ 	}
+@@ -1013,6 +1028,7 @@
+ export function inlineShm(dev: ShmDevice): ShmClient {
+ 	const client = new ShmClient({
+ 		run: (call) => dev.run(call),
++		get changes() { return dev.changes; },
+ 		local: {
+ 			ready: (id) => dev.has(id),
+ 			read: (id, offset, length, out) => dev.read(id, offset, length, out),
+--- a/js/core/wasi-exec.ts
++++ b/js/core/wasi-exec.ts
+@@ -61,6 +61,7 @@
+ 
+ import type { Shm } from "./shm.ts";
+ import { KEPT_DESCRIPTORS, newPages } from "./wasi-pages.ts";
++import { isSystemMemoryFull, newSystemMemory, SYSTEM_FDS_BYTES, type WasiSystem } from "./wasi-system.ts";
+ import type { Vsock, VsockConnection, VsockListener } from "./vsock.ts";
+ import {
+ 	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, CH_SIGNAL, CH_SPAWNED, channelRoom, CH_AT_SIGNAL, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, EV_SIGNAL, FILES, FILES_NOT_HERE, H_CPU, H_REPLY, hostClockNs, LANE_BYTES, LANE_REPLY, ownLane,
+@@ -300,7 +301,7 @@
+ 		imports.set(mod, new URL(url).href);
+ 	}
+ 	const lanes = shared && opts.shm ? new LanePool(opts.shm) : undefined;
+-	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, imports, lanes, files: shared ? opts.files : undefined, pages: shared && opts.keep !== 0 ? newPages(opts.keep ?? KEPT_BYTES) : undefined, programs: new Map(), links: new Set() };
++	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, imports, lanes, files: shared ? opts.files : undefined, pages: shared && opts.keep !== 0 ? newPages(opts.keep ?? KEPT_BYTES) : undefined, system: undefined, shm: shared && opts.keep !== 0 ? opts.shm : undefined, programs: new Map(), links: new Set() };
+ 	const listener: VsockListener = vsock.listen(port, (conn) => {
+ 		void accept(conn, ctx).catch((e) => log(`[wasi] ${errorText(e)}`));
+ 	});
+@@ -383,8 +384,21 @@
+ 
+ const nsToMs = (ns: bigint) => Number(ns) / 1e6;
+ 
++function systemFor(ctx: RunContext, [world, device, root]: bigint[], uid: number): WasiSystem | undefined {
++	const changes = ctx.shm?.changes;
++	if (!changes || !device) return undefined;
++	if (!ctx.system || isSystemMemoryFull(ctx.system)) ctx.system = newSystemMemory();
++	return ctx.system && {
++		memory: ctx.system, kernel: changes.memory, counters: changes.address, fds: new SharedArrayBuffer(SYSTEM_FDS_BYTES),
++		world: Number(BigInt.asIntN(32, world!)), device, root: root!, uid,
++	};
++}
++
+ interface RunContext {
+ 	pages: SharedArrayBuffer | undefined;
++	/** What the programs know of the guest's own files (wasi-system.ts). */
++	system: SharedArrayBuffer | undefined;
++	shm: Shm | undefined;
+ 	files: WasiFiles | undefined;
+ 	log: (msg: string) => void;
+ 	maxModule: number;
+@@ -703,6 +717,8 @@
+ 	const preopens: Array<[number, Uint8Array]> = [];
+ 	/** pid, ppid, uid, euid, gid, egid (then the umask) and the cwd. */
+ 	let ids: number[], cwd: Uint8Array;
++	/** The mount namespace, and the device and number of `/` if it is an overlay. */
++	let place: bigint[] = [];
+ 	try {
+ 		const version = u32();
+ 		if (version !== WASI_PROTOCOL_VERSION)
+@@ -722,6 +738,7 @@
+ 			preopens.push([fd, str()]);
+ 		}
+ 		cwd = str();
++		if (at + 24 <= start.length) place = [0, 8, 16].map((i) => sv.getBigUint64(at + i, true));
+ 	} catch (e) {
+ 		ctx.log(`[wasi] bad START frame: ${(e as Error).message}`);
+ 		return conn.reset();
+@@ -800,7 +817,7 @@
+ 	const umask = ids.pop()!;
+ 	const files = ctx.files && { roots: ctx.files.roots(), cwd: utf8d.decode(cwd) };
+ 	const own = files?.roots.length ? ctx.files!.open({ cwd: files.cwd, umask, uid: ids[3]! }) : undefined;
+-	prog = new Program(ctx, hex(token), name, compiled, { args, env, preopens, clock, imports, files: own && files, pages: ctx.pages && ids[3] ? { memory: ctx.pages, closed: memory && new SharedArrayBuffer(KEPT_DESCRIPTORS * 4) } : undefined, linux: linux ? { ids, cwd } : undefined }, memory, own);
++	prog = new Program(ctx, hex(token), name, compiled, { args, env, preopens, clock, imports, files: own && files, pages: ctx.pages && ids[3] ? { memory: ctx.pages, closed: memory && new SharedArrayBuffer(KEPT_DESCRIPTORS * 4) } : undefined, system: systemFor(ctx, place, ids[3]!), linux: linux ? { ids, cwd } : undefined }, memory, own);
+ 	prog.run(link);
+ }
+ 
+@@ -1119,7 +1136,7 @@
+ const pause: (() => void) | undefined = (Atomics as { pause?: () => void }).pause;
+ 
+ /** What every thread's "start" brings of its program's START. */
+-type ProgramStart = Pick<Extract<WasiToProgram, { t: "start" }>, "args" | "env" | "preopens" | "clock" | "imports" | "files" | "pages" | "linux">;
++type ProgramStart = Pick<Extract<WasiToProgram, { t: "start" }>, "args" | "env" | "preopens" | "clock" | "imports" | "files" | "pages" | "system" | "linux">;
+ 
+ /** One of a program's threads: its connection and its worker (tid 0: the program's own, `_start`). */
+ interface Part {
+--- a/js/core/wasi-program.ts
++++ b/js/core/wasi-program.ts
+@@ -65,6 +65,7 @@
+ // Universal: no node: imports, no DOM.
+ 
+ import { KEPT_DESCRIPTORS, KEPT_LEAST, Pages, type KeptFile } from "./wasi-pages.ts";
++import { SYSTEM_END, SystemFiles, type SystemGuest, type SystemReply, type WasiSystem } from "./wasi-system.ts";
+ 
+ /** @internal kwwasi.c's protocol version and the frames the owner handles. */
+ export const WASI_PROTOCOL_VERSION = 4;
+@@ -208,11 +209,15 @@
+ const AT_FDCWD = -100 >>> 0;
+ /** The system calls on a path whose first argument is its directory, and that on a path alone. */
+ const PATH_CALLS = new Set([34, 48, 53, 54, 56, 79]), SYS_statfs = 43;
+-const SYS_fstat = 80, STAT_BYTES = 128;
++const SYS_fstat = 80, SYS_newfstatat = 79, STAT_BYTES = 128;
+ /** For how long a kept file is taken to be as it was: root may still write to it (ms). */
+-const KEPT_MS = 500;
++const KEPT_MS = 500, ROOT_NAME_MS = 1000, LIST_ROOM = 1 << 16;
+ const SYS_inotify_add_watch = 27, SYS_fcntl = 25, SYS_chdir = 49, SYS_fchdir = 50, SYS_openat = 56, SYS_ppoll = 73, SYS_umask = 166;
+ 
++function opens(op: number, payload: Uint8Array): boolean {
++	return op === R_OPENAT || (op === R_SYSCALL && new DataView(payload.buffer, payload.byteOffset, payload.length).getUint32(0, true) === SYS_openat);
++}
++
+ /** The descriptors that a request closes. */
+ function closes(op: number, payload: Uint8Array): number[] | undefined {
+ 	const u32 = (at: number) => new DataView(payload.buffer, payload.byteOffset, payload.length).getUint32(at, true);
+@@ -581,6 +586,14 @@
+ 	return { dev: q(0), ino: q(1), nlink: q(2), size: q(3), atim: q(4), mtim: q(5), ctim: q(6), mode: dv.getUint32(56, true) };
+ }
+ 
++/** arm64's struct stat as kwwasi gives one to WASI's calls (decodeStat()). */
++function statOfWasi(stat: Uint8Array): Uint8Array {
++	const from = new DataView(stat.buffer, stat.byteOffset, stat.length), word = (at: number) => from.getBigUint64(at, true);
++	const time = (at: number) => word(at) * 1000000000n + word(at + 8);
++	return new Enc(64).u64(word(0)).u64(word(8)).u64(BigInt(from.getUint32(20, true))).u64(word(48)).u64(time(72)).u64(time(88)).u64(time(104))
++		.u32(from.getUint32(16, true)).payload();
++}
++
+ /** What the owner sends a program's worker (structured-cloneable). */
+ export type WasiToProgram =
+ 	/** The first message: run this program (or one of its threads, `thread`). */
+@@ -600,6 +613,8 @@
+ 		/** A threaded program's CPU words (CPU_DONE, CPU_LIVE). */
+ 		cpu?: SharedArrayBuffer;
+ 		pages?: WasiPages;
++		/** The guest's files that it may read without the guest (wasi-system.ts). */
++		system?: WasiSystem;
+ 		/** The directories whose files the embedder answers for (WasiExecOptions.files), and the cwd. */
+ 		files?: { roots: string[]; cwd: string };
+ 		/** START's pid, ppid, uid, euid, gid, egid and cwd, for a program that imports LINUX_MODULE. */
+@@ -735,6 +750,13 @@
+ 	/** How many times each descriptor was closed, by any thread, and the files kept that descriptors are open on. */
+ 	#closed: Int32Array = new Int32Array(0);
+ 	#kept = new Map<number, { closed: number; until: number; file: KeptFile | undefined }>();
++	#known: SystemFiles | undefined;
++	/** The standard descriptors that it closed: the next file that it opens gets the first. */
++	#closedStandard = new Set<number>();
++	/** Is a name of the root not one of the current directory too? */
++	#rootNames = new Map<string, { isAlone: boolean; until: number }>();
++	/** What this program last did with each signal, if it has no other thread. */
++	#signals: Map<number, number> | undefined;
+ 	/** The next thread that this one spawns waits for a signal (CH_AT_SIGNAL). */
+ 	#atSignal = false;
+ 
+@@ -788,6 +810,8 @@
+ 			this.#pages = new Pages(start.pages.memory);
+ 			this.#closed = start.pages.closed ? new Int32Array(start.pages.closed) : new Int32Array(KEPT_DESCRIPTORS);
+ 		}
++		if (this.#ch && start.system) this.#known = new SystemFiles(start.system, this.#systemGuest());
++		this.#signals = start.cpu ? undefined : new Map();
+ 		this.#sigHint = !!this.#ctl && !thread;
+ 		this.#clock = start.clock;
+ 		this.#realBase = originNs + start.clock.real;
+@@ -864,14 +888,18 @@
+ 	 * once, into the channel or the frame.
+ 	 */
+ 	#call(op: number, req: Enc, tail?: Uint8Array[]): Maybe<Reply> {
+-		if (this.#pages) {
++		if (this.#closedStandard.size && opens(op, req.payload())) return this.#openStandard(op, req, tail);
++		const known = this.#known && this.#fromSystem(op, req.payload(), tail);
++		if (known) return { err: known.linux ? wasiErrno(known.linux) : 0, linux: known.linux, data: known.data };
++		if (this.#pages || this.#known) {
+ 			const payload = req.payload();
+-			if (op === R_PREAD) {
++			if (op === R_PREAD && this.#pages) {
+ 				const reply = this.#fromPages(payload);
+ 				if (reply) return reply;
+ 			} else {
+ 				const closed = closes(op, payload);
+ 				if (closed) {
++					this.#standardAfter(op, payload);
+ 					// Before too: from here on the number is of no file.
+ 					this.#forget(closed);
+ 					const reply = this.#callFiles(op, req, tail);
+@@ -883,11 +911,147 @@
+ 		return this.#callFiles(op, req, tail);
+ 	}
+ 	#callFiles(op: number, req: Enc, tail?: Uint8Array[]): Reply | Promise<Reply> {
+-		if (!this.#files) return this.#guest(op, req, tail);
++		if (!this.#files) return this.#known ? this.#numbered(op, req.payload(), this.#guest(op, req, tail) as Reply) : this.#guest(op, req, tail);
+ 		return this.#fromFiles(op, req.payload(), tail) ?? this.#numbered(op, req.payload(), this.#guest(op, req, tail) as Reply);
+ 	}
++	/** A request on the guest's files, answered without the guest; else undefined, and the descriptors in it are the guest's. */
++	#fromSystem(op: number, payload: Uint8Array, tail: Uint8Array[] = []): SystemReply | undefined {
++		const known = this.#known!, dv = new DataView(payload.buffer, payload.byteOffset, payload.length);
++		const u32 = (at: number) => at + 4 <= payload.length ? dv.getUint32(at, true) : 0;
++		const fd = u32(0);
++		switch (op) {
++			case R_SYSCALL: return known.call(payload, tail);
++			case R_OPENAT: case R_STATAT: case R_READLINKAT: {
++				const path = this.#fromRoot(fd, payload.subarray(op === R_READLINKAT ? 4 : 8)), flags = op === R_READLINKAT ? 0 : u32(4);
++				if (!path) break;
++				const reply = op === R_READLINKAT ? known.readLinkAt(path) : op === R_STATAT ? known.statAt(path, !(flags & AT_SYMLINK_NOFOLLOW)) :
++					flags & ~(O_NOFOLLOW | O_NONBLOCK | O_DIRECTORY) ? undefined : known.openAt(path, !(flags & O_NOFOLLOW), (flags & O_DIRECTORY) !== 0);
++				if (reply) return op === R_STATAT && !reply.linux ? { linux: 0, data: statOfWasi(reply.data) } : reply;
++				known.releaseNamed(path);
++				break;
++			}
++			case R_CLOSE: return known.close(fd) ? { linux: 0, data: new Uint8Array() } : undefined;
++			case R_SPAWN_PROC:
++				known.releaseInherited();
++				return undefined;
++			case R_POLL:
++				known.releaseAll(payload);
++				return undefined;
++			case R_RENUMBER:
++				known.releaseAll(payload);
++				known.give(u32(4));
++				return undefined;
++		}
++		if (!known.isOpen(fd)) return undefined;
++		let data: Uint8Array | undefined;
++		if (op === R_READ) data = known.read(fd, u32(4));
++		else if (op === R_PREAD) data = known.read(fd, u32(4), Number(dv.getBigInt64(8, true)));
++		else if (op === R_READDIR) data = known.list(fd, u32(4), u32(8), u32(12));
++		else if (op === R_SEEK) {
++			const at = known.seek(fd, Number(dv.getBigInt64(8, true)), u32(4));
++			data = at === undefined ? undefined : new Uint8Array(BigUint64Array.of(BigInt(at)).buffer);
++		} else if (op === R_FSTAT || op === R_FDSTAT) {
++			const stat = known.stat(fd);
++			data = stat && (op === R_FSTAT ? statOfWasi(stat) : new Enc().u32(stat[16]! | stat[17]! << 8).u32(0).u32(0).u32(0).payload());
++		}
++		if (data) return { linux: 0, data };
++		known.release(fd);
++		return undefined;
++	}
++	/**
++	 * The absolute path that a path of descriptor 3 stands for, which wasi-libc made without its "/" (kwwasi.c, "Paths and
++	 * the cwd"): one whose first name is in the root and not in the current directory. Else undefined.
++	 */
++	#fromRoot(fd: number, path: Uint8Array): Uint8Array | undefined {
++		if (path[0] === 47) return path;
++		if (this.#known!.isOpen(fd)) return this.#known!.under(fd, path);
++		const dir = path[0] === 46 ? undefined : this.#preopens.get(fd), end = path.indexOf(47);
++		if (dir?.length !== 1 || dir[0] !== 47 || !path.length) return undefined;
++		const full = new Uint8Array(path.length + 1);
++		full[0] = 47;
++		full.set(path, 1);
++		const first = String.fromCharCode(...(end < 0 ? path : path.subarray(0, end))), now = performance.now();
++		if (first === "proc") return full;
++		let asked = this.#rootNames.get(first);
++		if (!asked || now > asked.until) {
++			const isInRoot = this.#known!.statAt(full.subarray(0, first.length + 1), true)?.linux === 0;
++			const isAlone = isInRoot && this.#statAt(utf8e.encode(`${first}\0`)).linux === 2;
++			this.#rootNames.set(first, asked = { isAlone, until: now + ROOT_NAME_MS });
++		}
++		return asked.isAlone ? full : undefined;
++	}
++	/** The stat (arm64's struct) of a name, not followed. */
++	#statAt(path: Uint8Array): SystemReply {
++		const req = new Enc(72).u32(SYS_newfstatat).u32(4).u32(0).u32(0).u64(-100n).u32(1).u32(path.length).u64(0n);
++		req.u32(2).u32(STAT_BYTES).u64(0n).u32(0).u32(0).u64(BigInt(AT_SYMLINK_NOFOLLOW));
++		const { linux, data } = this.#guest(R_SYSCALL, req, [path]) as Reply;
++		return { linux, data: data.subarray(12) };
++	}
++	#systemGuest(): SystemGuest {
++		const guest = (op: number, req: Enc, tail?: Uint8Array[]) => this.#guest(op, req, tail) as Reply;
++		return {
++			open: (path, flags) => this.#system(SYS_openat, [-100, 0, flags, 0o600], path),
++			stat: (what) => {
++				if (typeof what !== "number") return this.#statAt(what);
++				const { linux, data } = guest(R_SYSCALL, new Enc().u32(SYS_fstat).u32(2).u32(0).u32(0).u64(BigInt(what)).u32(2).u32(STAT_BYTES).u64(0n));
++				return { linux, data: data.subarray(12) };
++			},
++			readLink: (path) => guest(R_READLINKAT, new Enc().u32(AT_FDCWD).bytes(path.subarray(0, -1))),
++			read: (fd, size) => {
++				const content = new Uint8Array(size);
++				for (let at = 0; ;) {
++					const { linux, data } = guest(R_PREAD, new Enc().u32(fd).u32(size + 1 - at).u64(BigInt(at)));
++					if (linux || at + data.length > size) return undefined;
++					if (!data.length) return at === size ? content : undefined;
++					content.set(data, at);
++					at += data.length;
++					if (at === size) return content;
++				}
++			},
++			list: (fd, most) => {
++				let names = new Uint8Array(), cookie = 0n;
++				for (;;) {
++					const { linux, data } = guest(R_READDIR, new Enc().u32(fd).u32(LIST_ROOM).u64(cookie));
++					if (linux) return undefined;
++					const view = new DataView(data.buffer, data.byteOffset, data.length);
++					let end = 0;
++					for (let next; end + 24 <= data.length && (next = end + 24 + view.getUint32(end + 16, true)) <= data.length; end = next) cookie = view.getBigUint64(end, true);
++					if (names.length + end > most) return undefined;
++					const more = new Uint8Array(names.length + end);
++					more.set(names);
++					more.set(data.subarray(0, end), names.length);
++					names = more;
++					if (data.length < LIST_ROOM) return names;
++				}
++			},
++			write: (fd, data) => {
++				for (let at = 0; at < data.length;) {
++					const reply = guest(R_WRITE, new Enc().u32(fd), [data.subarray(at)]);
++					if (reply.linux) return;
++					at += this.#u32(reply);
++				}
++			},
++			seek: (fd, offset) => void guest(R_SEEK, new Enc().u32(fd).u32(0).u64(BigInt(offset))),
++			dup3: (from, to, flags) => void this.#system(SYS_dup3, [from, to, flags]),
++			close: (fd) => void this.#system(SYS_close, [fd]),
++			unlink: (path) => void guest(R_UNLINKAT, new Enc().u32(AT_FDCWD).u32(0).bytes(path.subarray(0, -1))),
++		};
++	}
++	#openStandard(op: number, req: Enc, tail?: Uint8Array[]): Reply {
++		this.#release(new DataView(req.payload().slice().buffer).getUint32(op === R_SYSCALL ? 16 : 0, true));
++		const reply = this.#guest(op, req, tail) as Reply;
++		if (!reply.linux) this.#closedStandard.delete(this.#u32(reply));
++		return reply;
++	}
++	/** What a request leaves of the standard descriptors. */
++	#standardAfter(op: number, payload: Uint8Array): void {
++		const words = new DataView(payload.buffer, payload.byteOffset, payload.length), isCall = op === R_SYSCALL;
++		const from = words.getUint32(isCall ? 16 : 0, true), isClose = op === R_CLOSE || (isCall && words.getUint32(0, true) === SYS_close);
++		if (!isClose) this.#closedStandard.delete(words.getUint32(isCall ? 32 : 4, true));
++		if (!(isCall && !isClose) && from < 3) this.#closedStandard.add(from);
++	}
+ 	#forget(closed: number[]): void {
+-		for (const fd of closed) if (fd < KEPT_DESCRIPTORS) Atomics.add(this.#closed, fd, 1);
++		for (const fd of closed) if (fd < this.#closed.length) Atomics.add(this.#closed, fd, 1);
+ 	}
+ 	/** A read of a file that is kept, or undefined. */
+ 	#fromPages(payload: Uint8Array): Reply | undefined {
+@@ -934,15 +1098,15 @@
+ 		if (payload.length < 4) return reply;
+ 		const dv = new DataView(payload.buffer, payload.byteOffset, payload.length);
+ 		const nr = op === R_SYSCALL ? dv.getUint32(0, true) : 0;
+-		const isFile = (fd: number) => fd >= FILES_FIRST && fd < FILES_END;
++		const isFile = (fd: number) => fd >= FILES_FIRST && fd < FILES_END, isOwn = (fd: number) => fd >= FILES_FIRST && fd < SYSTEM_END;
+ 		if (op === R_CLOSE || op === R_RENUMBER || nr === SYS_close) {
+ 			const fd = dv.getUint32(nr ? 16 : 0, true);
+-			if (!isFile(fd)) return reply;
++			if (!this.#files || !isFile(fd)) return reply;
+ 			reply = { ...reply, data: reply.data.slice() };
+ 			this.#give(fd, false);
+-		} else if ((op === R_OPENAT || nr === SYS_openat) && !reply.linux && isFile(this.#u32(reply))) {
++		} else if ((op === R_OPENAT || nr === SYS_openat) && !reply.linux && isOwn(this.#u32(reply))) {
+ 			const fd = this.#u32(reply), data = reply.data.slice();
+-			const moved = this.#system(SYS_fcntl, [fd, F_DUPFD_CLOEXEC, FILES_END]);
++			const moved = this.#system(SYS_fcntl, [fd, F_DUPFD_CLOEXEC, SYSTEM_END]);
+ 			this.#system(SYS_close, [fd]);
+ 			if (moved < 0) return { err: wasiErrno(-moved), linux: -moved, data: data.subarray(0, 0) };
+ 			new DataView(data.buffer).setUint32(0, moved, true);
+@@ -1039,6 +1203,7 @@
+ 	}
+ 	/** Make a descriptor of the embedder's files one of kwwasi's, open on the same file at the same place. */
+ 	#release(fd: number): void {
++		this.#known?.release(fd);
+ 		if (!this.#files || fd < FILES_FIRST || fd >= FILES_END) return;
+ 		let r: Reply | undefined;
+ 		while ((r = this.#askFiles(F_RELEASE, new Enc().u32(fd).payload()))?.linux === EAGAIN) pause?.();
+@@ -1488,7 +1653,13 @@
+ 			// (const struct ul_spawn *) -> i32 pid
+ 			spawn: (ptr: number) => this.#spawn(ptr >>> 0),
+ 			// (u32 signal, u32 how: 0 default, 1 ignore, 2 catch) -> i32
+-			sigaction: (sig: number, how: number) => then(this.#call(R_SIGACTION, new Enc().u32(sig).u32(how)), (r) => -r.linux),
++			sigaction: (sig: number, how: number) => {
++				if (this.#signals?.get(sig) === how) return 0;
++				return then(this.#call(R_SIGACTION, new Enc().u32(sig).u32(how)), (r) => {
++					if (!r.linux) this.#signals?.set(sig, how);
++					return -r.linux;
++				});
++			},
+ 			// (u64 mask) -> u64, the caught signals in it that were not taken yet (bit n-1: signal n)
+ 			sigtake: (mask: bigint) => this.#sigtake(mask),
+ 			// () -> i32 fd, readable while a caught signal is not taken
+--- a/js/core/wasi-system.ts
++++ b/js/core/wasi-system.ts
+@@ -0,0 +1,647 @@
++/**
++ * The guest's own files (its overlay root) as the programs read them again
++ * and again: what names stand for, and the contents of small files, in
++ * memory that all programs share, so that most of a compiler's calls never
++ * leave it. The kernel counts the changes by name (linux/kw_changes.h), and
++ * an entry is taken only while the counters of its name are what they were
++ * before it was read.
++ */
++
++const SLOTS = 16384;
++const MOUNTS = 0, NAMES = 1, CONTENTS = NAMES + SLOTS, WRITERS = CONTENTS + SLOTS, COUNTERS = WRITERS + SLOTS;
++
++const ENTRIES = 1 << 16, PROBES = 16, SEEN_BITS = 1 << 19;
++/** The memory: words of its own, the table of entries, what was asked once, then the entries and contents, by 8 bytes. */
++const TABLE = 16, SEEN = TABLE + ENTRIES, HEAP = (SEEN + SEEN_BITS / 32) / 2;
++const NEXT = 0;
++const FIRST_BYTES = 1 << 20, MOST_BYTES = 64 << 20, GROWTH = 1 << 20, FULL = 0.75;
++
++/** An entry's words, then its stat and its name. */
++const HASH = 0, DIR = 1, DIR_HIGH = 2, WORLD = 3, NAMES_WERE = 4, CONTENTS_WERE = 5, MOUNTS_WERE = 6, ERRNO = 7, NAME_LENGTH = 8;
++const CONTENT = 9, CONTENT_LENGTH = 10, PATH_LENGTH = 11, STAT = 12, STAT_WORDS = 32, NAME = STAT + STAT_WORDS;
++const MOST_CONTENT = 256 << 10;
++const NOT_KEPT = -1;
++
++/** @internal The descriptors that this answers for: a word of flags, then each one's state, entry, position and close-on-exec. */
++export const SYSTEM_FIRST = 500, SYSTEM_END = 756;
++const FD_WORDS = 4, FDS = 4, FD_STATE = 0, FD_ENTRY = 1, FD_AT = 2, FD_CLOSING = 3;
++const FREE = 0, BUSY = 1, OPEN = 2, GIVEN = 3;
++/** How many are open. */
++const LIVE = 0;
++const isOwn = (fd: number): boolean => fd >= SYSTEM_FIRST && fd < SYSTEM_END;
++const stateOf = (fd: number): number => FDS + (fd - SYSTEM_FIRST) * FD_WORDS + FD_STATE;
++export const SYSTEM_FDS_BYTES = (FDS + (SYSTEM_END - SYSTEM_FIRST) * FD_WORDS) * 4;
++
++const ENOENT = 2, ENOTTY = 25, EINVAL = 22;
++const S_IFMT = 0o170000, S_IFDIR = 0o040000, S_IFREG = 0o100000, S_IFLNK = 0o120000;
++const MOST_LINKS = 40, SLASH = 47, DOT = 46;
++
++const SYS = {
++	dup3: 24, fcntl: 25, ioctl: 29, faccessat: 48, openat: 56, close: 57, ppoll: 73, newfstatat: 79, fstat: 80, sendmsg: 211, faccessat2: 439,
++} as const;
++const F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, FD_CLOEXEC = 1;
++const TCGETS = 0x5401, TIOCGWINSZ = 0x5413;
++/** arm64's. */
++const O_WRONLY = 1, O_CREAT = 0o100, O_EXCL = 0o200, O_NOCTTY = 0o400, O_NONBLOCK = 0o4000, O_DIRECTORY = 0o40000, O_NOFOLLOW = 0o100000, O_LARGEFILE = 0o400000, O_CLOEXEC = 0o2000000;
++const AT_SYMLINK_NOFOLLOW = 0x100;
++const STAT_BYTES = STAT_WORDS * 4;
++/** WASI's dirent: u64 cookie of the next one, u64 inode number, u32 length of the name, u8 type, and the name after 24 bytes. */
++const DIRENT = 24, DIRENT_NAME = 16;
++
++export interface SystemReply {
++	linux: number;
++	data: Uint8Array;
++}
++
++/** What a program needs to read the files of the guest without it (structured-cloneable). */
++export interface WasiSystem {
++	memory: SharedArrayBuffer;
++	kernel: SharedArrayBuffer;
++	/** Where the kernel's counters are. */
++	counters: number;
++	fds: SharedArrayBuffer;
++	/** The mount namespace, and the device and number of `/` there. */
++	world: number;
++	device: bigint;
++	root: bigint;
++	uid: number;
++}
++
++/** What it asks of the guest. The paths end with a NUL; numbers are results, or minus the errno. */
++export interface SystemGuest {
++	open(path: Uint8Array, flags: number): number;
++	/** The stat (arm64's struct) of a name, or of an open file. */
++	stat(what: Uint8Array | number): SystemReply;
++	readLink(path: Uint8Array): SystemReply;
++	/** The whole of a file, or undefined if it has another size. */
++	read(fd: number, size: number): Uint8Array | undefined;
++	/** All the names of a directory (WASI's dirents), or undefined if they take more bytes. */
++	list(fd: number, most: number): Uint8Array | undefined;
++	write(fd: number, data: Uint8Array): void;
++	seek(fd: number, offset: number): void;
++	dup3(from: number, to: number, flags: number): void;
++	close(fd: number): void;
++	unlink(path: Uint8Array): void;
++}
++
++export function newSystemMemory(): SharedArrayBuffer | undefined {
++	try {
++		const memory = new SharedArrayBuffer(FIRST_BYTES, { maxByteLength: MOST_BYTES });
++		new Int32Array(memory, 0, 1)[NEXT] = HEAP;
++		return memory;
++	} catch {
++		return undefined;
++	}
++}
++
++/** Programs that start take another memory then: nothing is freed in this one. */
++export const isSystemMemoryFull = (memory: SharedArrayBuffer): boolean => Atomics.load(new Int32Array(memory, 0, 1), NEXT) * 8 > MOST_BYTES * FULL;
++
++const NOTHING = new Uint8Array();
++/** The text of a path, which may be in shared memory: TextDecoder refuses that. */
++const textOf = (path: Uint8Array): string => String.fromCharCode(...path);
++
++export class SystemFiles {
++	#memory: SharedArrayBuffer;
++	#words: Int32Array;
++	#bytes: Uint8Array;
++	#counters: Int32Array;
++	#fds: Int32Array;
++	#given: WasiSystem;
++	#guest: SystemGuest;
++	#root: [number, number];
++	#device: [number, number];
++	/** The directories that the walk went through. */
++	#stack: number[] = [];
++
++	constructor(given: WasiSystem, guest: SystemGuest) {
++		this.#given = given;
++		this.#guest = guest;
++		this.#memory = given.memory;
++		this.#words = new Int32Array(given.memory);
++		this.#bytes = new Uint8Array(given.memory);
++		this.#counters = new Int32Array(given.kernel, given.counters, COUNTERS);
++		this.#fds = new Int32Array(given.fds);
++		this.#root = [Number(BigInt.asIntN(32, given.root)), Number(BigInt.asIntN(32, given.root >> 32n))];
++		this.#device = [Number(BigInt.asIntN(32, given.device)), Number(BigInt.asIntN(32, given.device >> 32n))];
++	}
++
++	/** Room for `size` bytes (by 8); 0: there is none left. */
++	#take(size: number): number {
++		const units = Math.ceil(size / 8), at = Atomics.add(this.#words, NEXT, units), end = (at + units) * 8;
++		if (end > MOST_BYTES) {
++			Atomics.sub(this.#words, NEXT, units);
++			return 0;
++		}
++		while (this.#memory.byteLength < end) {
++			try {
++				this.#memory.grow(Math.min(MOST_BYTES, Math.ceil(end / GROWTH) * GROWTH));
++			} catch {
++				if (this.#memory.byteLength < end) return 0;
++			}
++		}
++		return at;
++	}
++
++	#word(entry: number, field: number): number {
++		return this.#words[entry * 2 + field]!;
++	}
++	#mode(entry: number): number {
++		return this.#word(entry, STAT + 4);
++	}
++
++	/** Are the counters of the entry's name what they were? A directory on the way may have got other files. */
++	#isCurrent(entry: number, slot: number, isOnTheWay: boolean): boolean {
++		const words = this.#words, at = entry * 2, counters = this.#counters;
++		if (Atomics.load(words, at + MOUNTS_WERE) !== Atomics.load(counters, MOUNTS)) return false;
++		if (Atomics.load(words, at + NAMES_WERE) !== Atomics.load(counters, NAMES + slot)) return false;
++		if (isOnTheWay && this.#isDirectory(entry)) return true;
++		return Atomics.load(counters, WRITERS + slot) === 0 && Atomics.load(words, at + CONTENTS_WERE) === Atomics.load(counters, CONTENTS + slot);
++	}
++
++	/** What the name bytes[from..to] stands for in the directory `dir` (its number): an entry, or 0 to ask the guest. */
++	#entry(dir: number, high: number, bytes: Uint8Array, from: number, to: number, isOnTheWay: boolean): number {
++		let hash = 2166136261 ^ dir;
++		for (let i = from; i < to; i++) hash = Math.imul(hash ^ bytes[i]!, 16777619);
++		const slot = (hash ^ hash >>> 15) & SLOTS - 1, { world } = this.#given, words = this.#words, length = to - from;
++		const first = (Math.imul(hash, 0x9e3779b1) ^ world) >>> 16;
++		let place = -1, old = 0;
++		for (let i = 0; i < PROBES; i++) {
++			const at = TABLE + (first + i) % ENTRIES, entry = Atomics.load(words, at);
++			if (!entry) {
++				place = at;
++				break;
++			}
++			const w = entry * 2;
++			if (words[w + HASH] !== hash || words[w + DIR] !== dir || words[w + DIR_HIGH] !== high || words[w + WORLD] !== world || words[w + NAME_LENGTH] !== length) continue;
++			const name = (w + NAME) * 4;
++			let j = 0;
++			while (j < length && this.#bytes[name + j] === bytes[from + j]) j++;
++			if (j < length) continue;
++			if (this.#isCurrent(entry, slot, isOnTheWay)) return entry;
++			place = at;
++			old = entry;
++			break;
++		}
++		if (place < 0 || Atomics.load(this.#counters, WRITERS + slot) !== 0) return 0;
++		return this.#ask(place, old, hash, slot, dir, high, bytes.slice(from, to));
++	}
++
++	#ask(place: number, old: number, hash: number, slot: number, dir: number, high: number, name: Uint8Array): number {
++		const counters = this.#counters, words = this.#words;
++		const mounts = Atomics.load(counters, MOUNTS), names = Atomics.load(counters, NAMES + slot), contents = Atomics.load(counters, CONTENTS + slot);
++		const { linux, data } = this.#guest.stat(this.#path(name));
++		if (linux ? linux !== ENOENT : data.length !== STAT_BYTES) return 0;
++		const stat = new Int32Array(STAT_WORDS);
++		new Uint8Array(stat.buffer).set(data.subarray(0, linux ? 0 : STAT_BYTES));
++		if (old && contents === words[old * 2 + CONTENTS_WERE] && this.#word(old, ERRNO) === linux && stat.every((word, i) => word === words[old * 2 + STAT + i])) {
++			Atomics.store(words, old * 2 + NAMES_WERE, names);
++			Atomics.store(words, old * 2 + MOUNTS_WERE, mounts);
++			return old;
++		}
++		const entry = this.#take(NAME * 4 + name.length);
++		if (!entry) return 0;
++		const w = entry * 2;
++		words.set([hash, dir, high, this.#given.world, names, contents, mounts, linux, name.length, 0, 0, 0], w);
++		words.set(stat, w + STAT);
++		this.#bytes.set(name, (w + NAME) * 4);
++		Atomics.compareExchange(words, place, old, entry);
++		return entry;
++	}
++
++	/** The path of a name in the directory that the walk is in. */
++	#path(name: Uint8Array): Uint8Array {
++		let length = name.length + 2;
++		for (const dir of this.#stack) length += this.#word(dir, NAME_LENGTH) + 1;
++		const path = new Uint8Array(length);
++		let at = 0;
++		const add = (bytes: Uint8Array) => {
++			path[at] = SLASH;
++			path.set(bytes, at + 1);
++			at += bytes.length + 1;
++		};
++		for (const dir of this.#stack) add(this.#name(dir));
++		add(name);
++		return path;
++	}
++	#name(entry: number): Uint8Array {
++		const at = (entry * 2 + NAME) * 4;
++		return this.#bytes.subarray(at, at + this.#word(entry, NAME_LENGTH));
++	}
++
++	/** Has the user this right (4 read, 1 search) for sure? */
++	#may(entry: number, right: number): boolean {
++		const mode = this.#mode(entry), { uid } = this.#given;
++		if (uid === 0) return right === 4 || (mode & 0o111) !== 0;
++		return this.#word(entry, STAT + 6) === uid ? (mode & right << 6) !== 0 : (mode & right) !== 0 && (mode & right << 3) !== 0;
++	}
++	#isDirectory(entry: number): boolean {
++		return (this.#mode(entry) & S_IFMT) === S_IFDIR;
++	}
++	#isOnDevice(entry: number): boolean {
++		return this.#word(entry, STAT) === this.#device[0] && this.#word(entry, STAT + 1) === this.#device[1];
++	}
++
++	/** The entry of an absolute path (maybe one of nothing: its errno), or 0 to ask the guest. */
++	#walk(path: Uint8Array, isFollowed: boolean): number {
++		const stack = this.#stack;
++		stack.length = 0;
++		let dir = this.#root[0], high = this.#root[1], links = 0, at = 0;
++		for (;;) {
++			while (path[at] === SLASH) at++;
++			let end = at;
++			while (end < path.length && path[end] !== SLASH) if (path[end++]! >= 0x80) return 0;
++			if (end === at) return 0;
++			const isLast = end === path.length;
++			if (path[at] === DOT && (end === at + 1 || (end === at + 2 && path[at + 1] === DOT))) {
++				if (isLast) return 0;
++				if (end === at + 2) {
++					stack.pop();
++					const parent = stack.at(-1);
++					dir = parent === undefined ? this.#root[0] : this.#word(parent, STAT + 2);
++					high = parent === undefined ? this.#root[1] : this.#word(parent, STAT + 3);
++				}
++				at = end;
++				continue;
++			}
++			const entry = this.#entry(dir, high, path, at, end, !isLast);
++			if (!entry || this.#word(entry, ERRNO)) return entry;
++			const type = this.#mode(entry) & S_IFMT;
++			if (type === S_IFLNK && (!isLast || isFollowed)) {
++				const target = ++links > MOST_LINKS ? undefined : this.#target(entry);
++				if (!target) return 0;
++				const next = new Uint8Array(target.length + path.length - end);
++				next.set(target);
++				next.set(path.subarray(end), target.length);
++				path = next;
++				at = 0;
++				if (path[0] === SLASH) {
++					stack.length = 0;
++					dir = this.#root[0];
++					high = this.#root[1];
++				}
++				continue;
++			}
++			if (type === S_IFDIR ? !this.#isOnDevice(entry) : type === S_IFREG ? this.#word(entry, STAT + 5) !== 1 : type !== S_IFLNK) return 0;
++			if (isLast) return entry;
++			if (type !== S_IFDIR || !this.#may(entry, 1)) return 0;
++			stack.push(entry);
++			dir = this.#word(entry, STAT + 2);
++			high = this.#word(entry, STAT + 3);
++			at = end;
++		}
++	}
++
++	#content(entry: number): Uint8Array | undefined {
++		const at = Atomics.load(this.#words, entry * 2 + CONTENT);
++		return at > 0 ? this.#bytes.subarray(at * 8, at * 8 + this.#word(entry, CONTENT_LENGTH)) : undefined;
++	}
++	/** Keep the content of the entry, whose path goes after it. */
++	#keep(entry: number, content: Uint8Array, path: Uint8Array): void {
++		const words = this.#words, w = entry * 2, at = this.#take(content.length + path.length);
++		if (!at) return;
++		this.#bytes.set(content, at * 8);
++		this.#bytes.set(path, at * 8 + content.length);
++		words[w + CONTENT_LENGTH] = content.length;
++		words[w + PATH_LENGTH] = path.length;
++		Atomics.compareExchange(words, w + CONTENT, 0, at);
++	}
++	#contentPath(entry: number): Uint8Array {
++		const at = this.#word(entry, CONTENT) * 8 + this.#word(entry, CONTENT_LENGTH);
++		return this.#bytes.subarray(at, at + this.#word(entry, PATH_LENGTH));
++	}
++
++	/** What a symbolic link says. */
++	#target(entry: number): Uint8Array | undefined {
++		const kept = this.#content(entry);
++		if (kept) return kept;
++		const { linux, data } = this.#guest.readLink(this.#path(this.#name(entry)));
++		if (linux || data.length !== this.#word(entry, STAT + 12)) return undefined;
++		const target = data.slice();
++		this.#keep(entry, target, NOTHING);
++		return target;
++	}
++
++	#slot(entry: number): number {
++		const hash = this.#word(entry, HASH);
++		return (hash ^ hash >>> 15) & SLOTS - 1;
++	}
++
++	/** A descriptor open on the file, or 0. */
++	#open(entry: number, isClosedOnExec: boolean): number {
++		if (!this.#content(entry)) {
++			const size = this.#word(entry, STAT + 12), isDirectory = this.#isDirectory(entry);
++			if (this.#word(entry, STAT + 13) || size > MOST_CONTENT || this.#word(entry, CONTENT) === NOT_KEPT) return 0;
++			const path = this.#path(this.#name(entry));
++			const fd = this.#guest.open(path, O_CLOEXEC | O_NOFOLLOW | (isDirectory ? O_DIRECTORY : 0));
++			if (fd < 0) return 0;
++			const content = isDirectory ? this.#guest.list(fd, MOST_CONTENT) : this.#guest.read(fd, size);
++			this.#guest.close(fd);
++			if (!content || !this.#isCurrent(entry, this.#slot(entry), false)) return 0;
++			this.#keep(entry, content, path);
++			if (!this.#content(entry)) {
++				this.#words[entry * 2 + CONTENT] = NOT_KEPT;
++				return 0;
++			}
++		}
++		const fds = this.#fds;
++		for (let i = 0, at = FDS; at < fds.length; i++, at += FD_WORDS) {
++			if (Atomics.compareExchange(fds, at + FD_STATE, FREE, BUSY) !== FREE) continue;
++			fds[at + FD_ENTRY] = entry;
++			fds[at + FD_AT] = 0;
++			fds[at + FD_CLOSING] = isClosedOnExec ? 1 : 0;
++			Atomics.store(fds, at + FD_STATE, OPEN);
++			Atomics.add(fds, LIVE, 1);
++			return SYSTEM_FIRST + i;
++		}
++		return 0;
++	}
++
++	/** Where the words of `fd` are if it is open here, else 0. */
++	#at(fd: number): number {
++		if (!isOwn(fd)) return 0;
++		const at = stateOf(fd);
++		while (Atomics.load(this.#fds, at + FD_STATE) === BUSY) Atomics.wait(this.#fds, at + FD_STATE, BUSY, 5);
++		return Atomics.load(this.#fds, at + FD_STATE) === OPEN ? at : 0;
++	}
++
++	/** Make the descriptor one of the guest's, open on the same file at the same place. */
++	release(fd: number): void {
++		const at = this.#at(fd), fds = this.#fds;
++		if (!at || Atomics.compareExchange(fds, at + FD_STATE, OPEN, BUSY) !== OPEN) return;
++		const entry = fds[at + FD_ENTRY]!, guest = this.#guest;
++		let opened = guest.open(this.#contentPath(entry).slice(), O_CLOEXEC);
++		if (opened >= 0) {
++			const { linux, data } = guest.stat(opened), now = new Int32Array(STAT_WORDS);
++			new Uint8Array(now.buffer).set(data);
++			if (linux || [0, 1, 2, 3].some((i) => now[i] !== this.#word(entry, STAT + i))) {
++				guest.close(opened);
++				opened = -ENOENT;
++			}
++		}
++		if (opened < 0 && !this.#isDirectory(entry)) opened = this.#copy(entry);
++		if (opened >= 0) {
++			guest.seek(opened, fds[at + FD_AT]!);
++			guest.dup3(opened, fd, fds[at + FD_CLOSING] ? O_CLOEXEC : 0);
++			guest.close(opened);
++		}
++		Atomics.sub(fds, LIVE, 1);
++		Atomics.store(fds, at + FD_STATE, opened < 0 ? FREE : GIVEN);
++		Atomics.notify(fds, at + FD_STATE);
++	}
++	/** The file has no name any more: its descriptors go on with what it had. */
++	#copy(entry: number): number {
++		const guest = this.#guest, path = new TextEncoder().encode(`/tmp/.unlinked-${crypto.randomUUID()}\0`);
++		const written = guest.open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC);
++		if (written < 0) return written;
++		guest.write(written, this.#content(entry)!.slice());
++		const opened = guest.open(path, O_CLOEXEC);
++		guest.unlink(path);
++		guest.close(written);
++		return opened;
++	}
++
++	/** Is it closed here? Else it is the guest's to close. */
++	close(fd: number): boolean {
++		const at = this.#at(fd), fds = this.#fds;
++		if (!at) {
++			if (isOwn(fd)) Atomics.compareExchange(fds, stateOf(fd), GIVEN, FREE);
++			return false;
++		}
++		if (Atomics.compareExchange(fds, at + FD_STATE, OPEN, FREE) !== OPEN) return false;
++		Atomics.sub(fds, LIVE, 1);
++		return true;
++	}
++
++	/** The bytes that a read gets, or undefined when the file changed: the descriptor is the guest's then. */
++	#read(fd: number, at: number, size: number, offset?: number): Uint8Array | undefined {
++		const fds = this.#fds, entry = fds[at + FD_ENTRY]!;
++		if (this.#isDirectory(entry) || !this.#isSame(entry)) {
++			this.release(fd);
++			return undefined;
++		}
++		const content = this.#content(entry)!;
++		if (offset !== undefined) return content.subarray(offset, offset + size);
++		for (;;) {
++			const from = Atomics.load(fds, at + FD_AT), to = Math.max(from, Math.min(content.length, from + size));
++			if (Atomics.compareExchange(fds, at + FD_AT, from, to) === from) return content.subarray(from, to);
++		}
++	}
++	#isSame(entry: number): boolean {
++		const slot = this.#slot(entry), counters = this.#counters;
++		return Atomics.load(counters, WRITERS + slot) === 0 && Atomics.load(counters, CONTENTS + slot) === this.#word(entry, CONTENTS_WERE);
++	}
++	/** The names of a directory after `cookie` (0: from the first), as fd_readdir gives them. */
++	list(fd: number, size: number, cookie: number, high: number): Uint8Array | undefined {
++		const at = this.#at(fd), entry = at ? this.#fds[at + FD_ENTRY]! : 0;
++		if (!at || !this.#isDirectory(entry)) return undefined;
++		if (!cookie && !high) {
++			if (this.#isSame(entry)) return this.#content(entry)!.subarray(0, size);
++			this.release(fd);
++			return undefined;
++		}
++		const names = this.#content(entry)!, view = new DataView(names.buffer, names.byteOffset, names.length);
++		for (let from = 0; from < names.length;) {
++			const isIt = view.getUint32(from, true) === cookie && view.getUint32(from + 4, true) === high;
++			from += DIRENT + view.getUint32(from + DIRENT_NAME, true);
++			if (isIt) return names.subarray(from, from + size);
++		}
++		this.release(fd);
++		return undefined;
++	}
++	/** The absolute path of a name in an open directory, if that is still where it was. */
++	under(fd: number, name: Uint8Array): Uint8Array | undefined {
++		const at = this.#at(fd), entry = at ? this.#fds[at + FD_ENTRY]! : 0;
++		if (!at || !name.length || name[0] === SLASH) return undefined;
++		const dir = this.#contentPath(entry);
++		if (this.#walk(dir.subarray(0, -1), false) !== entry) return undefined;
++		const path = new Uint8Array(dir.length + name.length);
++		path.set(dir);
++		path[dir.length - 1] = SLASH;
++		path.set(name, dir.length);
++		return path;
++	}
++	/** The new position, or undefined for one that the guest answers for. */
++	#seek(at: number, offset: number, whence: number): number | undefined {
++		if (this.#isDirectory(this.#fds[at + FD_ENTRY]!)) return undefined;
++		const fds = this.#fds, base = [0, Atomics.load(fds, at + FD_AT), this.#word(fds[at + FD_ENTRY]!, CONTENT_LENGTH)][whence];
++		if (base === undefined || !(base + offset >= 0 && base + offset < 2 ** 31)) return undefined;
++		Atomics.store(fds, at + FD_AT, base + offset);
++		return base + offset;
++	}
++
++	#stat(entry: number): Uint8Array {
++		const at = (entry * 2 + STAT) * 4;
++		return this.#bytes.subarray(at, at + STAT_BYTES);
++	}
++
++	/** Was the path asked before? Not for the files of packages, which are read again for sure. */
++	#isWorthIt(path: Uint8Array): boolean {
++		const first = path[1], second = path[2];
++		if (first === 0x75 && second === 0x73 || first === 0x6c && second === 0x69) return true;
++		let hash = 0;
++		for (const byte of path) hash = Math.imul(hash ^ byte, 16777619) + 1;
++		const bit = (hash ^ hash >>> 13) & SEEN_BITS - 1, mask = 1 << (bit & 31);
++		return (Atomics.or(this.#words, SEEN + (bit >>> 5), mask) & mask) !== 0;
++	}
++	/** The entry of the path that a call names, without its NUL. */
++	#named(path: Uint8Array, isFollowed: boolean): number {
++		return path[0] === SLASH && path.length < 4096 && this.#isWorthIt(path) ? this.#walk(path, isFollowed) : 0;
++	}
++
++	/** kwwasi's R_OPENAT: the descriptor. */
++	openAt(path: Uint8Array, isFollowed: boolean, isDirectory: boolean): SystemReply | undefined {
++		return this.#opened(path, isFollowed, isDirectory, true, (fd) => new Uint8Array(Uint32Array.of(fd).buffer));
++	}
++	#opened(path: Uint8Array, isFollowed: boolean, isDirectory: boolean, isClosedOnExec: boolean, answer: (fd: number) => Uint8Array): SystemReply | undefined {
++		const entry = this.#named(path, isFollowed);
++		if (!entry) return undefined;
++		const linux = this.#word(entry, ERRNO);
++		if (linux) return { linux, data: NOTHING };
++		if (!this.#isDirectory(entry) && (isDirectory || (this.#mode(entry) & S_IFMT) !== S_IFREG)) return undefined;
++		if (!this.#may(entry, 4)) return undefined;
++		const fd = this.#open(entry, isClosedOnExec);
++		return fd ? { linux: 0, data: answer(fd) } : undefined;
++	}
++	/** The stat (arm64's struct) of what a path names. */
++	statAt(path: Uint8Array, isFollowed: boolean): SystemReply | undefined {
++		const entry = this.#named(path, isFollowed);
++		if (!entry) return undefined;
++		const linux = this.#word(entry, ERRNO);
++		return { linux, data: linux ? NOTHING : this.#stat(entry) };
++	}
++	readLinkAt(path: Uint8Array): SystemReply | undefined {
++		const own = this.#ownLink(path);
++		if (own) return { linux: 0, data: own };
++		const entry = this.#named(path, false);
++		if (!entry) return undefined;
++		const linux = this.#word(entry, ERRNO);
++		if (linux) return { linux, data: NOTHING };
++		if ((this.#mode(entry) & S_IFMT) !== S_IFLNK) return { linux: EINVAL, data: NOTHING };
++		const data = this.#target(entry);
++		return data && { linux: 0, data };
++	}
++	/** /proc/self/fd/N of a descriptor open here. */
++	#ownLink(path: Uint8Array): Uint8Array | undefined {
++		if (path.length !== 17 || path[1] !== 0x70 || !Atomics.load(this.#fds, LIVE)) return undefined;
++		const fd = /^\/proc\/self\/fd\/(\d+)$/.exec(textOf(path))?.[1], at = fd ? this.#at(Number(fd)) : 0;
++		return at ? this.#contentPath(this.#fds[at + FD_ENTRY]!).slice(0, -1) : undefined;
++	}
++	/** A path may name a descriptor that is open here. */
++	releaseNamed(path: Uint8Array): void {
++		if (path[0] !== SLASH || path.length > 40 || !Atomics.load(this.#fds, LIVE)) return;
++		const fd = /\/fd\/(\d+)\/*$/.exec(textOf(path))?.[1];
++		if (fd) this.release(Number(fd));
++	}
++
++	isOpen(fd: number): boolean {
++		return this.#at(fd) !== 0;
++	}
++	read(fd: number, size: number, offset?: number): Uint8Array | undefined {
++		const at = this.#at(fd);
++		return at ? this.#read(fd, at, size, offset) : undefined;
++	}
++	seek(fd: number, offset: number, whence: number): number | undefined {
++		const at = this.#at(fd), to = at ? this.#seek(at, offset, whence) : undefined;
++		if (at && to === undefined) this.release(fd);
++		return to;
++	}
++	stat(fd: number): Uint8Array | undefined {
++		const at = this.#at(fd);
++		if (!at) return undefined;
++		const entry = this.#fds[at + FD_ENTRY]!;
++		if (this.#isSame(entry)) return this.#stat(entry);
++		this.release(fd);
++		return undefined;
++	}
++	/** The guest opened it by that number itself. */
++	give(fd: number): void {
++		if (isOwn(fd)) Atomics.compareExchange(this.#fds, stateOf(fd), FREE, GIVEN);
++	}
++	/** Before a program starts, which gets the descriptors that are not closed then. */
++	releaseInherited(): void {
++		const fds = this.#fds;
++		for (let i = SYSTEM_FIRST; i < SYSTEM_END && Atomics.load(fds, LIVE); i++) if (this.isOpen(i) && !fds[stateOf(i) + FD_CLOSING]) this.release(i);
++	}
++	/** The descriptors among these words. */
++	releaseAll(words: Uint8Array): void {
++		if (!Atomics.load(this.#fds, LIVE)) return;
++		const view = new DataView(words.buffer, words.byteOffset, words.length);
++		for (let at = 0; at + 4 <= words.length; at += 4) {
++			const word = view.getUint32(at, true);
++			if (isOwn(word)) this.release(word);
++		}
++	}
++
++	/** A system call as R_SYSCALL has it: its number and its arguments (u32 kind, u32 length, u64 value), `inputs` the bytes that it reads. */
++	call(payload: Uint8Array, inputs: Uint8Array[]): SystemReply | undefined {
++		const view = new DataView(payload.buffer, payload.byteOffset, payload.length), nr = view.getUint32(0, true), n = view.getUint32(4, true);
++		const kind = (i: number) => view.getUint32(8 + i * 16, true), word = (i: number) => i < n ? view.getUint32(16 + i * 16, true) : 0;
++		const path = n > 1 && kind(1) === 1 ? inputs[0]! : NOTHING, fd = word(0);
++		if (path.length && !path[path.length - 1]) {
++			const name = path.subarray(0, -1), reply = this.#callAt(nr, this.under(fd, name) ?? name, word);
++			if (reply) return reply;
++			this.releaseNamed(name);
++		}
++		const reply = this.isOpen(fd) ? this.#callOn(nr, fd, word) : undefined;
++		if (reply) return reply;
++		if (nr === SYS.close) this.close(fd);
++		else for (let i = 0; i < n; i++) if (!kind(i)) this.release(word(i));
++		if (nr === SYS.dup3) this.give(word(1));
++		if (nr === SYS.ppoll || nr === SYS.sendmsg) for (const input of inputs) if (input.length < 1 << 16) this.releaseAll(input);
++		return undefined;
++	}
++	#callAt(nr: number, path: Uint8Array, word: (i: number) => number): SystemReply | undefined {
++		switch (nr) {
++			case SYS.openat: {
++				const flags = word(2);
++				if (flags & ~(O_NOCTTY | O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW | O_LARGEFILE | O_CLOEXEC)) return undefined;
++				return this.#opened(path, !(flags & O_NOFOLLOW), (flags & O_DIRECTORY) !== 0, (flags & O_CLOEXEC) !== 0, result);
++			}
++			case SYS.newfstatat: {
++				if (word(3) & ~AT_SYMLINK_NOFOLLOW) return undefined;
++				const stat = this.statAt(path, !word(3));
++				return stat && (stat.linux ? stat : { linux: 0, data: result(0, stat.data) });
++			}
++			case SYS.faccessat: case SYS.faccessat2: return word(2) & ~4 || word(3) ? undefined : this.#access(path, word(2));
++		}
++		return undefined;
++	}
++	#access(path: Uint8Array, right: number): SystemReply | undefined {
++		const entry = this.#named(path, true);
++		if (!entry) return undefined;
++		const linux = this.#word(entry, ERRNO);
++		if (linux) return { linux, data: NOTHING };
++		return !right || this.#may(entry, right) ? { linux: 0, data: result(0) } : undefined;
++	}
++	#callOn(nr: number, fd: number, word: (i: number) => number): SystemReply | undefined {
++		switch (nr) {
++			case SYS.close: return this.close(fd) ? { linux: 0, data: result(0) } : undefined;
++			case SYS.fstat: {
++				const stat = this.stat(fd);
++				return stat && { linux: 0, data: result(0, stat) };
++			}
++			case SYS.ioctl: return word(1) === TCGETS || word(1) === TIOCGWINSZ ? { linux: ENOTTY, data: NOTHING } : undefined;
++			case SYS.fcntl: {
++				const cloexec = this.#at(fd) + FD_CLOSING;
++				if (word(1) === F_GETFD) return { linux: 0, data: result(this.#fds[cloexec]!) };
++				if (word(1) === F_GETFL) return { linux: 0, data: result(O_LARGEFILE | (this.#isDirectory(this.#fds[this.#at(fd) + FD_ENTRY]!) ? O_DIRECTORY : 0)) };
++				if (word(1) !== F_SETFD) return undefined;
++				this.#fds[cloexec] = word(2) & FD_CLOEXEC;
++				return { linux: 0, data: result(0) };
++			}
++		}
++		return undefined;
++	}
++}
++
++/** The answer of a system call: its result, then the buffer that it filled. */
++function result(value: number, data?: Uint8Array): Uint8Array {
++	const bytes = new Uint8Array(8 + (data ? 4 + data.length : 0)), view = new DataView(bytes.buffer);
++	view.setBigInt64(0, BigInt(value), true);
++	if (data) {
++		view.setUint32(8, data.length, true);
++		bytes.set(data, 12);
++	}
++	return bytes;
++}
+--- a/js/core/worker-host.ts
++++ b/js/core/worker-host.ts
+@@ -22,7 +22,7 @@
+ import { cameraSourceCodecs, createCameraFrames, type CameraFormat, type CameraFrameStore, type CameraOption } from "./camera.ts";
+ import { createChunkRing } from "./camera-chunks.ts";
+ import { VSOCK_HEADER_SIZE, VsockHost, type VsockStats } from "./vsock.ts";
+-import { ShmClient, ShmError, ShmInPlace, type ShmCall, type ShmCallResult, type ShmLocal } from "./shm.ts";
++import { ShmClient, ShmError, ShmInPlace, type ShmCall, type ShmCallResult, type ShmChanges, type ShmLocal } from "./shm.ts";
+ import { SerialHost, serialPorts, type SerialOption } from "./serial.ts";
+ import { BluetoothHost, type BluetoothOption } from "./bluetooth.ts";
+ import { UsbRemote, usbPorts, usbTransfer, type UsbOption } from "./usb.ts";
+@@ -276,6 +276,7 @@
+ 	#shmWrites = 0;
+ 	/** The kernel's memory, when the worker shared it ("shm-share"): reads in place. */
+ 	#shmInPlace: ShmInPlace | undefined;
++	#shmChanges: ShmChanges | undefined;
+ 	/** It as the ShmClient's local backend. */
+ 	#shmLocal: ShmLocal | undefined;
+ 	/** profile() calls waiting for "profile-result", by id; the last report, from "exit". */
+@@ -381,6 +382,7 @@
+ 				post({ t: "shm", rid, call });
+ 			});
+ 			const inPlace = () => this.#shmLocal;
++			const changes = () => this.#shmChanges;
+ 			this.#shm = new ShmClient({
+ 				run: (call) => {
+ 					if (call.op === "read" && !this.#shmWrites && !this.#result) {
+@@ -396,6 +398,9 @@
+ 				get local(): ShmLocal | undefined {
+ 					return inPlace();
+ 				},
++				get changes(): ShmChanges | undefined {
++					return changes();
++				},
+ 			});
+ 		}
+ 		const nSerial = serialPorts(opts.serial);
+@@ -575,6 +580,7 @@
+ 		case "shm-share":
+ 			if (this.#shm && !this.#result) {
+ 				const ip = this.#shmInPlace = new ShmInPlace(m.memory, m.table);
++				if (m.changes) this.#shmChanges = { memory: m.memory, address: m.changes };
+ 				// While a write goes as a message (no current place here) nothing is read in place, so reads stay behind it.
+ 				this.#shmLocal = {
+ 					ready: (id) => !this.#shmWrites && ip.ready(id),
+--- a/js/core/worker-protocol.ts
++++ b/js/core/worker-protocol.ts
+@@ -316,9 +316,10 @@
+ 	/**
+ 	 * Shared transport with a shared kernel memory (an SMP kernel), before
+ 	 * "started": that memory and ShmShareServer's slot table, for reads in
+-	 * place on the owner's thread (shm.ts, ShmInPlace).
++	 * place on the owner's thread (shm.ts, ShmInPlace), and where the kernel
++	 * counts the changes of its files (Shm.changes).
+ 	 */
+-	| { t: "shm-share"; memory: SharedArrayBuffer; table: SharedArrayBuffer }
++	| { t: "shm-share"; memory: SharedArrayBuffer; table: SharedArrayBuffer; changes?: number }
+ 	/** An SMP kernel on more than one CPU: CPU 0's word of pending interrupts is at `irqWord` in its shared memory (SharedOwner.kickThrough()). */
+ 	| { t: "irq-share"; memory: SharedArrayBuffer; irqWord: number }
+ 	/** kwshm announced an export's page list (new, or refreshed). */
+--- a/js/core/worker-serve.ts
++++ b/js/core/worker-serve.ts
+@@ -514,7 +514,7 @@
+ 			// The owner can hold the kernel's memory itself: it then reads in place (shm.ts, at the top).
+ 			if (shared && shmDev.enabled && typeof SharedArrayBuffer === "function" && kernelMemory instanceof SharedArrayBuffer) {
+ 				shmShare = new ShmShareServer(shmDev, (msg) => post({ t: "log", msg }));
+-				post({ t: "shm-share", memory: kernelMemory, table: shmShare.table });
++				post({ t: "shm-share", memory: kernelMemory, table: shmShare.table, changes: shmDev.changes?.address });
+ 			}
+ 		}
+ 		shared?.attach({
+--- a/guest/src/kwwasi.c
++++ b/guest/src/kwwasi.c
+@@ -196,7 +196,9 @@
+  *                             just before START is sent), u32 pid, ppid,
+  *                             uid, euid, gid, egid, then argc strings, envc
+  *                             strings, preopens x (u32 fd, string name),
+- *                             string cwd ("" when it cannot be told)
++ *                             string cwd ("" when it cannot be told), u64 mount
++ *                             namespace, u64 device and u64 inode number of "/"
++ *                             (0: not an overlay)
+  *                  7 THREAD   the first frame of a wasm thread's
+  *                             connection: u32 version, the program's
+  *                             token (TOKEN bytes), u32 tid, u32 start
+@@ -295,6 +297,7 @@
+ #include <sys/sysmacros.h>
+ #include <sys/uio.h>
+ #include <sys/wait.h>
++#include <linux/magic.h>
+ #include <time.h>
+ #include <unistd.h>
+ #include <linux/vm_sockets.h>
+@@ -1165,6 +1168,18 @@
+ }
+ 
+ /* The module's identity (see the top). */
++/* Where the paths of this program start, for a host that keeps files (wasi-system.ts). */
++static void put_place(struct buf *b)
++{
++	struct statfs fs;
++	struct stat ns, root;
++	int known = !stat("/proc/self/ns/mnt", &ns) && !stat("/", &root) && !statfs("/", &fs) && fs.f_type == OVERLAYFS_SUPER_MAGIC;
++
++	bu64(b, known ? ns.st_ino : 0);
++	bu64(b, known ? root.st_dev : 0);
++	bu64(b, known ? root.st_ino : 0);
++}
++
+ static void put_identity(struct buf *b, const struct stat *st, uint64_t flags)
+ {
+ 	bu64(b, st->st_size);
+@@ -3054,6 +3069,7 @@
+ 	bu32(&start, 3);
+ 	bstr(&start, "/");
+ 	bstr(&start, getcwd(cwd, sizeof(cwd)) ? cwd : "");
++	put_place(&start);
+ 	{
+ 		/* As late as can be, so the host's offsets lag the guest's clocks only by the frame's delivery. */
+ 		struct timespec rt, mt;
+--- a/kernel/patches/linux/series
++++ b/kernel/patches/linux/series
+@@ -65,3 +65,4 @@
+ wasm-add-kw_defconfig.patch
+ 9p-keep-the-nanoseconds-of-the-times-that-are-set.patch
+ wasm-follow-the-wall-clock-of-the-host.patch
++wasm-count-the-changes-of-the-overlay-s-files.patch
+--- a/kernel/patches/linux/wasm-count-the-changes-of-the-overlay-s-files.patch
++++ b/kernel/patches/linux/wasm-count-the-changes-of-the-overlay-s-files.patch
+@@ -0,0 +1,400 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: client-ide <client-ide@localhost>
++Date: Thu, 31 Dec 2026 01:56:42 +0100
++Subject: [PATCH] wasm: count the changes of the overlay's files for the host
++
++---
++ arch/wasm/Makefile         |   3 +-
++ fs/Makefile                |   2 +
++ fs/attr.c                  |   1 +
++ fs/dcache.c                |   1 +
++ fs/internal.h              |   3 +
++ fs/kw_changes.c            | 122 +++++++++++++++++++++++++++++++++++++
++ fs/namei.c                 |   8 ++-
++ fs/namespace.c             |   2 +
++ fs/open.c                  |   1 +
++ include/linux/fsnotify.h   |   6 ++
++ include/linux/kw_changes.h |  59 ++++++++++++++++++
++ 11 files changed, 206 insertions(+), 2 deletions(-)
++ create mode 100644 fs/kw_changes.c
++ create mode 100644 include/linux/kw_changes.h
++
++diff --git a/arch/wasm/Makefile b/arch/wasm/Makefile
++--- a/arch/wasm/Makefile
+++++ b/arch/wasm/Makefile
++@@ -33,7 +33,7 @@ endif
++ 
++ # The module exports only what the host reads (unkernel's js/core): the
++ # entry points and the function table, which kwemu's JIT fills, and the
++-# addresses of wasm_host_irqs, linux_banner, _end and kw_prof. The rest
+++# addresses of wasm_host_irqs, linux_banner, _end, kw_prof and kw_changes. The rest
++ # depends on the build: the other CPUs' entry points (SMP), the flag that
++ # guards the data segments of a shared memory, and the counters of a kwemu
++ # built with stats. kw_abi_version is for the build tools, which read the
++@@ -42,6 +42,7 @@ LDFLAGS_vmlinux += --export-table
++ LDFLAGS_vmlinux += --export=_start --export=ret_from_fork --export=kw_resume
++ LDFLAGS_vmlinux += --export=wasm_host_irqs --export=linux_banner
++ LDFLAGS_vmlinux += --export=_end --export=kw_prof
+++LDFLAGS_vmlinux += --export-if-defined=kw_changes
++ LDFLAGS_vmlinux += --export-if-defined=kw_secondary_entry
++ LDFLAGS_vmlinux += --export-if-defined=kw_secondary_resume
++ LDFLAGS_vmlinux += --export-if-defined=__wasm_init_memory_flag
++diff --git a/fs/Makefile b/fs/Makefile
++--- a/fs/Makefile
+++++ b/fs/Makefile
++@@ -18,6 +18,8 @@ obj-y :=	open.o read_write.o file_table.o super.o \
++ 		kernel_read_file.o mnt_idmapping.o remap_range.o pidfs.o \
++ 		file_attr.o fserror.o nullfs.o failfs.o
++ 
+++obj-$(CONFIG_OVERLAY_FS)	+= kw_changes.o
+++
++ obj-$(CONFIG_BUFFER_HEAD)	+= buffer.o mpage.o
++ obj-$(CONFIG_PROC_FS)		+= proc_namespace.o
++ obj-$(CONFIG_LEGACY_DIRECT_IO)	+= direct-io.o
++diff --git a/fs/attr.c b/fs/attr.c
++--- a/fs/attr.c
+++++ b/fs/attr.c
++@@ -558,6 +558,7 @@ int notify_change(const struct mnt_idmap *idmap, struct dentry *dentry,
++ 		error = simple_setattr(idmap, dentry, attr);
++ 
++ 	if (!error) {
+++		kw_changed_attributes(dentry);
++ 		fsnotify_change(dentry, ia_valid);
++ 		security_inode_post_setattr(idmap, dentry, ia_valid);
++ 	}
++diff --git a/fs/dcache.c b/fs/dcache.c
++--- a/fs/dcache.c
+++++ b/fs/dcache.c
++@@ -846,6 +846,7 @@ static struct dentry *dentry_kill(struct dentry *dentry)
++ 	 */
++ 	if (dentry->d_flags & DCACHE_OP_PRUNE)
++ 		dentry->d_op->d_prune(dentry);
+++	kw_changed_forgotten(dentry);
++ 
++ 	if (dentry->d_flags & DCACHE_LRU_LIST) {
++ 		if (!(dentry->d_flags & DCACHE_SHRINK_LIST))
++diff --git a/fs/internal.h b/fs/internal.h
++--- a/fs/internal.h
+++++ b/fs/internal.h
++@@ -5,6 +5,8 @@
++  * Written by David Howells (dhowells@redhat.com)
++  */
++ 
+++#include <linux/kw_changes.h>
+++
++ struct super_block;
++ struct file_system_type;
++ struct iomap;
++@@ -111,6 +113,7 @@ void backing_file_set_user_path(struct file *f, const struct path *path);
++ 
++ static inline void file_put_write_access(struct file *file)
++ {
+++	kw_changes_close(file);
++ 	put_write_access(file->f_inode);
++ 	mnt_put_write_access(file->f_path.mnt);
++ 	if (unlikely(file->f_mode & FMODE_BACKING))
++diff --git a/fs/kw_changes.c b/fs/kw_changes.c
++new file mode 100644
++--- /dev/null
+++++ b/fs/kw_changes.c
++@@ -0,0 +1,122 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/* What changed in the overlay mounts, counted for the host (linux/kw_changes.h). */
+++#include <linux/dcache.h>
+++#include <linux/fs.h>
+++#include <linux/kw_changes.h>
+++#include <linux/magic.h>
+++
+++struct kw_changes kw_changes;
+++
+++static bool counted(struct dentry *dentry)
+++{
+++	return dentry->d_sb->s_magic == OVERLAYFS_SUPER_MAGIC;
+++}
+++
+++/* FNV-1a of the directory's inode number (its low 32 bits) and the name. */
+++static u32 slot_locked(struct dentry *dentry)
+++{
+++	const unsigned char *name = dentry->d_name.name;
+++	u32 hash = 2166136261u ^ (u32)d_inode(dentry->d_parent)->i_ino;
+++
+++	while (*name)
+++		hash = (hash ^ *name++) * 16777619u;
+++	return (hash ^ hash >> 15) % KW_CHANGES_SLOTS;
+++}
+++
+++u32 kw_changes_slot(struct dentry *dentry)
+++{
+++	u32 slot;
+++
+++	if (!counted(dentry))
+++		return 0;
+++	spin_lock(&dentry->d_lock);
+++	slot = slot_locked(dentry);
+++	spin_unlock(&dentry->d_lock);
+++	return slot;
+++}
+++
+++static void changed(u32 slot)
+++{
+++	atomic_inc(&kw_changes.names[slot]);
+++	atomic_inc(&kw_changes.contents[slot]);
+++}
+++
+++void kw_changed_attributes(struct dentry *dentry)
+++{
+++	if (counted(dentry))
+++		changed(kw_changes_slot(dentry));
+++}
+++EXPORT_SYMBOL_GPL(kw_changed_attributes);
+++
+++void kw_changed_entry(struct dentry *dentry)
+++{
+++	struct dentry *dir;
+++
+++	if (!counted(dentry))
+++		return;
+++	changed(kw_changes_slot(dentry));
+++	dir = dget_parent(dentry);
+++	atomic_inc(&kw_changes.contents[kw_changes_slot(dir)]);
+++	dput(dir);
+++}
+++EXPORT_SYMBOL_GPL(kw_changed_entry);
+++
+++static int writers_of(struct dentry *dentry)
+++{
+++	struct inode *inode = d_inode(dentry);
+++
+++	return inode ? max(atomic_read(&inode->i_writecount), 0) : 0;
+++}
+++
+++void kw_changed_link(struct dentry *old, struct dentry *new)
+++{
+++	if (!counted(old))
+++		return;
+++	/* Written by another name: not known to end, so for ever. */
+++	atomic_add(writers_of(old), &kw_changes.writers[kw_changes_slot(new)]);
+++	kw_changed_attributes(old);
+++}
+++
+++void kw_changed_rename(struct renamedata *rd, u32 old_slot, u32 new_slot)
+++{
+++	int moved;
+++
+++	if (!counted(rd->old_dentry))
+++		return;
+++	moved = writers_of(rd->old_dentry);
+++	if (rd->flags & RENAME_EXCHANGE)
+++		moved -= writers_of(rd->new_dentry);
+++	atomic_add(moved, &kw_changes.writers[new_slot]);
+++	atomic_sub(moved, &kw_changes.writers[old_slot]);
+++	changed(old_slot);
+++	changed(new_slot);
+++	atomic_inc(&kw_changes.contents[kw_changes_slot(rd->old_parent)]);
+++	atomic_inc(&kw_changes.contents[kw_changes_slot(rd->new_parent)]);
+++}
+++
+++/* A directory gets another inode number when it is looked up again. Its d_lock is held. */
+++void kw_changed_forgotten(struct dentry *dentry)
+++{
+++	if (counted(dentry) && d_is_dir(dentry) && !IS_ROOT(dentry))
+++		changed(slot_locked(dentry));
+++}
+++
+++void kw_changes_open(struct file *file)
+++{
+++	struct dentry *dentry = file->f_path.dentry;
+++
+++	if (counted(dentry))
+++		atomic_inc(&kw_changes.writers[kw_changes_slot(dentry)]);
+++}
+++
+++void kw_changes_close(struct file *file)
+++{
+++	struct dentry *dentry = file->f_path.dentry;
+++	u32 slot;
+++
+++	if (!counted(dentry))
+++		return;
+++	slot = kw_changes_slot(dentry);
+++	atomic_inc(&kw_changes.contents[slot]);
+++	atomic_dec(&kw_changes.writers[slot]);
+++}
++diff --git a/fs/namei.c b/fs/namei.c
++--- a/fs/namei.c
+++++ b/fs/namei.c
++@@ -5960,8 +5960,10 @@ int vfs_link(struct dentry *old_dentry, const struct mnt_idmap *idmap,
++ 		spin_unlock(&inode->i_lock);
++ 	}
++ 	inode_unlock(inode);
++-	if (!error)
+++	if (!error) {
+++		kw_changed_link(old_dentry, new_dentry);
++ 		fsnotify_link(dir, inode, new_dentry);
+++	}
++ 	return error;
++ }
++ EXPORT_SYMBOL(vfs_link);
++@@ -6116,6 +6118,7 @@ int vfs_rename(struct renamedata *rd)
++ 	bool new_is_dir = false;
++ 	unsigned max_links = new_dir->i_sb->s_max_links;
++ 	struct name_snapshot old_name;
+++	u32 old_slot, new_slot;
++ 	bool lock_old_subdir, lock_new_subdir;
++ 
++ 	if (source == target)
++@@ -6168,6 +6171,8 @@ int vfs_rename(struct renamedata *rd)
++ 		return error;
++ 
++ 	take_dentry_name_snapshot(&old_name, old_dentry);
+++	old_slot = kw_changes_slot(old_dentry);
+++	new_slot = kw_changes_slot(new_dentry);
++ 	dget(new_dentry);
++ 	/*
++ 	 * Lock children.
++@@ -6253,6 +6258,7 @@ int vfs_rename(struct renamedata *rd)
++ 		else
++ 			d_exchange(old_dentry, new_dentry);
++ 	}
+++	kw_changed_rename(rd, old_slot, new_slot);
++ out:
++ 	if (!is_dir || lock_old_subdir)
++ 		inode_unlock(source);
++diff --git a/fs/namespace.c b/fs/namespace.c
++--- a/fs/namespace.c
+++++ b/fs/namespace.c
++@@ -1768,6 +1768,8 @@ static void namespace_unlock(void)
++ 	struct mnt_namespace *ns = emptied_ns;
++ 	LIST_HEAD(list);
++ 
+++	kw_changed_mounts();
+++
++ 	hlist_move_list(&unmounted, &head);
++ 	list_splice_init(&ex_mountpoints, &list);
++ 	emptied_ns = NULL;
++diff --git a/fs/open.c b/fs/open.c
++--- a/fs/open.c
+++++ b/fs/open.c
++@@ -968,6 +968,7 @@ static int do_dentry_open(struct file *f,
++ 		if (unlikely(error))
++ 			goto cleanup_file;
++ 		f->f_mode |= FMODE_WRITER;
+++		kw_changes_open(f);
++ 	}
++ 
++ 	/* POSIX.1-2008/SUSv4 Section XSI 2.9.7 */
++diff --git a/include/linux/fsnotify.h b/include/linux/fsnotify.h
++--- a/include/linux/fsnotify.h
+++++ b/include/linux/fsnotify.h
++@@ -13,6 +13,7 @@
++  */
++ 
++ #include <linux/fsnotify_backend.h>
+++#include <linux/kw_changes.h>
++ #include <linux/audit.h>
++ #include <linux/slab.h>
++ #include <linux/bug.h>
++@@ -322,6 +323,7 @@ static inline void fsnotify_inoderemove(struct inode *inode)
++  */
++ static inline void fsnotify_create(struct inode *dir, struct dentry *dentry)
++ {
+++	kw_changed_entry(dentry);
++ 	audit_inode_child(dir, dentry, AUDIT_TYPE_CHILD_CREATE);
++ 
++ 	fsnotify_dirent(dir, dentry, FS_CREATE);
++@@ -337,6 +339,7 @@ static inline void fsnotify_create(struct inode *dir, struct dentry *dentry)
++ static inline void fsnotify_link(struct inode *dir, struct inode *inode,
++ 				 struct dentry *new_dentry)
++ {
+++	kw_changed_entry(new_dentry);
++ 	fsnotify_link_count(inode);
++ 	audit_inode_child(dir, new_dentry, AUDIT_TYPE_CHILD_CREATE);
++ 
++@@ -357,6 +360,7 @@ static inline void fsnotify_delete(struct inode *dir, struct inode *inode,
++ {
++ 	__u32 mask = FS_DELETE;
++ 
+++	kw_changed_entry(dentry);
++ 	if (S_ISDIR(inode->i_mode))
++ 		mask |= FS_ISDIR;
++ 
++@@ -403,6 +407,7 @@ static inline void fsnotify_unlink(struct inode *dir, struct dentry *dentry)
++  */
++ static inline void fsnotify_mkdir(struct inode *dir, struct dentry *dentry)
++ {
+++	kw_changed_entry(dentry);
++ 	audit_inode_child(dir, dentry, AUDIT_TYPE_CHILD_CREATE);
++ 
++ 	fsnotify_dirent(dir, dentry, FS_CREATE | FS_ISDIR);
++@@ -466,6 +471,7 @@ static inline void fsnotify_close(struct file *file)
++  */
++ static inline void fsnotify_xattr(struct dentry *dentry)
++ {
+++	kw_changed_attributes(dentry);
++ 	fsnotify_dentry(dentry, FS_ATTRIB);
++ }
++ 
++diff --git a/include/linux/kw_changes.h b/include/linux/kw_changes.h
++new file mode 100644
++--- /dev/null
+++++ b/include/linux/kw_changes.h
++@@ -0,0 +1,59 @@
+++/* SPDX-License-Identifier: GPL-2.0 */
+++#ifndef _LINUX_KW_CHANGES_H
+++#define _LINUX_KW_CHANGES_H
+++
+++#include <linux/types.h>
+++
+++/*
+++ * What changed in the overlay mounts, for the host: it keeps what it read of
+++ * their files, and compares these counters to know that nothing changed. The
+++ * place of a name in them is kw_changes_slot(): two names may share one, then
+++ * a change of one of them counts for both.
+++ */
+++#define KW_CHANGES_SLOTS 16384
+++
+++struct kw_changes {
+++	/* The mounts, of any namespace. */
+++	atomic_t mounts;
+++	/* What a name stands for: created, removed, renamed, other attributes. */
+++	atomic_t names[KW_CHANGES_SLOTS];
+++	/* The size, times and contents of what it stands for. */
+++	atomic_t contents[KW_CHANGES_SLOTS];
+++	/* The files open for writing by that name, whose changes are not counted yet. */
+++	atomic_t writers[KW_CHANGES_SLOTS];
+++};
+++
+++struct dentry;
+++struct file;
+++struct renamedata;
+++
+++#ifdef CONFIG_OVERLAY_FS
+++extern struct kw_changes kw_changes;
+++
+++u32 kw_changes_slot(struct dentry *dentry);
+++void kw_changed_attributes(struct dentry *dentry);
+++void kw_changed_entry(struct dentry *dentry);
+++void kw_changed_link(struct dentry *old, struct dentry *new);
+++void kw_changed_rename(struct renamedata *rd, u32 old_slot, u32 new_slot);
+++void kw_changed_forgotten(struct dentry *dentry);
+++void kw_changes_open(struct file *file);
+++void kw_changes_close(struct file *file);
+++
+++static inline void kw_changed_mounts(void)
+++{
+++	atomic_inc(&kw_changes.mounts);
+++}
+++#else
+++static inline u32 kw_changes_slot(struct dentry *dentry) { return 0; }
+++static inline void kw_changed_attributes(struct dentry *dentry) { }
+++static inline void kw_changed_entry(struct dentry *dentry) { }
+++static inline void kw_changed_link(struct dentry *old, struct dentry *new) { }
+++static inline void kw_changed_rename(struct renamedata *rd, u32 old_slot,
+++				     u32 new_slot) { }
+++static inline void kw_changed_forgotten(struct dentry *dentry) { }
+++static inline void kw_changes_open(struct file *file) { }
+++static inline void kw_changes_close(struct file *file) { }
+++static inline void kw_changed_mounts(void) { }
+++#endif
+++
+++#endif

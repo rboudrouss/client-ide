@@ -1468,6 +1468,7 @@ test: all $(addprefix $(BUILD)/tests/,posix posix-threads files-of-threads) $(SR
 	node tests/posix.mjs $(OUT) $(BUILD)/tests
 	node tests/apk.mjs $(OUT)
 	node tests/project-files.mjs $(OUT) $(BUILD)/tests
+	node tests/system-files.mjs $(OUT)
 	node tests/busybox.mjs $(OUT)
 	node tests/clang.mjs $(OUT) $(SRC)
 	node tests/clangd.mjs $(OUT)
